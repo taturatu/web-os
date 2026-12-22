@@ -1,0 +1,26 @@
+{
+  "name": "web-os-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n wisp,web -c magenta,cyan \"npm run dev -w @web-os/wisp-worker\" \"npm run dev -w @web-os/web-os\"",
+    "dev:web": "npm run dev -w @web-os/web-os",
+    "dev:wisp": "npm run dev -w @web-os/wisp-worker",
+    "build": "npm run build -w @web-os/web-os",
+    "build:web": "npm run build -w @web-os/web-os",
+    "typecheck:wisp": "npm run typecheck -w @web-os/wisp-worker",
+    "setup:v86": "node scripts/setup-v86.mjs",
+    "deploy:wisp": "npm run deploy -w @web-os/wisp-worker",
+    "deploy:web": "npm run deploy -w @web-os/web-os"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

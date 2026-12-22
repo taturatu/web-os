@@ -1,0 +1,11 @@
+name = "web-os-wisp"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Secrets / vars (set real values with `wrangler secret put WISP_TOKEN`
+# or in a local .dev.vars file — see ../../.dev.vars.example):
+#   WISP_TOKEN       - shared token accepted via ?token= on the /wisp/ URL
+#   ALLOWED_ORIGINS  - comma-separated exact Origin values allowed to connect
+[vars]
+# ALLOWED_ORIGINS = "https://web-os.pages.dev,http://localhost:5173"

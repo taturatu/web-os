@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- Google Chrome mark, drawn after the real logo (owner's own
+       screenshot, 2026-12-03): three wedges meeting under a blue core
+       with a white ring. Wedges are pie slices bounded at 195 / 345 /
+       105 degrees, matching the real mark's proportions. -->
+  <g stroke="#fff" stroke-width="1.6">
+    <path fill="#EA4335" d="M24 24 L1.8 18.05 A23 23 0 0 1 46.2 18.05 Z"/>
+    <path fill="#FBBC04" d="M24 24 L46.2 18.05 A23 23 0 0 1 18.05 46.2 Z"/>
+    <path fill="#34A853" d="M24 24 L18.05 46.2 A23 23 0 0 1 1.8 18.05 Z"/>
+  </g>
+  <circle cx="24" cy="24" r="9.4" fill="#fff"/>
+  <circle cx="24" cy="24" r="7.4" fill="#4285F4"/>
+</svg>

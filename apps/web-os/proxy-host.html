@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Web OS Proxy</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #0f172a;
+      }
+      #app {
+        position: fixed;
+        inset: 0;
+      }
+      #note {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #94a3b8;
+        font-family: system-ui, sans-serif;
+        font-size: 14px;
+        text-align: center;
+        padding: 1rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="note">Web OS のプロキシ表示用ページです。Web OS 本体から開いてください。</div>
+    <script type="module" src="/src/proxy-host/main.ts"></script>
+  </body>
+</html>

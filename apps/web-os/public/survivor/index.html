@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>サバイバーズ5本｜スキル無限ボタン画面</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0b1226;color:#ecf6ff;font-family:'Hiragino Kaku Gothic ProN','Yu Gothic',Meiryo,sans-serif}
+  header{padding:10px 14px 6px}
+  header h1{font-size:17px;margin:0 0 4px}
+  header p{margin:0;font-size:12px;color:#9bc0d8;line-height:1.5}
+  #games{display:flex;gap:8px;flex-wrap:wrap;padding:8px 12px 2px;max-width:860px;margin:0 auto}
+  #games button{flex:1 1 150px;font-size:14px;line-height:1.35;padding:10px 8px;min-height:52px;background:#16294a}
+  #games button.active{background:#2c5590;border-color:#65f2f0;color:#fff;font-weight:bold}
+  #games .sub{display:block;font-size:11px;color:#9bc0d8;font-weight:normal}
+  #gameWrap{padding:6px 8px 0}
+  /* The game bodies are full-screen pages: their title panel
+     needs ~540px of height and their fonts scale with vw, so a
+     short strip (the old 58vh) squashed the panel into internal
+     scrolling with the start button below the fold. Give the
+     frame nearly the whole first screen (header + game-select
+     row live above it) with a floor for short windows, and let
+     the player go true-fullscreen from the button below. */
+  #game{width:100%;height:calc(100dvh - 140px);min-height:420px;border:2px solid #2b4a73;border-radius:10px;background:#060c1d;display:block}
+  #game:fullscreen{width:100%;height:100%;min-height:0;border:0;border-radius:0}
+  #gameBar{display:flex;align-items:center;gap:8px;padding:6px 2px 0}
+  #gameBar .hint{font-size:11px;color:#9bc0d8}
+  #fsBtn{font-size:13px;padding:8px 14px;min-height:40px}
+  #panel{padding:10px 12px 28px;max-width:860px;margin:0 auto}
+  #status{background:#12233f;border:1px solid #2b4a73;border-radius:10px;padding:8px 12px;font-size:14px;line-height:1.7;margin-bottom:12px}
+  #status b{color:#65f2f0}
+  #msg{font-size:12px;color:#ffd27b;min-height:1.4em;margin-top:2px}
+  h2{font-size:15px;margin:16px 0 8px;border-left:4px solid #65f2f0;padding-left:8px}
+  .skill{display:flex;align-items:center;gap:8px;background:#101d36;border:1px solid #22385c;border-radius:10px;padding:8px 10px;margin-bottom:8px;flex-wrap:wrap}
+  .skill .name{flex:1 1 170px;font-size:15px}
+  .skill .meta{display:block;font-size:11px;color:#ffd27b}
+  .skill .lv{font-weight:bold;color:#a9ffcc;min-width:64px}
+  button{font-size:16px;padding:12px 16px;border-radius:10px;border:1px solid #3d6db3;background:#1d3a63;color:#fff;cursor:pointer;min-height:48px}
+  button:active{background:#2c5590;transform:scale(.97)}
+  .big{display:flex;gap:8px;flex-wrap:wrap}
+  .big button{flex:1 1 150px;font-weight:bold}
+  .hp{background:#5c1d2e;border-color:#a03d55}
+  .boss{background:#4a2d63;border-color:#7d55a0}
+  .quiz{background:#1d5c43;border-color:#3da07d}
+  .note{font-size:12px;color:#9bc0d8;line-height:1.6;margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>⚔️ サバイバーズ全5本｜スキル無限ボタン画面</h1>
+  <p>上のボタンでゲームを選んでから開始すること。各ゲーム本体に残っているデバッグAPI（<code>__survivorDebug</code>）をボタンから直接叩く画面。スキル系ボタンは<b>ゲーム開始後（プレイ中）</b>に押すこと。</p>
+</header>
+
+<div id="games"></div>
+
+<div id="gameWrap">
+  <iframe id="game" src="./game-original" title="選択中のサバイバーズ本体"></iframe>
+  <div id="gameBar">
+    <button id="fsBtn" onclick="goFullscreen()">⛶ ゲームを全画面にする</button>
+    <span class="hint">全画面を終わるときは Esc キー（スマホ・タブレットでは端末の戻る操作）。</span>
+  </div>
+</div>
+
+<div id="panel">
+  <div id="status"><span id="statusText">読み込み中…</span><div id="msg"></div></div>
+
+  <h2 id="skillsHead">スキル</h2>
+  <div id="skills"></div>
+  <div class="big" style="margin-top:4px">
+    <button onclick="allSkills(10)">✨ 全スキル +10</button>
+    <button onclick="allSkills(50)">✨ 全スキル +50</button>
+  </div>
+  <p class="note" id="skillsNote"></p>
+
+  <h2>その他</h2>
+  <div class="big">
+    <button class="hp" onclick="setHp()">❤️ HP 9999</button>
+    <button class="boss" onclick="skipBoss()">🐉 ボススキップ</button>
+    <button class="quiz" onclick="correctQuiz()">✅ 自動正解＋スキル取得</button>
+  </div>
+  <p class="note">ボススキップはボス戦のときだけ効く。自動正解はクイズを即出して正解扱いにし、出たスキル選択の先頭を自動で選ぶ（＝スキルも1つ増える）。</p>
+</div>
+
+<script>
+// スキル定義は各ゲーム本体コードの SKILLS / ELEMENT_CAP / REQUIRE から正確に転記。
+// type 'direct' = giveSkill が levels[id]++ 直書き（上限なし）。
+// type 'learn'  = giveSkill が learn(id) 経由（上限 cap・前提 req・属性3種までの制限あり）。
+const OLD_SKILLS = [
+  {id:'fire',     icon:'🔥', title:'灼熱の爆炎'},
+  {id:'ice',      icon:'❄️', title:'氷結連射'},
+  {id:'lightning',icon:'⚡', title:'連鎖の雷'},
+  {id:'power',    icon:'💥', title:'攻撃力アップ'},
+  {id:'haste',    icon:'🌪️', title:'連続攻撃強化'},
+  {id:'radius',   icon:'☀️', title:'範囲・射程強化'},
+  {id:'frost',    icon:'🧊', title:'氷の増幅'},
+  {id:'chain',    icon:'🔗', title:'雷の増幅'}
+];
+const NEW_CAPS = {wind:3,gravity:3,laser:9,barrier:1,burn:1,iceburst:1,windblade:1,bounce:1,laserchain:4,laserbeam:2,laserdirection:3,haste:5};
+const NEW_REQ  = {frost:'ice',chain:'lightning',burn:'fire',iceburst:'ice',windblade:'wind',bounce:'gravity',laserchain:'laser',laserbeam:'laser',laserdirection:'laser'};
+const NEW_SKILLS = [
+  {id:'fire',     icon:'🔥', title:'灼熱の爆炎'},
+  {id:'ice',      icon:'❄️', title:'氷結連射'},
+  {id:'lightning',icon:'⚡', title:'連鎖の雷'},
+  {id:'wind',     icon:'🌪️', title:'旋風の竜巻'},
+  {id:'gravity',  icon:'🕳️', title:'重力のブラックホール'},
+  {id:'laser',    icon:'🔆', title:'光のレーザー'},
+  {id:'barrier',  icon:'🛡️', title:'無敵バリア'},
+  {id:'burn',     icon:'🔥', title:'燃焼'},
+  {id:'iceburst', icon:'🧊', title:'氷瀑'},
+  {id:'windblade',icon:'🍃', title:'風の刃'},
+  {id:'bounce',   icon:'🌀', title:'バウンド'},
+  {id:'laserchain',icon:'🔗', title:'レーザー屈折'},
+  {id:'laserbeam',icon:'✨', title:'レーザー本数'},
+  {id:'laserdirection',icon:'✴️', title:'レーザー方向'},
+  {id:'power',    icon:'💥', title:'攻撃力アップ'},
+  {id:'haste',    icon:'🌪️', title:'クールタイム短縮'},
+  {id:'radius',   icon:'☀️', title:'範囲・射程強化'},
+  {id:'frost',    icon:'🧊', title:'氷の増幅'},
+  {id:'chain',    icon:'🔗', title:'雷の増幅'}
+].map(s=>Object.assign({}, s, {cap: NEW_CAPS[s.id]||null, req: NEW_REQ[s.id]||null}));
+const TITLES = {}; NEW_SKILLS.concat(OLD_SKILLS).forEach(s=>{ TITLES[s.id]=s.title; });
+
+const GAMES = [
+  {key:'anaume', file:'./game-original', label:'🚀⚔️ 穴埋めサバイバーズ', sub:'速さの公式・遠距離敵増加版／スキル8種・上限なし', type:'direct', skills:OLD_SKILLS},
+  {key:'zukei',  file:'./game-zukei',  label:'🔷 図形クイズ・サバイバーズ', sub:'遠距離敵増加版／スキル8種・上限なし', type:'direct', skills:OLD_SKILLS},
+  {key:'keisan', file:'./game-keisan', label:'🧮 計算サバイバーズ', sub:'遠距離敵増加版／スキル19種・一部上限あり', type:'learn', skills:NEW_SKILLS},
+  {key:'onkun',  file:'./game-onkun',  label:'🈳 漢字おんくん・サバイバーズ', sub:'戦闘システム強化版／スキル19種・一部上限あり', type:'learn', skills:NEW_SKILLS},
+  {key:'kanji2', file:'./game-kanji2', label:'🈁 2学期の漢字サバイバー', sub:'スキル19種・一部上限あり', type:'learn', skills:NEW_SKILLS}
+];
+let cur = GAMES[0];
+
+const frame = document.getElementById('game');
+/* Display-only fit patch for the game stage (2026-12-17): the
+ * game bodies are full-screen pages whose title panel needs
+ * ~540px; in this screen's shorter frame it overflowed into
+ * internal scrolling (the "squashed" report). The game files
+ * stay untouched on disk — this style is injected into the
+ * same-origin game document at load and only tightens the
+ * panel on short stages. Tall stages and fullscreen are
+ * unaffected (the media queries stop applying). */
+const FIT_CSS = `
+@media (max-height: 720px){
+  .panel{padding:12px 18px}
+  .big-title{font-size:34px;margin:3px 0 6px}
+  .hero-sigils{margin:6px 0;font-size:32px}
+  .desc{line-height:1.6;font-size:13px}
+  .rule-row{margin:8px auto 10px}
+  .rule{padding:5px 9px}
+  .primary{min-height:46px;font-size:18px}
+}
+@media (max-height: 560px){
+  .panel{padding:10px 14px}
+  .big-title{font-size:26px}
+  .hero-sigils{font-size:22px;margin:3px 0}
+  .desc{font-size:11.5px;line-height:1.5}
+  .kicker{font-size:10px}
+  .rule-row{margin:6px auto 8px;gap:6px}
+  .rule{font-size:11px;padding:4px 8px}
+  .primary{min-height:42px;font-size:16px;padding:8px 20px}
+}`;
+function injectFitStyle(){
+  try {
+    const d = frame.contentDocument;
+    if (!d || d.getElementById('cheatFitStyle')) return;
+    const st = d.createElement('style');
+    st.id = 'cheatFitStyle';
+    st.textContent = FIT_CSS;
+    (d.head || d.documentElement).appendChild(st);
+  } catch (e) { /* cross-origin or reloading: next load retries */ }
+}
+frame.addEventListener('load', injectFitStyle);
+function goFullscreen(){
+  if(frame.requestFullscreen) frame.requestFullscreen().catch(()=>{});
+}
+const msgEl = document.getElementById('msg');
+function dbg(){
+  try { return frame.contentWindow && frame.contentWindow.__survivorDebug; }
+  catch(e){ return null; }
+}
+function note(t){ msgEl.textContent = t; }
+function skillDef(id){ return cur.skills.find(s=>s.id===id); }
+function blockedReason(id, levels){
+  const def = skillDef(id); if(!def) return '';
+  if(cur.type==='learn'){
+    if(def.cap && (levels[id]||0) >= def.cap) return '上限（最大Lv.'+def.cap+'）に達しているため';
+    if(def.req && !(levels[def.req]||0)) return '前提スキル「'+(TITLES[def.req]||def.req)+'」を先に取る必要があるため';
+  }
+  return '';
+}
+function give(id, n){
+  const d = dbg();
+  if(!d){ note('⚠️ まだゲームに接続できていない。少し待ってから押して。'); return; }
+  let before = 0, after = 0;
+  try{
+    before = (d.snapshot().levels[id]||0);
+    for(let i=0;i<n;i++) d.giveSkill(id);
+    after = (d.snapshot().levels[id]||0);
+  }catch(e){ note('⚠️ 取得に失敗した：'+e.message); return; }
+  if(after===before){
+    const why = blockedReason(id, d.snapshot().levels);
+    note('⚠️ 上がらなかった。' + (why ? why+'上がらない。' : 'ゲーム開始後（プレイ中）に押してね。新型は属性スキル（炎・氷・雷・風・重力・レーザー）が3種までしか取れない制限もある。'));
+  } else if(after-before < n){
+    const why = blockedReason(id, d.snapshot().levels);
+    note('✅ ' + id + ' が Lv.' + before + ' → Lv.' + after + ' になった（一部だけ上がった。' + (why?why+'止まった。':'') + '）');
+  } else {
+    note('✅ ' + id + ' が Lv.' + before + ' → Lv.' + after + ' になった');
+  }
+  refresh();
+}
+function allSkills(n){
+  const d = dbg(); if(!d) return note('⚠️ 未接続');
+  let gained = 0, blocked = [];
+  try{
+    cur.skills.forEach(s=>{
+      const b = (d.snapshot().levels[s.id]||0);
+      for(let i=0;i<n;i++) d.giveSkill(s.id);
+      const a = (d.snapshot().levels[s.id]||0);
+      gained += (a-b);
+      if(a-b < n) blocked.push(s.title);
+    });
+  }catch(e){ return note('⚠️ 失敗：'+e.message); }
+  note('✨ 全スキル +' + n + ' を送った（合計 +' + gained + ' 上がった）' + (blocked.length ? '。上がり切らなかったもの：'+blocked.join('、')+'（上限・前提条件・属性3種制限・プレイ中のみ有効のいずれか）' : ''));
+  refresh();
+}
+function setHp(){ const d=dbg(); if(!d) return note('⚠️ 未接続'); d.setHp(9999); note('❤️ HPを9999にした'); refresh(); }
+function skipBoss(){ const d=dbg(); if(!d) return note('⚠️ 未接続'); d.skipBoss(); note('🐉 ボススキップを送った（ボス戦のときだけ効く）'); refresh(); }
+function correctQuiz(){ const d=dbg(); if(!d) return note('⚠️ 未接続'); d.correctNextQuiz(); note('✅ 自動正解を送った（プレイ中・ボス戦以外で効く）'); refresh(); }
+
+const gamesEl = document.getElementById('games');
+GAMES.forEach(g=>{
+  const b = document.createElement('button');
+  b.id = 'gamebtn-'+g.key;
+  b.innerHTML = g.label + '<span class="sub">'+g.sub+'</span>';
+  b.onclick = ()=>selectGame(g.key);
+  gamesEl.appendChild(b);
+});
+function selectGame(key){
+  cur = GAMES.find(g=>g.key===key) || GAMES[0];
+  GAMES.forEach(g=>{
+    const b = document.getElementById('gamebtn-'+g.key);
+    if(b) b.className = (g===cur ? 'active' : '');
+  });
+  frame.src = cur.file;
+  buildSkills();
+  note('🎮 「'+cur.label+'」に切り替えた。ゲームを開始してからスキルボタンを押してね。');
+}
+const skillsEl = document.getElementById('skills');
+function buildSkills(){
+  skillsEl.innerHTML = '';
+  document.getElementById('skillsHead').textContent =
+    'スキル（' + cur.skills.length + '種' + (cur.type==='learn' ? '・一部に上限／前提条件あり' : '・上限なしで上がる') + '）';
+  document.getElementById('skillsNote').textContent = cur.type==='learn'
+    ? '※ このゲームは新型：上限があるスキルは各行に「最大Lv.X」、前提が要るスキルは「要：○○」と表示した。属性スキル（🔥炎・❄️氷・⚡雷・🌪️風・🕳️重力・🔆レーザー）は同時に3種までしか取れない本体仕様。上限・前提で上がらないときは理由を表示する。'
+    : '※ 🧊氷の増幅は❄️氷結連射、🔗雷の増幅は⚡連鎖の雷と組み合わせると効果が出る（ゲーム本体の仕様）。このゲームのスキルは上限なし。';
+  cur.skills.forEach(s=>{
+    const row = document.createElement('div'); row.className='skill';
+    let meta = '';
+    if(s.cap) meta += '最大Lv.'+s.cap+' ';
+    if(s.req) meta += '要：'+(TITLES[s.req]||s.req);
+    row.innerHTML = '<span class="name">'+s.icon+' '+s.title+(meta?'<span class="meta">'+meta+'</span>':'')+'</span>' +
+      '<span class="lv" id="lv-'+s.id+'">Lv.0</span>' +
+      '<button onclick="give(\''+s.id+'\',1)">+1</button>' +
+      '<button onclick="give(\''+s.id+'\',10)">+10</button>' +
+      '<button onclick="give(\''+s.id+'\',50)">+50</button>';
+    skillsEl.appendChild(row);
+  });
+}
+function refresh(){
+  const d = dbg(); const st = document.getElementById('statusText');
+  if(!d){ st.textContent = 'ゲーム読み込み中…'; return; }
+  try{
+    const s = d.snapshot();
+    let extra = '';
+    if(typeof s.elementCount === 'number') extra = ' ／ 属性取得: <b>'+s.elementCount+'</b>/3種まで';
+    st.innerHTML =
+      '状態: <b>'+s.state+'</b> ／ HP: <b>'+Math.round(s.hp)+'</b> ／ 時間: <b>'+s.time.toFixed(1)+'</b>秒 ／ 撃破: <b>'+s.kills+'</b> ／ 正解: <b>'+s.correct+'</b> ／ ボス撃破: <b>'+s.bossClears+'</b>' + extra;
+    cur.skills.forEach(sk=>{
+      const el = document.getElementById('lv-'+sk.id);
+      if(el) el.textContent = 'Lv.' + (s.levels[sk.id]||0);
+    });
+  }catch(e){ /* ゲーム再読み込み中などは無視 */ }
+}
+buildSkills();
+GAMES.forEach(g=>{ const b=document.getElementById('gamebtn-'+g.key); if(b) b.className = (g===cur?'active':''); });
+setInterval(refresh, 500);
+frame.addEventListener('load', ()=>setTimeout(refresh, 300));
+</script>
+</body>
+</html>

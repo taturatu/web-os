@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- ChromeOS Gallery: white picture glyph on a magenta disc
+       (owner's icon close-up, 2026-12-03). The mountains are cut in
+       the disc colour; a pale sparkle sits at the glyph's top right,
+       like the real Gallery mark. -->
+  <circle cx="24" cy="24" r="22" fill="#d81b60"/>
+  <rect x="13.5" y="14.5" width="21" height="19" rx="3" fill="#fff"/>
+  <path fill="#d81b60" d="M16 31l5.2-5.8 3.6 4 3-3.2 4.2 5z"/>
+  <circle cx="19.6" cy="20.4" r="1.7" fill="#d81b60"/>
+  <path fill="#f48fb1" d="M33.4 9.4l.95 2.45 2.45.95-2.45.95-.95 2.45-.95-2.45-2.45-.95 2.45-.95z"/>
+</svg>

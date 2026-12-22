@@ -1,0 +1,439 @@
+@import "tailwindcss";
+
+/* ---- Newly installed app: pop + glow on desktop / phone home ---- */
+@keyframes app-pop-in {
+  0% {
+    transform: scale(0.3);
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0);
+  }
+  55% {
+    transform: scale(1.14);
+    box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.85), 0 0 22px rgba(56, 189, 248, 0.75);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.55), 0 0 14px rgba(56, 189, 248, 0.45);
+  }
+}
+.app-just-installed {
+  animation: app-pop-in 650ms cubic-bezier(0.22, 1.3, 0.36, 1) both;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overscroll-behavior: none;
+}
+
+#root {
+  height: 100%;
+  height: 100dvh;
+  margin: 0;
+  overscroll-behavior: none;
+}
+
+body {
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---- Boot splash animations (transform/opacity only, phone-safe) ---- */
+@keyframes boot-pane-in {
+  0% {
+    opacity: 0;
+    transform: translate(var(--dx, 0), var(--dy, 0)) scale(0.35) rotate(var(--rot, 0deg));
+  }
+  60% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1.08) rotate(0deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+}
+.boot-pane {
+  animation: boot-pane-in 700ms cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+
+@keyframes boot-glow-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+.boot-glow {
+  animation: boot-glow-pulse 2.4s ease-in-out 0.8s infinite;
+}
+
+@keyframes boot-drift-a {
+  from {
+    transform: translate(0, 0) scale(1);
+  }
+  to {
+    transform: translate(70px, 46px) scale(1.15);
+  }
+}
+.boot-drift-a {
+  animation: boot-drift-a 9s ease-in-out infinite alternate;
+}
+@keyframes boot-drift-b {
+  from {
+    transform: translate(0, 0) scale(1.1);
+  }
+  to {
+    transform: translate(-64px, -40px) scale(0.95);
+  }
+}
+.boot-drift-b {
+  animation: boot-drift-b 11s ease-in-out infinite alternate;
+}
+
+@keyframes boot-particle-rise {
+  0% {
+    transform: translateY(0);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--po, 0.6);
+  }
+  100% {
+    transform: translateY(-46vh);
+    opacity: 0;
+  }
+}
+.boot-particle {
+  animation-name: boot-particle-rise;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes boot-shimmer-move {
+  from {
+    left: -50%;
+  }
+  to {
+    left: 110%;
+  }
+}
+.boot-shimmer {
+  animation: boot-shimmer-move 1.4s ease-in-out infinite;
+}
+
+@keyframes boot-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.boot-step-in {
+  animation: boot-step-in 260ms ease-out both;
+}
+
+@keyframes boot-title-in {
+  from {
+    opacity: 0;
+    letter-spacing: 0.35em;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    letter-spacing: 0.02em;
+    transform: translateY(0);
+  }
+}
+.boot-title {
+  animation: boot-title-in 800ms ease-out 250ms both;
+}
+
+@keyframes boot-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.boot-fade-in {
+  animation: boot-fade-in 700ms ease-out both;
+}
+
+@keyframes boot-letter-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.7);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.06);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.boot-letter {
+  animation: boot-letter-in 480ms cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+
+@keyframes boot-ring-expand {
+  0% {
+    opacity: 0.55;
+    transform: translate(-50%, -50%) scale(0.9);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.5);
+  }
+}
+.boot-ring {
+  animation: boot-ring-expand 2.8s ease-out infinite;
+}
+
+@keyframes boot-band-sweep {
+  0% {
+    transform: translateX(-60vw) skewX(-12deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(170vw) skewX(-12deg);
+    opacity: 0;
+  }
+}
+.boot-band {
+  animation: boot-band-sweep 3.8s ease-in-out infinite;
+}
+
+@keyframes boot-logo-final {
+  0% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(1.09);
+  }
+  55% {
+    transform: scale(0.98);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.boot-logo-final {
+  animation: boot-logo-final 1.3s ease-out both;
+}
+
+@keyframes boot-logo-sweep {
+  from {
+    left: -55%;
+  }
+  to {
+    left: 110%;
+  }
+}
+.boot-logo-sweep {
+  animation: boot-logo-sweep 1.1s ease-in-out 120ms both;
+}
+
+@keyframes boot-welcome-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    letter-spacing: 0.3em;
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    letter-spacing: 0.05em;
+  }
+}
+.boot-welcome {
+  animation: boot-welcome-in 700ms ease-out both;
+}
+
+/* ---- Setup wizard (OOBE) animations ---- */
+@keyframes oobe-step-next {
+  from {
+    opacity: 0;
+    transform: translateX(30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.oobe-step-next {
+  animation: oobe-step-next 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes oobe-step-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.oobe-step-prev {
+  animation: oobe-step-prev 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* The wizard's host mark gently bobbing while it "talks". */
+@keyframes oobe-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+.oobe-bob {
+  animation: oobe-bob 2.6s ease-in-out infinite;
+}
+
+@keyframes oobe-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.oobe-pop {
+  animation: oobe-pop 550ms cubic-bezier(0.22, 1.3, 0.36, 1) both;
+}
+
+/* ============================================================
+   Phone layout foundation — applies ONLY inside `.phone-app`,
+   the app-content area of the smartphone shell (PhoneShell).
+   Desktop-shell markup never carries `.phone-app`, so PC
+   rendering is completely untouched by everything below.
+   Standing rule (2026-11-25): every app ships a phone layout
+   designed for phones. Guide: docs/phone-layout-guide.md
+   ============================================================ */
+.phone-app {
+  overflow-x: clip;
+}
+
+/* Media never widens the layout. */
+.phone-app img,
+.phone-app video,
+.phone-app iframe,
+.phone-app canvas,
+.phone-app svg {
+  max-width: 100%;
+}
+
+/* Long code / log output scrolls inside its own block. */
+.phone-app pre {
+  overflow-x: auto;
+}
+
+/* Form controls: readable (16px also stops focus auto-zoom) and
+   tall enough to tap. */
+.phone-app input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.phone-app select {
+  min-height: 44px;
+  font-size: 16px;
+}
+.phone-app textarea {
+  font-size: 16px;
+}
+.phone-app input[type="range"] {
+  min-height: 36px;
+}
+.phone-app input[type="checkbox"],
+.phone-app input[type="radio"] {
+  min-width: 22px;
+  min-height: 22px;
+}
+
+/* Buttons are tappable by default. Intrinsically dense board
+   grids (gomoku intersections, periodic table cells, …) opt out
+   by putting `tap-dense` on the board container or the button. */
+.phone-app button {
+  min-height: 40px;
+}
+.phone-app .tap-dense button,
+.phone-app button.tap-dense {
+  min-height: 0;
+}
+
+/* Badge-size text (10–11px on PC) becomes readable. */
+.phone-app [class~="text-[10px]"],
+.phone-app [class~="text-[11px]"] {
+  font-size: 12px;
+}
+
+/* ---- Utilities for app authors (inert outside .phone-app) ---- */
+/* Stack a side-by-side pane layout into one column. */
+.phone-app .phone-stack {
+  flex-direction: column !important;
+}
+.phone-app .phone-stack > * {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+/* Let a wide block (table, board, strip) scroll within itself. */
+.phone-app .phone-scroll-x {
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch;
+}
+/* Hide a PC-only auxiliary pane on phones. */
+.phone-app .phone-hide {
+  display: none !important;
+}
+/* Allow a toolbar row to wrap instead of overflowing. */
+.phone-app .phone-wrap {
+  flex-wrap: wrap !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-pane,
+  .boot-glow,
+  .boot-drift-a,
+  .boot-drift-b,
+  .boot-particle,
+  .boot-shimmer,
+  .boot-title,
+  .boot-fade-in,
+  .boot-letter,
+  .boot-ring,
+  .boot-band,
+  .boot-logo-final,
+  .boot-logo-sweep,
+  .boot-welcome,
+  .oobe-step-next,
+  .oobe-step-prev,
+  .oobe-bob,
+  .oobe-pop {
+    animation: none;
+  }
+}

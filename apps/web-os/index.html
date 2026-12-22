@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>Web OS</title>
+    <meta name="description" content="ブラウザで動くデスクトップ環境 Web OS" />
+    <meta name="google-site-verification" content="RlCEU6y91H8I4MtuZpdspIaS-HdEWpuTRO5ZblO0Fek" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#0f172a" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Web OS" />
+    <!-- build: 2026-11-24 redeploy-fix1 -->
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      // Cloudflare Web Analytics (manual install, 2026-12-12): the
+      // beacon loads ONLY on the standard edition's host. Every other
+      // flavour shares this shell and stays unmeasured.
+      if (location.hostname === "qbr7z6h9vvop1415ojbox6k8k.pages.dev") {
+        var s = document.createElement("script");
+        s.type = "module";
+        s.src = "https://static.cloudflareinsights.com/beacon.min.js";
+        s.setAttribute(
+          "data-cf-beacon",
+          '{"token":"YOUR_CF_BEACON_TOKEN"}',
+        );
+        document.head.appendChild(s);
+        // Google Analytics (GA4 property "Web OS", standard-edition
+        // stream) — same host gate as the beacon above.
+        var g = document.createElement("script");
+        g.async = true;
+        g.src =
+          "https://www.googletagmanager.com/gtag/js?id=G-XXXXXXXXXX";
+        document.head.appendChild(g);
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = function () {
+          window.dataLayer.push(arguments);
+        };
+        window.gtag("js", new Date());
+        window.gtag("config", "G-XXXXXXXXXX");
+      }
+    </script>
+  </body>
+</html>

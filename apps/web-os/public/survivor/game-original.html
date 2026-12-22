@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>速さの公式・穴埋めサバイバーズ｜遠距離敵増加版</title>
+<style>
+:root{--ink:#ecf6ff;--muted:#9bc0d8;--cyan:#65f2f0;--orange:#ff9b38;--violet:#ac86ff;--red:#ff6172;--blue:#58aaff}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#060c1d;color:var(--ink);font-family:'Hiragino Kaku Gothic ProN','Yu Gothic',Meiryo,sans-serif;-webkit-tap-highlight-color:transparent;touch-action:none}
+button{font-family:inherit;cursor:pointer;touch-action:manipulation}button:focus-visible{outline:3px solid #fff;outline-offset:3px}#stage{position:fixed;inset:0;width:100%;height:100%;display:block;background:#07101e}
+#vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 37%,rgba(1,4,19,.49) 100%)}
+.hud{position:fixed;top:0;left:0;right:0;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:12px 18px;pointer-events:none;z-index:8}
+.hud>*{pointer-events:auto}.hud-left{min-width:220px;max-width:320px;width:29vw}.eyebrow{font-size:11px;letter-spacing:2px;color:#7fe8eb;font-weight:900;text-shadow:0 0 9px #2cdce884}.hud-title{font-size:20px;font-weight:1000;line-height:1.3;text-shadow:0 2px 6px #000}.hp-line{display:flex;align-items:center;gap:9px;margin-top:6px}.hp-line strong{font-size:12px;min-width:58px}.hp-track{flex:1;background:#17263b;border:2px solid #58718f;border-radius:12px;height:16px;overflow:hidden;box-shadow:inset 0 1px 7px #000}
+#hp-fill{height:100%;width:100%;border-radius:9px;background:linear-gradient(90deg,#ff5d71,#ffa8a9);transition:width .2s;box-shadow:0 0 9px #fa486d}.hud-center{text-align:center;min-width:130px;background:#071428cf;border:1px solid #446079;border-radius:15px;padding:6px 18px;box-shadow:0 8px 22px #0006}.tiny{font-size:11px;letter-spacing:1px;color:#a8d1e4;font-weight:900}.timer{font-size:clamp(25px,3vw,37px);color:#fff;font-weight:1000;line-height:1.05;font-variant-numeric:tabular-nums;text-shadow:0 0 15px #30d8f680}
+.hud-right{display:flex;gap:10px;align-items:start}.count-card{min-width:122px;background:#06182ad9;border:1px solid #4e7886;border-radius:14px;padding:7px 12px;text-align:center}.count-card strong{display:block;font-size:22px;color:#ffd36f;line-height:1.1;font-variant-numeric:tabular-nums}.icon-btn{width:38px;height:38px;background:#142a3fcb;color:#effaff;border:1px solid #5b8097;border-radius:12px;font-size:20px}
+#skillsBar{position:fixed;top:92px;right:16px;z-index:8;display:flex;gap:6px;pointer-events:none;flex-wrap:wrap;max-width:200px;justify-content:flex-end}.skill-chip{background:#0a1934d9;border:1px solid #536d9c;border-radius:9px;padding:5px 7px;font-weight:1000;font-size:13px;box-shadow:0 3px 10px #0006}
+#bottomHelp{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);font-size:12px;color:#d2deec;background:#091b2ac9;border:1px solid #456079;border-radius:20px;padding:7px 17px;z-index:5;pointer-events:none;white-space:nowrap}
+#toast{position:fixed;left:50%;top:21%;transform:translate(-50%,-20px);background:#0b2534df;border:2px solid #61f8e7;border-radius:18px;padding:13px 20px;color:#eaffff;white-space:nowrap;font-size:19px;font-weight:1000;z-index:21;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;text-shadow:0 2px 8px #000;box-shadow:0 10px 30px #0008}#toast.show{opacity:1;transform:translate(-50%,0)}
+.overlay{position:fixed;inset:0;z-index:20;background:rgba(2,6,21,.79);display:flex;justify-content:center;align-items:center;padding:18px;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;backdrop-filter:blur(7px)}.overlay.hidden{display:none}.panel{position:relative;width:min(730px,100%);max-height:calc(100dvh - 28px);overflow:auto;background:linear-gradient(155deg,#152945 0%,#101b35 65%,#211b45 100%);border:2px solid #51718e;border-radius:27px;padding:clamp(16px,3.4vw,33px);text-align:center;box-shadow:0 24px 95px #000c, inset 0 0 65px #5260ab1a;touch-action:pan-y}.panel:before{content:'';position:absolute;height:4px;left:26px;right:26px;top:0;background:linear-gradient(90deg,#2fbbff,#a67aff,#ff8b69);border-radius:9px}
+.kicker{font-size:12px;font-weight:1000;color:#80e6f3;letter-spacing:3px}.big-title{font-size:clamp(34px,6vw,61px);font-weight:1000;line-height:1.1;margin:7px 0 12px;background:linear-gradient(180deg,#fff 18%,#ffe18b 85%);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:0 4px 25px #ff7b7b30}.desc{color:#c4d3e6;font-size:15px;font-weight:700;line-height:1.95}.hero-sigils{display:flex;align-items:center;justify-content:center;gap:18px;margin:20px 0;font-size:clamp(34px,6vw,62px);filter:drop-shadow(0 0 14px #90c3fd6a)}
+.primary{border:0;border-radius:15px;min-height:53px;padding:12px 27px;background:linear-gradient(135deg,#ffad49,#f26853);color:#16182a;font-weight:1000;font-size:21px;box-shadow:0 6px 0 #94412c,0 12px 28px #f75a4e50;transition:transform .12s}.primary:active{transform:translateY(4px);box-shadow:0 2px 0 #94412c}.secondary{background:#1c3552;color:#e8f4ff;border:2px solid #64829f;border-radius:12px;padding:12px 17px;font-weight:900;font-size:15px}.rule-row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:15px auto 21px}.rule{background:#20324c;border:1px solid #425c78;border-radius:13px;color:#b9d8e9;padding:8px 13px;font-size:12px;font-weight:800}
+.quiz-clock{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#111d39;border:2px solid #6dc7e8;border-radius:14px;padding:8px 14px;margin:4px 0 8px;font-size:15px;font-weight:1000;color:#c9ecff}
+.quiz-clock strong{font-variant-numeric:tabular-nums;font-size:29px;color:#ffeb8b;line-height:1}
+.quiz-clock.urgent{border-color:#ff647c;background:#422031;animation:quizPulse .65s infinite alternate}.quiz-clock.urgent strong{color:#ff7070}
+@keyframes quizPulse{from{box-shadow:0 0 0 #f74c5c00}to{box-shadow:0 0 19px #ff426f88}}
+.quiz-time-track{height:9px;background:#243754;border-radius:10px;overflow:hidden;margin:0 0 10px}.quiz-time-fill{height:100%;width:100%;background:linear-gradient(90deg,#40deba,#ffde74);border-radius:10px;transition:width .07s linear}
+.quiz-time-fill.urgent{background:linear-gradient(90deg,#f4516b,#ff8a58)}
+.quiz-head{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:13px}.quiz-tag{border:1px solid #5addf0;color:#76e9fa;border-radius:10px;padding:6px 10px;font-size:12px;font-weight:1000}.quiz-number{color:#a9c1dd;font-weight:1000;font-size:12px}.question{font-size:clamp(21px,3.2vw,29px);font-weight:1000;line-height:1.5;margin:9px 0 15px;color:#fff;word-break:keep-all}.quiz-figure{margin:6px auto 2px;width:min(230px,52vw);height:125px;display:flex;justify-content:center;align-items:center}.quiz-figure svg{max-width:100%;height:100%;filter:drop-shadow(0 8px 8px #0005)}.quiz-figure svg text{font-family:Meiryo,sans-serif;font-weight:800;font-size:14px;fill:#fdf7e8}.quiz-foot{color:#8ce4ee;font-weight:800;font-size:13px;margin:5px 0 11px}.answers{display:grid;grid-template-columns:1fr 1fr;gap:13px}.answer{background:#233a57;border:2px solid #65839f;color:#f8fdff;border-radius:15px;min-height:80px;padding:15px 8px;font-size:clamp(19px,2.6vw,25px);font-weight:1000;box-shadow:0 5px 0 #0b1a31;transition:background .12s,transform .12s}.answer:hover{background:#2c4f75}.answer:active{transform:translateY(3px)}.answer:disabled{opacity:.65;cursor:default}.hintline{font-size:13px;color:#a3b8d5;margin-top:17px}
+.mark{font-size:clamp(118px,19vw,190px);font-weight:1000;line-height:1;letter-spacing:-10px;filter:drop-shadow(0 0 16px currentColor);margin:7px auto}.mark.ok{color:#ff475a}.mark.ng{color:#3d91ff}.feedback-title{font-size:26px;font-weight:1000;margin:6px 0;color:#fff}.feedback-sub{font-size:17px;font-weight:800;color:#b3ccdf;line-height:1.7}
+.skill-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:17px}.skill-card{border:2px solid #667fa3;border-radius:19px;background:linear-gradient(180deg,#273a5a,#15253e);color:#fff;padding:16px 9px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:214px;transition:transform .14s,box-shadow .14s}.skill-card:hover{transform:translateY(-4px);box-shadow:0 0 18px #8cbaf74d}.skill-card:active{transform:translateY(1px)}.skill-emoji{font-size:49px;filter:drop-shadow(0 0 11px #ffffff6b)}.skill-title{font-size:17px;font-weight:1000}.skill-desc{font-size:12px;color:#bed2eb;line-height:1.6;font-weight:700}.skill-level{font-size:11px;color:#ffda87;font-weight:1000;letter-spacing:1px}.subheads{font-size:14px;color:#b9d0e4;font-weight:900;margin:9px 0 12px}
+.final-time{font-size:clamp(58px,11vw,90px);color:#ffdb88;font-weight:1000;text-shadow:0 0 25px #ff9d477c;line-height:1.1;margin:7px 0}.final-stats{display:flex;gap:10px;justify-content:center;margin:20px 0;flex-wrap:wrap}.stat{background:#1b314b;border:1px solid #4c728c;border-radius:14px;padding:12px;min-width:110px;flex:1}.stat strong{display:block;font-size:25px;color:#8af2ed}.stat small{display:block;color:#c4d5e4;font-size:12px;font-weight:700}
+#joystick{position:fixed;bottom:44px;left:24px;width:128px;height:128px;border-radius:50%;border:3px solid #9fc0dd69;background:radial-gradient(circle,#163c5c85,#10223555);z-index:9;display:none;touch-action:none}#stick{position:absolute;width:52px;height:52px;left:35px;top:35px;background:#a0eaf4a8;border:3px solid #dbffffa9;border-radius:50%;box-shadow:0 0 20px #57fbff55;pointer-events:none}
+#damageFlash{position:fixed;inset:0;z-index:6;pointer-events:none;opacity:0;background:radial-gradient(circle,transparent 25%,#ff27495a 95%)}
+.ranger-meter{display:block;width:max-content;max-width:100%;margin-top:4px;color:#f4bcff;font-size:12px;font-weight:900;background:#2c113eb5;border:1px solid #a65fce9e;border-radius:9px;padding:3px 9px;text-shadow:0 1px 3px #000} .danger-meter{display:inline-block;margin-top:5px;padding:5px 11px;border-radius:10px;background:#10283dcb;border:1px solid #7194a7;color:#cceffa;font-weight:900;font-size:12px;letter-spacing:.3px;transition:background .18s,color .18s,border-color .18s}
+.danger-meter.warn{background:#3d240cda;border-color:#ffb14d;color:#ffdf91}.danger-meter.danger{background:#581c2bea;border-color:#ff4776;color:#ffe2ed;box-shadow:0 0 13px #ff3b6e66}
+@media(max-width:600px){.danger-meter{font-size:9px;padding:3px 5px;line-height:1.3}}
+@media (pointer:coarse){#joystick{display:block}#bottomHelp{bottom:9px;font-size:10px;padding:5px 9px;left:auto;right:10px;transform:none}#skillsBar{top:110px}}
+@media(max-width:600px){.hud{padding:8px;gap:5px}.hud-left{width:38%;min-width:0}.eyebrow{font-size:8px;letter-spacing:.6px}.hud-title{font-size:13px}.hp-line{gap:3px}.hp-line strong{font-size:9px;min-width:37px}.hp-track{height:11px;border-width:1px}.hud-center{min-width:95px;padding:5px 8px}.timer{font-size:24px}.tiny{font-size:9px}.hud-right{gap:4px}.count-card{min-width:80px;padding:5px}.count-card strong{font-size:16px}.icon-btn{width:30px;height:30px;font-size:17px}.panel{padding:18px 13px;border-radius:18px}.skill-grid{grid-template-columns:1fr 1fr;gap:8px}.skill-card{min-height:145px;padding:9px 5px}.skill-emoji{font-size:35px}.skill-title{font-size:14px}.skill-desc{font-size:10px}.answers{gap:9px}.answer{min-height:66px;padding:8px;font-size:18px}.question{font-size:23px}.stat{min-width:0;padding:9px 5px}.stat strong{font-size:21px}}
+@media(max-height:640px){.panel{padding:12px 18px}.hero-sigils{margin:5px;font-size:35px}.big-title{font-size:36px;margin:3px}.rule-row{margin:8px auto}.question{margin:8px auto 12px}.answer{min-height:58px}.skill-card{min-height:143px}.skill-emoji{font-size:35px}.mark{font-size:100px}}
+
+#bossHud{position:fixed;z-index:9;top:82px;left:50%;transform:translateX(-50%);width:min(400px,68vw);background:#1c112de8;border:2px solid #fb7967;border-radius:15px;padding:8px 13px;box-shadow:0 0 25px #f44b5480;pointer-events:none;text-align:center}
+#bossHud.hidden{display:none}.boss-head{display:flex;gap:9px;align-items:center;justify-content:space-between;font-size:14px;font-weight:1000;color:#ffe5ac}.boss-head span:last-child{color:#ff8b8f}.boss-hp-track{width:100%;height:14px;margin-top:7px;background:#290e2a;border:2px solid #b95c6b;border-radius:12px;overflow:hidden}.boss-hp-fill{height:100%;width:100%;background:linear-gradient(90deg,#ee506b,#ffa23e);transition:width .16s}
+@media(max-width:600px){#bossHud{top:111px;width:min(360px,93vw);padding:6px 11px}.boss-head{font-size:11px}#bossHud .boss-hp-track{height:10px}}
+
+/* 算数の公式を文字だけで大きく読みやすく表示。 */
+.speed-formula-figure{margin:10px auto 14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:13px;padding:19px 13px;width:min(650px,100%);min-height:158px;border-radius:21px;background:linear-gradient(145deg,#103c55,#223662);border:2px solid #55daef;box-shadow:inset 0 0 21px #80d7ee21,0 8px 22px #0005}
+.formula-caption{font-size:clamp(13px,1.8vw,17px);font-weight:900;color:#c2f4ff}
+.speed-formula-line{font-size:clamp(24px,4.35vw,39px);font-weight:1000;color:#fff7c6;letter-spacing:.01em;white-space:nowrap;line-height:1.75;text-shadow:0 3px 10px #0005}
+.speed-blank{display:inline-flex;min-width:1.05em;align-items:center;justify-content:center;color:#ffeb63;background:#ffbb3250;border:2px dashed #ffd465;border-radius:9px;line-height:1.25;padding:0 3px;vertical-align:middle}
+.speed-answers{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.speed-answers .answer{font-size:clamp(18px,2.4vw,27px);min-height:78px}
+@media(max-width:640px){.speed-formula-figure{margin:5px auto 7px;min-height:111px;padding:13px 6px;gap:6px}.speed-formula-line{font-size:clamp(18px,5.3vw,28px)}.formula-caption{font-size:12px}.speed-answers{gap:6px}.speed-answers .answer{font-size:clamp(16px,4vw,20px);min-height:64px;padding:10px 3px}.question{font-size:clamp(18px,4.4vw,24px)}}
+</style></head><body>
+<canvas id="stage" aria-label="敵をよけながら自動攻撃するゲーム画面"></canvas><div id="vignette"></div><div id="damageFlash"></div>
+<div class="hud" id="hud" style="display:none">
+ <div class="hud-left"><div class="eyebrow">SURVIVAL ADVENTURE</div><div class="hud-title">⚔️ 速さの公式・穴埋めサバイバーズ</div><div class="hp-line"><strong id="hpText">❤ 100/100</strong><div class="hp-track"><div id="hp-fill"></div></div></div><div class="danger-meter" id="dangerMeter">敵のHP ×1｜ミス 0回</div><div class="ranger-meter" id="rangerMeter">🎯 遠距離敵の出現率 2.0％</div></div>
+ <div class="hud-center"><div class="tiny">⏱ 生存タイム</div><div class="timer" id="timer">00:00</div></div>
+ <div class="hud-right"><div class="count-card"><div class="tiny">次のクイズまで</div><strong id="nextQuiz">10.0秒</strong></div><button id="sound" class="icon-btn" aria-label="音の切り替え">🔊</button><button id="pause" class="icon-btn" aria-label="一時停止">Ⅱ</button></div>
+</div>
+<div id="bossHud" class="hidden" aria-live="polite"><div class="boss-head"><span>👹 ボス戦 <span id="bossNumber">1</span>　HP <span id="bossHpText">0/0</span></span><span>被弾 <span id="bossHits">0</span>/3</span></div><div class="boss-hp-track"><div id="bossHpFill" class="boss-hp-fill"></div></div></div><div id="skillsBar"></div><div id="bottomHelp" style="display:none">🎮 矢印キー / WASD で移動　💗 赤紫の球は敵の攻撃！</div><div id="toast" role="status"></div>
+<div id="joystick" aria-label="移動スティック"><div id="stick"></div></div>
+<div class="overlay" id="modal"><div class="panel" id="panel"></div></div>
+<script>
+(()=>{'use strict';
+const canvas=document.getElementById('stage'),ctx=canvas.getContext('2d',{alpha:false});
+const $=id=>document.getElementById(id);const panel=$('panel'),modal=$('modal');
+const TAU=Math.PI*2,rand=(a,b)=>a+Math.random()*(b-a),irand=(a,b)=>Math.floor(rand(a,b+1)),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const pick=a=>a[Math.floor(Math.random()*a.length)];function shuffle(a){for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+const S={state:'menu',time:0,next:10,quizzes:0,completedQuizzes:0,correct:0,wrong:0,kills:0,hp:100,maxHp:100,px:0,py:0,camX:0,camY:0,heroPhase:0,invuln:0,hitFlash:0,enemies:[],projectiles:[],enemyShots:[],particles:[],effects:[],drops:[],scheduled:[],damageNumbers:[],levels:{},basicCD:0,fireCD:3,iceCD:2,lightningCD:3,spawnCD:0,shake:0,run:0,last:performance.now(),keys:new Set(),touch:{x:0,y:0,active:false},mouse:{x:0,y:0,active:false},w:0,h:0,dpr:1,sound:true,quiz:null,quizTimer:null,quizDeadline:0,quizLimit:0,bossStage:false,boss:null,bossHits:0,bossClears:0,bossBaseHp:0,bossAttacks:[],bossClearPending:false,bossDamageCD:0,deathCause:'',used:[],best:0};
+try{S.best=Number(localStorage.getItem('speedFormulaClozeSurvivorsBest')||0)||0}catch(e){}
+const SKILLS=[
+{id:'fire',icon:'🔥',title:'灼熱の爆炎',desc:'周囲の敵を巻き込む広範囲の炎を放つ！',color:'#ff8c3e'},
+{id:'ice',icon:'❄️',title:'氷結連射',desc:'氷のつぶてを連続発射！敵の動きを遅くする。',color:'#87e9ff'},
+{id:'lightning',icon:'⚡',title:'連鎖の雷',desc:'雷が敵から敵へ次々とつながる！',color:'#dfadff'},
+{id:'power',icon:'💥',title:'攻撃力アップ',desc:'すべての攻撃のダメージを強化！',color:'#ffa37b'},
+{id:'haste',icon:'🌪️',title:'連続攻撃強化',desc:'通常攻撃や属性スキルの発動間隔を短縮！',color:'#a9ffcc'},
+{id:'radius',icon:'☀️',title:'範囲・射程強化',desc:'炎の範囲や雷の連鎖距離が広くなる！',color:'#f8d980'},
+{id:'frost',icon:'🧊',title:'氷の増幅',desc:'氷弾の数と連射性能がアップ！',color:'#b4f7ff'},
+{id:'chain',icon:'🔗',title:'雷の増幅',desc:'雷が連鎖する敵の数が増える！',color:'#f3a8ff'}];
+const level=id=>S.levels[id]||0;
+function baseDamage(){return 30+S.correct*7+level('power')*15}
+// 一発で倒せない強敵へ：通常・炎・氷・雷の単発最大威力を計算。
+function strongestSingleHit(){
+ const d=baseDamage();
+ return Math.max(d,d*1.13+level('fire')*18,d*1.05+level('ice')*9,d*1.05+level('lightning')*14);
+}
+function enemyHpMultiplier(){return Math.pow(2,S.wrong)}
+function enemyHp(){
+ const weakHp=Math.min(11+S.time*.19,baseDamage()*.68);
+ if(S.wrong===0)return weakHp;
+ // 1ミスで最大の単発ダメージを超えるHP。以降のミスでさらに上昇。
+ return Math.max(weakHp*enemyHpMultiplier(),strongestSingleHit()*1.65*Math.pow(1.5,S.wrong-1));
+}
+// ミス１回で敵の数・移動速度が上がり、立ち止まると囲まれやすくなる。
+function wavePressure(){return S.wrong>=2?3.9:S.wrong===1?2.9:1}
+function doubleLivingEnemyHp(){
+ const strong=enemyHp();
+ for(const e of S.enemies){if(e.hp<=0||e.type==='boss')continue;
+   const next=Math.max(e.max*2,strong);
+   e.max=next;e.hp=Math.max(e.hp*2,next);e.hitsTaken=0;
+   e.speed*=S.wrong===1?1.35:1.12;
+ }
+}
+
+// 遠距離攻撃モンスターは初期2%、クイズ解答が確定するたび0.5ポイント上昇。
+// どんな長時間プレイでも確率は100%を超えない。
+function rangerSpawnChance(){return Math.min(1,0.02+S.completedQuizzes*0.005)}
+function rangerSpawnPercent(){return (rangerSpawnChance()*100).toFixed(1)}
+function speedFactor(){return 1+level('haste')*.24}
+function playNote(freq=440,dur=.12,type='sine',vol=.035){if(!S.sound)return;try{const a=window.__audio||(window.__audio=new (window.AudioContext||window.webkitAudioContext)());if(a.state==='suspended')a.resume();const o=a.createOscillator(),g=a.createGain();o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(vol,a.currentTime);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+dur);o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+dur)}catch(e){}}
+function beepGood(){[560,740,930].forEach((v,i)=>setTimeout(()=>playNote(v,.22,'sine',.045),i*85))}function beepBad(){playNote(240,.25,'sawtooth',.028)}
+// 問題は「道のり・速さ・時間」の3つの公式の言葉の穴埋めだけ。
+// 数字や計算は一切出題しない。1つの式につき3か所の空欄＝計9パターン。
+const SPEED_FORMULAS=[
+ ['道のり','÷','速さ','＝','時間'],
+ ['速さ','＝','道のり','÷','時間'],
+ ['道のり','＝','速さ','×','時間']
+];
+const SPEED_WORDS=['道のり','速さ','時間'];
+const bank=[];
+for(let fi=0;fi<SPEED_FORMULAS.length;fi++){
+ const tokens=SPEED_FORMULAS[fi];
+ for(let i=0;i<tokens.length;i++){
+  if(!SPEED_WORDS.includes(tokens[i]))continue;
+  const display=tokens.map((v,idx)=>idx===i?'□':v).join(' ');
+  const full=tokens.join(' ');
+  const answer=tokens[i];
+  bank.push({key:`${fi}-${i}`,type:'cloze',display,text:'□ に入る言葉を選ぼう！',
+    opts:[...SPEED_WORDS],answer,explain:`正しい公式は「${full}」です。`});
+ }
+}
+function makeQuiz(){
+ let candidates=bank.filter(q=>!S.used.includes(q.key));
+ if(!candidates.length){S.used=[];candidates=[...bank]}
+ const q=pick(candidates);S.used.push(q.key);
+ return {...q,opts:shuffle([...q.opts])};
+}
+function size(){S.dpr=Math.min(2,window.devicePixelRatio||1);S.w=window.innerWidth;S.h=window.innerHeight;canvas.width=Math.round(S.w*S.dpr);canvas.height=Math.round(S.h*S.dpr);canvas.style.width=S.w+'px';canvas.style.height=S.h+'px';ctx.setTransform(S.dpr,0,0,S.dpr,0,0)}window.addEventListener('resize',size);size();
+function openPanel(html){panel.innerHTML=html;modal.classList.remove('hidden')}
+function closePanel(){modal.classList.add('hidden')}
+function fmt(t){let a=Math.floor(Math.max(0,t));return String(Math.floor(a/60)).padStart(2,'0')+':'+String(a%60).padStart(2,'0')}
+function showMenu(){clearQuizTimer();S.state='menu';S.bossStage=false;$('bossHud').classList.add('hidden');$('hud').style.display='none';$('bottomHelp').style.display='none';$('skillsBar').innerHTML='';openPanel(`<div class="kicker">10秒ごとに 速さの公式で進化！</div><h1 class="big-title">⚔️ 速さの公式<br>穴埋めサバイバーズ</h1><div class="hero-sigils">🔥 ❄️ ⚡</div><p class="desc">大量の敵を自動攻撃でなぎ倒そう！ ただしクイズを1回のミスで敵が一撃で倒せなくなる！<br><b style="color:#ffe48b">10秒ごとの速さの公式・穴埋めクイズに正解</b>すると、炎・氷・雷のスキルで進化できる！<br>どこまで生き残れるかな？</p><div class="rule-row"><span class="rule">🎮 矢印キー・WASD / スマホのパッドで移動</span><span class="rule">⚔️ 攻撃は自動</span><span class="rule">🎯 遠距離敵は最初2％！ 1問ごとに＋0.5％（赤紫の直進弾）</span><span class="rule">❗ １ミスで敵が一撃に耐える！ 止まると危険！</span><span class="rule">⏳ 公式の穴埋めはすべて5秒（時間切れもミス）</span><span class="rule">👹 ５問ごとに龍ボス／HPは初回２倍、以後３倍</span><span class="rule">❤️ 正解しても体力は回復しない</span><span class="rule">⏱ 生存時間がスコア</span></div><button id="start" class="primary">▶ 冒険をスタート！</button>${S.best?`<p class="subheads">🏆 最高記録 ${fmt(S.best)}</p>`:''}`);$('start').onclick=start}
+function reset(){clearQuizTimer();S.run++;S.time=0;S.next=10;S.quizzes=0;S.completedQuizzes=0;S.correct=0;S.wrong=0;S.kills=0;S.hp=100;S.maxHp=100;S.px=0;S.py=0;S.camX=0;S.camY=0;S.invuln=0;S.enemies=[];S.projectiles=[];S.enemyShots=[];S.particles=[];S.effects=[];S.drops=[];S.scheduled=[];S.damageNumbers=[];S.levels={};S.basicCD=.12;S.fireCD=4.1;S.iceCD=2.8;S.lightningCD=3.8;S.spawnCD=.22;S.shake=0;S.used=[];S.keys.clear();S.touch.active=false;S.mouse.active=false;S.heroPhase=0;S.hitFlash=0;S.quiz=null;S.bossStage=false;S.boss=null;S.bossHits=0;S.bossClears=0;S.bossBaseHp=0;S.bossAttacks=[];S.bossClearPending=false;S.bossDamageCD=0;S.deathCause='';$('bossHud').classList.add('hidden')}
+function start(){reset();for(let i=0;i<44;i++)spawnEnemy(true);S.state='playing';closePanel();$('hud').style.display='flex';$('bottomHelp').style.display='block';updateHud();toast('💫 生き残れ！ 10秒ごとにクイズ！');S.last=performance.now()}
+function updateHud(){$('timer').textContent=fmt(S.time);$('nextQuiz').textContent=S.bossStage?'👹 ボス戦':Math.max(0,S.next-S.time).toFixed(1)+'秒';$('hpText').textContent='❤ '+Math.ceil(S.hp)+'/'+S.maxHp;$('hp-fill').style.width=clamp(S.hp/S.maxHp,0,1)*100+'%';$('skillsBar').innerHTML=SKILLS.filter(x=>level(x.id)).map(x=>`<span class="skill-chip" title="${x.title}">${x.icon}${level(x.id)}</span>`).join('');let meter=$('dangerMeter');meter.textContent=S.wrong?`敵は一撃に耐える！ 強化×${enemyHpMultiplier()}｜ミス ${S.wrong}回`:'敵のHP ×1｜ミス 0回';meter.className='danger-meter'+(S.wrong>=2?' danger':S.wrong===1?' warn':'');$('rangerMeter').textContent=`🎯 遠距離敵の出現率 ${rangerSpawnPercent()}％`;updateBossHud()}
+let toastId=0;function toast(msg){let id=++toastId;let n=$('toast');n.textContent=msg;n.classList.add('show');setTimeout(()=>{if(toastId===id)n.classList.remove('show')},1500)}
+// クイズ中は戦闘の時間を止めつつ、解答用の残り時間だけ現実時間で減らす。
+function clearQuizTimer(){if(S.quizTimer!=null){clearInterval(S.quizTimer);S.quizTimer=null}S.quizDeadline=0;}
+function tickQuizTimer(){
+ if(S.state!=='quiz')return;
+ const left=Math.max(0,(S.quizDeadline-performance.now())/1000);
+ const label=$('quizSeconds'), bar=$('quizTimeFill'), box=$('quizClock');
+ if(label)label.textContent=left.toFixed(1)+' 秒';
+ if(bar){bar.style.width=(left/S.quizLimit*100)+'%';bar.classList.toggle('urgent',left<=3)}
+ if(box)box.classList.toggle('urgent',left<=3);
+ if(left<=0)answer(null,true);
+}
+function showQuiz(){
+ clearQuizTimer();S.state='quiz';S.quizzes++;S.quiz=makeQuiz();const q=S.quiz;
+ S.quizLimit=5;
+ S.quizDeadline=performance.now()+S.quizLimit*1000;
+ openPanel(`<div class="quiz-head"><span class="quiz-tag">🚀 速さの公式・穴埋め！</span><span class="quiz-number">第${S.quizzes}問　正解でスキル獲得</span></div><div class="quiz-clock" id="quizClock" role="timer"><span>⏳ 残り時間</span><strong id="quizSeconds">${S.quizLimit.toFixed(1)} 秒</strong></div><div class="quiz-time-track"><div class="quiz-time-fill" id="quizTimeFill"></div></div><div class="speed-formula-figure"><div class="formula-caption">□に入る言葉を選んで、公式を完成させよう！</div><div class="speed-formula-line">${q.display.replace('□','<span class="speed-blank">□</span>')}</div></div><h2 class="question">${q.text}</h2><div class="answers speed-answers">${q.opts.map((v,i)=>`<button class="answer" data-ans="${i}">${['Ａ','Ｂ','Ｃ'][i]}　${v}</button>`).join('')}</div><p class="hintline">⏸ 戦闘は停止中。時間切れも不正解！ １回のミスで敵が強敵に変わる！</p>`);
+ panel.querySelectorAll('[data-ans]').forEach(b=>b.onclick=()=>answer(q.opts[Number(b.dataset.ans)]));
+ S.quizTimer=setInterval(tickQuizTimer,80);tickQuizTimer();
+}
+function answer(value,timedOut=false){if(S.state!=='quiz')return;if(performance.now()>=S.quizDeadline){timedOut=true;value=null;}clearQuizTimer();let yes=!timedOut&&value===S.quiz.answer;S.state='feedback';S.completedQuizzes++;if(yes){S.correct++;beepGood();}else{S.wrong++;doubleLivingEnemyHp();S.hp=Math.max(1,S.hp-9);beepBad()}updateHud();
+openPanel(`<div class="mark ${yes?'ok':'ng'}">${yes?'○':'×'}</div><h2 class="feedback-title">${yes?'大正解！ スキルを選ぼう！':timedOut?'時間切れ！ 不正解！':'ざんねん！ つぎで取り返そう！'}</h2><p class="feedback-sub">正しい答え：<b style="color:#fff">${S.quiz.answer}</b><br><span style="font-size:14px;color:#ffe29b">${S.quiz.explain}</span><br>${yes?'体力回復なし！ スキルで強化！':`体力－9　敵のHP強化！ 攻撃を一発は耐える！ (ミス${S.wrong}回)`}</p>`);let currentRun=S.run;setTimeout(()=>{if(S.state==='feedback'&&S.run===currentRun){if(yes)showSkills();else resumeAfterQuiz()}},1150)}
+function choices(){let initial=['fire','ice','lightning'];if(!S.correct||S.correct===1)return initial.map(id=>SKILLS.find(x=>x.id===id));let options=[];let unlocked=initial.filter(id=>!level(id));if(unlocked.length)options.push(SKILLS.find(s=>s.id===pick(unlocked)));let pool=SKILLS.filter(s=>!options.includes(s)&& (s.id!=='frost'||level('ice')>0) && (s.id!=='chain'||level('lightning')>0));while(options.length<3){let chosen=pick(pool);options.push(chosen);pool=pool.filter(x=>x!==chosen)}return shuffle(options)}
+function showSkills(){S.state='skill';const cs=choices();openPanel(`<div class="kicker">スキルを強化！</div><h2 style="font-size:clamp(25px,4vw,37px);margin:10px 0;color:#ffe4a9">✨ スキルを１つ選んで進化！</h2><p class="subheads">選ぶと、すぐに冒険が再開するよ</p><div class="skill-grid">${cs.map(s=>`<button class="skill-card" data-skill="${s.id}" style="border-color:${s.color}a6"><span class="skill-emoji">${s.icon}</span><span class="skill-title">${s.title}</span><span class="skill-level">${level(s.id)?'現在 Lv.'+level(s.id)+' → '+(level(s.id)+1):'NEW SKILL'}</span><span class="skill-desc">${s.desc}</span></button>`).join('')}</div>`);panel.querySelectorAll('[data-skill]').forEach(b=>b.onclick=()=>{if(S.state!=='skill')return;let id=b.dataset.skill;S.levels[id]=(S.levels[id]||0)+1;playNote(950,.3,'triangle',.05);toast(SKILLS.find(s=>s.id===id).icon+' '+SKILLS.find(s=>s.id===id).title+' Lv.'+level(id));if(id==='fire')S.fireCD=Math.min(S.fireCD,.35);if(id==='ice')S.iceCD=Math.min(S.iceCD,.25);if(id==='lightning')S.lightningCD=Math.min(S.lightningCD,.55);resumeAfterQuiz()})}
+function resumeAfterQuiz(){closePanel();S.state='playing';S.next+=10;S.last=performance.now();if(S.quizzes>0&&S.quizzes%5===0){beginBoss()}else if(S.wrong>=2){toast('🚨 1ミスで強敵！ 立ち止まらずに逃げろ！')}updateHud()}
+function pause(){if(S.state==='playing'){S.state='paused';openPanel(`<div class="kicker">PAUSE</div><h2 class="big-title" style="font-size:40px">⏸ ひとやすみ</h2><p class="desc">今の生存タイム：${fmt(S.time)}<br>時間は止まっているよ。</p><button class="primary" id="resume">▶ ぼうけんを続ける</button><div style="height:12px"></div><button class="secondary" id="quit">最初の画面にもどる</button>`);$('resume').onclick=()=>{S.state='playing';S.last=performance.now();closePanel()};$('quit').onclick=()=>{S.run++;showMenu()}}}
+$('pause').onclick=pause;$('sound').onclick=()=>{S.sound=!S.sound;$('sound').textContent=S.sound?'🔊':'🔇'};
+window.addEventListener('keydown',e=>{let k=e.key.toLowerCase();if('arrowleft arrowright arrowup arrowdown w a s d'.split(' ').includes(k)){e.preventDefault();S.keys.add(k)}if(k==='escape'&&S.state==='playing')pause();else if(k==='escape'&&S.state==='paused')$('resume').click()});window.addEventListener('keyup',e=>S.keys.delete(e.key.toLowerCase()));window.addEventListener('blur',()=>{S.keys.clear();S.touch.active=false;S.mouse.active=false});
+const joy=$('joystick'),stick=$('stick');let jid=null;function moveJoy(e){let r=joy.getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dy=e.clientY-r.top-r.height/2;let mag=Math.hypot(dx,dy)||1,scale=Math.min(mag,40)/mag;let x=dx*scale,y=dy*scale;stick.style.transform=`translate(${x}px,${y}px)`;S.touch.x=x/40;S.touch.y=y/40}joy.addEventListener('pointerdown',e=>{e.preventDefault();jid=e.pointerId;joy.setPointerCapture(jid);S.touch.active=true;moveJoy(e)});joy.addEventListener('pointermove',e=>{if(jid===e.pointerId)moveJoy(e)});function stopJoy(){jid=null;S.touch.active=false;S.touch.x=S.touch.y=0;stick.style.transform='translate(0,0)'}joy.addEventListener('pointerup',stopJoy);joy.addEventListener('pointercancel',stopJoy);
+canvas.addEventListener('pointerdown',e=>{if(S.state!=='playing')return;S.mouse.active=true;S.mouse.x=e.clientX;S.mouse.y=e.clientY;try{canvas.setPointerCapture(e.pointerId)}catch(_){}});canvas.addEventListener('pointermove',e=>{if(S.mouse.active){S.mouse.x=e.clientX;S.mouse.y=e.clientY}});canvas.addEventListener('pointerup',()=>S.mouse.active=false);canvas.addEventListener('pointercancel',()=>S.mouse.active=false);
+function spawnEnemy(initial=false){if(S.bossStage)return;let cap=Math.min(S.w,S.h)<560?(S.wrong>=1?155:125):(S.wrong>=1?245:210);if(S.enemies.length>=cap)return;let a=rand(0,TAU),r=initial?Math.min(S.w,S.h)*.26+rand(75,170):Math.min(S.w,S.h)*(S.wrong>=1?.36:.46)+rand(25,100);let type=Math.random()<rangerSpawnChance()?'ranger':pick(['slime','slime','slime','slime','bat','bat','specter','specter','armored']);let hp=enemyHp(),spe=rand(55,79)+Math.min(60,S.time*.095);if(type==='bat')spe*=1.28;if(type==='armored')spe*=.85;if(S.wrong>=1)spe*=1.35;S.enemies.push({x:S.px+Math.cos(a)*r,y:S.py+Math.sin(a)*r,hp,max:hp,speed:type==='ranger'?0:spe,rad:type==='bat'?15:type==='armored'?24:type==='ranger'?22:19,type,phase:rand(0,TAU),slow:0,flash:0,contact:0,hitsTaken:0,fireCD:rand(1.0,2.4)})}
+// 初期2％、解答済みクイズ1問ごとに0.5ポイント増える固定砲台型の敵。発射の瞬間に照準を決め、弾は直進のみ。
+function fireRangedEnemy(e){
+ if(S.bossStage||S.state!=='playing'||S.enemyShots.length>=110)return;
+ let dx=S.px-e.x,dy=S.py-e.y,dist=Math.hypot(dx,dy);
+ if(dist>790||dist<.1)return;
+ let speed=245*(0.9+0.2*S.completedQuizzes); // 初期0.9倍、解答済みクイズ1問ごとに0.2倍加算
+ let vx=dx/dist*speed,vy=dy/dist*speed;
+ let startX=e.x+dx/dist*24,startY=e.y+dy/dist*24;
+ S.enemyShots.push({x:startX,y:startY,vx,vy,rad:10,life:3.7,phase:rand(0,TAU),trail:[]});
+ particles(startX,startY,'#ff4dbe',7,.48);
+}
+function nearest(x,y,range=1e9,skip=[]){let best=null,d=range*range;for(let e of S.enemies){if(skip.includes(e))continue;let dx=x-e.x,dy=y-e.y;let dist=dx*dx+dy*dy;if(dist<d){d=dist;best=e}}return best}
+function particles(x,y,color,n=10,scale=1){for(let i=0;i<n;i++){if(S.particles.length>430)S.particles.shift();let a=rand(0,TAU),sp=rand(35,195)*scale;S.particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rand(.25,.8),max:0,rad:rand(2,5)*scale,color})}}
+function hit(e,dmg,color='#fff'){if(!e||e.hp<=0)return;if(e.type==='boss'){if(S.time<e.shieldUntil)return;dmg=Math.min(dmg,e.max*.028)}else if(S.wrong>=1&&!(e.hitsTaken>0)){dmg=Math.min(dmg,Math.max(0,e.hp-1));e.hitsTaken=1;}else if(e.type!=='boss'){e.hitsTaken=(e.hitsTaken||0)+1;}e.hp-=dmg;e.flash=.14;particles(e.x,e.y,color,5,.62);if(S.damageNumbers.length<150)S.damageNumbers.push({x:e.x+rand(-13,13),y:e.y-15,life:.65,max:.65,text:String(Math.round(dmg)),color});if(e.hp<=0){S.kills++;particles(e.x,e.y,e.type==='bat'?'#e492ff':'#8fffbc',19,1.03);S.effects.push({type:'kill',x:e.x,y:e.y,life:.40,max:.40});if(e.type==='boss'){S.bossClearPending=true}else if(Math.random()<.006)S.drops.push({x:e.x,y:e.y,life:12,phase:0});playNote(230+Math.random()*230,.07,'triangle',.011)}}
+function shot(x,y,tx,ty,type,damage,speed=520){let dx=tx-x,dy=ty-y,dist=Math.hypot(dx,dy)||1;S.projectiles.push({x,y,vx:dx/dist*speed,vy:dy/dist*speed,life:2.5,type,damage,rad:type==='ice'?9:6,trails:[],speed})}
+function shootBasic(){let e=nearest(S.px,S.py,Math.max(480,S.w*.7));if(e)shot(S.px,S.py,e.x,e.y,'basic',baseDamage(),860);else{let a=rand(0,TAU);shot(S.px,S.py,S.px+Math.cos(a)*230,S.py+Math.sin(a)*230,'basic',baseDamage(),760)}}
+function castFire(){let lv=level('fire');if(!lv)return;let radius=185+lv*27+level('radius')*28;let dmg=baseDamage()*1.13+lv*18;S.effects.push({type:'fire',x:S.px,y:S.py,radius,life:.68,max:.68});for(let e of S.enemies){if(Math.hypot(e.x-S.px,e.y-S.py)<radius+e.rad)hit(e,dmg,'#ff9e32')}for(let i=0;i<48;i++){let a=rand(0,TAU),r=rand(radius*.4,radius);particles(S.px+Math.cos(a)*r,S.py+Math.sin(a)*r,pick(['#ffdb62','#ff702f','#ffbc3d']),1,.75)}S.shake=Math.max(S.shake,7);playNote(100,.3,'sawtooth',.045)}
+function castIce(){let lv=level('ice');if(!lv)return;let amount=5+lv*2+level('frost')*2;for(let j=0;j<amount;j++){S.scheduled.push({t:S.time+j*.12,type:'ice'})}playNote(670,.2,'sine',.027)}
+function castLightning(){let lv=level('lightning');if(!lv)return;let targets=[],from={x:S.px,y:S.py},n=5+lv*3+level('chain')*2,range=290+level('radius')*40;for(let i=0;i<n;i++){let e=nearest(from.x,from.y,i===0?450:range,targets);if(!e)break;targets.push(e);S.effects.push({type:'arc',x:from.x,y:from.y,toX:e.x,toY:e.y,life:.35,max:.35,seed:Math.random()});hit(e,baseDamage()*1.05+lv*14,'#c58aff');particles(e.x,e.y,'#bde7ff',8,1.1);from=e}if(targets.length){S.shake=Math.max(S.shake,4);playNote(90,.15,'sawtooth',.05)}}
+function move(dt){let dx=0,dy=0;for(let k of S.keys){if(k==='arrowleft'||k==='a')dx--;if(k==='arrowright'||k==='d')dx++;if(k==='arrowup'||k==='w')dy--;if(k==='arrowdown'||k==='s')dy++}if(S.touch.active){dx+=S.touch.x;dy+=S.touch.y}else if(S.mouse.active){let x=S.mouse.x-S.w/2,y=S.mouse.y-S.h/2;if(Math.hypot(x,y)>25){dx+=x/100;dy+=y/100}}let n=Math.hypot(dx,dy);if(n>.001){let sp=215;S.px+=dx/n*sp*dt;S.py+=dy/n*sp*dt;S.heroPhase+=dt*14}else S.heroPhase+=dt*3}
+function update(dt){S.time+=dt;S.hitFlash=Math.max(0,S.hitFlash-dt*2.7);$('damageFlash').style.opacity=S.hitFlash.toFixed(2);S.invuln=Math.max(0,S.invuln-dt);S.shake=Math.max(0,S.shake-dt*30);move(dt);let a=1-Math.exp(-dt*6);S.camX+=(S.px-S.camX)*a;S.camY+=(S.py-S.camY)*a;
+ if(!S.bossStage){S.spawnCD-=dt;if(S.spawnCD<=0){spawnEnemy();let wave=S.enemies.length<40?4:(S.enemies.length<65?2:1);
+ // 2回ミスで敵の物量も増す（初期の爽快な大量撃破は維持）。
+ if(S.wrong>=2)wave+=5;else if(S.wrong===1)wave+=4;
+ for(let i=0;i<wave;i++)spawnEnemy();if(S.time>45&&Math.random()<.35)spawnEnemy();
+ S.spawnCD=Math.max(.27,.40-S.time*.00045)*rand(.84,1.17)/wavePressure()}}
+ for(let e of S.enemies){if(e.type==='boss'){moveBoss(e,dt);continue;}e.phase+=dt*6;e.flash=Math.max(0,e.flash-dt);e.slow=Math.max(0,e.slow-dt);if(e.type==='ranger'){e.fireCD-=dt;if(e.fireCD<=0){fireRangedEnemy(e);e.fireCD=rand(2.0,3.1)}continue;}let dx=S.px-e.x,dy=S.py-e.y,d=Math.hypot(dx,dy)||1;let v=e.speed*(e.slow>0?.33:1);e.x+=dx/d*v*dt;e.y+=dy/d*v*dt;if(d<e.rad+15&&S.invuln<=0){S.hp-=S.wrong>=1?14:8;S.invuln=S.wrong>=1?.65:.82;S.hitFlash=.75;S.shake=10;particles(S.px,S.py,'#ff627b',18,.9);playNote(95,.2,'sawtooth',.07);if(S.hp<=0){S.hp=0;over();return}}}
+ S.enemies=S.enemies.filter(e=>e.hp>0&&Math.hypot(e.x-S.px,e.y-S.py)<Math.max(S.w,S.h)*1.8);
+ if(S.bossStage){updateBossAttacks(dt);if(S.state!=='playing')return}
+ S.basicCD-=dt;if(S.basicCD<=0){shootBasic();S.basicCD=.26/speedFactor()}
+ if(level('fire')){S.fireCD-=dt;if(S.fireCD<=0){castFire();S.fireCD=Math.max(.72,2.0-level('fire')*.13)/speedFactor()}}
+ if(level('ice')){S.iceCD-=dt;if(S.iceCD<=0){castIce();S.iceCD=Math.max(.5,1.38-level('ice')*.10-level('frost')*.05)/speedFactor()}}
+ if(level('lightning')){S.lightningCD-=dt;if(S.lightningCD<=0){castLightning();S.lightningCD=Math.max(.65,1.75-level('lightning')*.11)/speedFactor()}}
+ for(let sp of S.scheduled){if(sp.t<=S.time){let e=nearest(S.px,S.py,500);if(e){let vx=rand(-10,10),vy=rand(-10,10);shot(S.px+vx,S.py+vy,e.x,e.y,'ice',baseDamage()*1.05+level('ice')*9,800)}sp.done=true}}S.scheduled=S.scheduled.filter(sp=>!sp.done);
+ for(let p of S.projectiles){p.life-=dt;p.trails.push({x:p.x,y:p.y});if(p.trails.length>7)p.trails.shift();if(p.type==='ice'){let t=nearest(p.x,p.y,190);if(t){let dx=t.x-p.x,dy=t.y-p.y,d=Math.hypot(dx,dy)||1;p.vx=p.vx*.90+dx/d*p.speed*.10;p.vy=p.vy*.90+dy/d*p.speed*.10;let n=Math.hypot(p.vx,p.vy)||1;p.vx=p.vx/n*p.speed;p.vy=p.vy/n*p.speed}}
+ p.x+=p.vx*dt;p.y+=p.vy*dt;for(let e of S.enemies){if(Math.hypot(p.x-e.x,p.y-e.y)<p.rad+e.rad){hit(e,p.damage,p.type==='ice'?'#9cefff':'#fff38a');if(p.type==='basic'){S.effects.push({type:'burst',x:p.x,y:p.y,radius:69,life:.22,max:.22});for(let neighbor of S.enemies){if(neighbor!==e&&neighbor.hp>0&&Math.hypot(neighbor.x-e.x,neighbor.y-e.y)<67)hit(neighbor,p.damage*.84,'#ffc165')}}if(p.type==='ice'){e.slow=.8+level('ice')*.14;particles(p.x,p.y,'#79eaff',12,.7)}else particles(p.x,p.y,'#ffcb5e',8,.6);p.life=0;break}}}
+ // 敵の赤紫色の球。プレイヤーへ向けて直進。追尾せず、歩いて回避可能。
+ for(let p of S.enemyShots){
+   p.life-=dt;
+   p.trail.push({x:p.x,y:p.y});if(p.trail.length>9)p.trail.shift();
+   p.x+=p.vx*dt;p.y+=p.vy*dt;p.phase+=dt*11;
+   if(p.life>0&&Math.hypot(p.x-S.px,p.y-S.py)<p.rad+15){
+     p.life=0;
+     if(S.invuln<=0){
+       S.hp-=S.wrong>=1?16:11;S.invuln=.76;S.hitFlash=.9;S.shake=9;
+       particles(S.px,S.py,'#ff318b',19,.95);playNote(135,.19,'sawtooth',.055);
+       if(S.hp<=0){S.hp=0;S.deathCause='遠距離攻撃を受けて力尽きた！';over();return}
+     }
+   }
+ }
+ S.enemyShots=S.enemyShots.filter(p=>p.life>0);
+ S.projectiles=S.projectiles.filter(p=>p.life>0);for(let p of S.particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=Math.pow(.965,dt*60);p.vy*=Math.pow(.965,dt*60);p.life-=dt}S.particles=S.particles.filter(p=>p.life>0);for(let d of S.damageNumbers){d.y-=dt*45;d.life-=dt}S.damageNumbers=S.damageNumbers.filter(d=>d.life>0);for(let e of S.effects)e.life-=dt;S.effects=S.effects.filter(e=>e.life>0);for(let d of S.drops){d.life-=dt;d.phase+=dt*4;if(Math.hypot(d.x-S.px,d.y-S.py)<32){S.hp=Math.min(S.maxHp,S.hp+7);particles(d.x,d.y,'#6cffbb',12,1);d.life=0;toast('💚 体力を7回復！')}}S.drops=S.drops.filter(d=>d.life>0);
+ if(S.bossStage&&S.bossClearPending){finishBoss()}if(!S.bossStage&&S.time>=S.next){showQuiz()}updateHud()}
+function over(){if(S.state!=='playing')return;clearQuizTimer();S.state='over';S.run++;if(S.time>S.best){S.best=S.time;try{localStorage.setItem('speedFormulaClozeSurvivorsBest',String(S.best))}catch(e){}}let title=S.time<30?'見習いサバイバー':S.time<60?'はじめての冒険者':S.time<120?'クイズ戦士':S.time<180?'炎氷雷の使い手':S.time<300?'魔物ハンター':S.time<480?'伝説の生還者':'永遠のサバイバル王';openPanel(`<div class="kicker">GAME OVER</div>${S.deathCause?`<h2 style="color:#ff889d">${S.deathCause}</h2>`:''}<div style="font-size:42px;margin:4px">🏆</div><div class="subheads">生存タイム（これがスコア！）</div><div class="final-time">${fmt(S.time)}</div><h2 style="color:#ffe18b;font-size:25px;margin:4px 0">称号：${title}</h2><div class="subheads">敵のHP強化：×${enemyHpMultiplier()}以上（間違えた回数：${S.wrong}回）</div><div class="final-stats"><div class="stat"><strong>${S.correct}</strong><small>クイズ正解</small></div><div class="stat"><strong>${S.wrong}</strong><small>クイズ不正解</small></div><div class="stat"><strong>${S.kills}</strong><small>たおした敵</small></div><div class="stat"><strong>${S.bossClears}</strong><small>撃破したボス</small></div><div class="stat"><strong>${fmt(S.best)}</strong><small>最高記録</small></div></div><button class="primary" id="restart">🔄 もう一度チャレンジ！</button><div style="height:12px"></div><button class="secondary" id="home">🏠 タイトルにもどる</button>`);$('restart').onclick=start;$('home').onclick=showMenu;playNote(150,.42,'triangle',.045)}
+function circle(x,y,r,fill,stroke,lw=1){ctx.beginPath();ctx.arc(x,y,r,0,TAU);if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.lineWidth=lw;ctx.strokeStyle=stroke;ctx.stroke()}}
+function ellipse(x,y,rx,ry,fill){ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,TAU);ctx.fillStyle=fill;ctx.fill()}
+function poly(points,fill,stroke,sw=1){ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);for(let p of points.slice(1))ctx.lineTo(...p);ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.lineWidth=sw;ctx.strokeStyle=stroke;ctx.stroke()}}
+// Boss attacks are telegraphed. Keep still and the target area / tracking orb will hit;
+// run away from the marked circle or sidestep the projectile and it can be dodged.
+function updateBossHud(){
+ const el=$('bossHud');if(!S.bossStage||!S.boss){el.classList.add('hidden');return}
+ el.classList.remove('hidden');$('bossNumber').textContent=S.bossClears+1;
+ $('bossHpText').textContent=Math.max(0,Math.ceil(S.boss.hp))+'/'+Math.ceil(S.boss.max);
+ $('bossHits').textContent=S.bossHits;
+ $('bossHpFill').style.width=clamp(S.boss.hp/S.boss.max,0,1)*100+'%';
+}
+function beginBoss(){
+ S.bossStage=true;S.bossHits=0;S.bossDamageCD=0;S.bossClearPending=false;
+ S.enemies=[];S.projectiles=[];S.enemyShots=[];S.scheduled=[];S.effects=[];S.drops=[];S.bossAttacks=[];
+ if(!S.bossBaseHp)S.bossBaseHp=enemyHp()*20;
+ let hp=S.bossBaseHp*Math.pow(3,S.bossClears),a=rand(0,TAU),r=220;
+ S.boss={type:'boss',x:S.px+Math.cos(a)*r,y:S.py+Math.sin(a)*r,hp,max:hp,rad:39,speed:112,phase:0,slow:0,flash:0,shieldUntil:S.time+1.15,attackCD:.35,pattern:0,orbit:rand(0,TAU)};
+ S.enemies=[S.boss];S.spawnCD=.25;S.invuln=Math.max(S.invuln,.3);
+ toast('👹 ボス出現！動いて攻撃をよけろ！');playNote(112,.45,'sawtooth',.05);updateBossHud();
+}
+function moveBoss(b,dt){
+ b.phase+=dt*3;b.flash=Math.max(0,b.flash-dt);b.slow=Math.max(0,b.slow-dt);
+ let dx=S.px-b.x,dy=S.py-b.y,d=Math.hypot(dx,dy)||1;
+ // Orbit while staying within projectile range. The boss can strafe and cast simultaneously.
+ let tangent=Math.cos(S.time*.8+b.orbit),radial=d>285?.83:d<165?-.82:.11;
+ let vx=dx/d*radial-dy/d*tangent*.65,vy=dy/d*radial+dx/d*tangent*.65;
+ let n=Math.hypot(vx,vy)||1,v=b.speed*(b.slow>0?.55:1);
+ b.x+=vx/n*v*dt;b.y+=vy/n*v*dt;
+ if(d>560){b.x=S.px-dx/d*320;b.y=S.py-dy/d*320}
+}
+function bossHit(kind){
+ if(!S.bossStage||S.state!=='playing'||S.bossDamageCD>0)return;
+ S.bossHits++;S.bossDamageCD=1.05;S.hitFlash=1;S.shake=14;
+ S.hp=Math.max(1,S.hp-34);
+ particles(S.px,S.py,kind==='zone'?'#ff804d':'#c39dff',28,1.3);
+ playNote(100,.4,'sawtooth',.085);
+ if(S.bossHits>=3){S.hp=0;S.deathCause='ボスの攻撃を３回受けた！';over();return}
+ toast('💥 ボスの攻撃を被弾！ '+S.bossHits+'/3');
+}
+function castBossAttack(b){
+ if(b.pattern%2===0){
+  S.bossAttacks.push({type:'zone',x:S.px,y:S.py,radius:72,age:0,warn:1.05,life:1.52,resolved:false});
+  toast('🔥 ボスの範囲攻撃！赤い円から逃げよう！');playNote(190,.2,'triangle',.035);
+ }else{
+  let dx=S.px-b.x,dy=S.py-b.y,n=Math.hypot(dx,dy)||1,speed=280;
+  S.bossAttacks.push({type:'orb',x:b.x,y:b.y,t:0,life:3.3,radius:17,vx:dx/n*speed,vy:dy/n*speed,speed,trail:[]});
+  toast('🔮 追尾弾！動いてかわそう！');playNote(380,.25,'sine',.036);
+ }
+ b.pattern++;
+}
+function updateBossAttacks(dt){
+ const b=S.boss;if(!b||b.hp<=0)return;
+ S.bossDamageCD=Math.max(0,S.bossDamageCD-dt);
+ b.attackCD-=dt;
+ if(b.attackCD<=0){castBossAttack(b);b.attackCD=b.pattern%2===1?2.6:2.8}
+ for(let a of S.bossAttacks){
+  if(a.type==='zone'){
+   a.age+=dt;
+   if(!a.resolved&&a.age>=a.warn){
+    a.resolved=true;
+    S.effects.push({type:'bossBlast',x:a.x,y:a.y,radius:a.radius,life:.42,max:.42});
+    particles(a.x,a.y,'#ff774d',35,1.5);
+    if(Math.hypot(S.px-a.x,S.py-a.y)<a.radius+12)bossHit('zone');
+   }
+  }else{
+   a.t+=dt;a.life-=dt;
+   // The orb steers towards the player, then commits to its path: moving sideways can dodge it.
+   if(a.t<1.12){let dx=S.px-a.x,dy=S.py-a.y,n=Math.hypot(dx,dy)||1;
+    a.vx=a.vx*.89+dx/n*a.speed*.11;a.vy=a.vy*.89+dy/n*a.speed*.11;
+    let norm=Math.hypot(a.vx,a.vy)||1;a.vx=a.vx/norm*a.speed;a.vy=a.vy/norm*a.speed;
+   }
+   a.trail.push({x:a.x,y:a.y});if(a.trail.length>10)a.trail.shift();
+   let oldX=a.x,oldY=a.y;a.x+=a.vx*dt;a.y+=a.vy*dt;
+   // Segment collision prevents the fast orb from tunnelling through the hero.
+   let ux=a.x-oldX,uy=a.y-oldY,len2=ux*ux+uy*uy||1;
+   let t=clamp(((S.px-oldX)*ux+(S.py-oldY)*uy)/len2,0,1);
+   if(Math.hypot(S.px-(oldX+ux*t),S.py-(oldY+uy*t))<a.radius+13){a.life=0;bossHit('orb')}
+  }
+  if(S.state!=='playing')return;
+ }
+ S.bossAttacks=S.bossAttacks.filter(a=>a.type==='zone'?a.age<a.life:a.life>0);
+}
+function finishBoss(){
+ if(!S.bossStage)return;
+ let bx=S.boss.x,by=S.boss.y;
+ S.bossClears++;S.bossStage=false;S.boss=null;S.bossClearPending=false;
+ S.enemies=[];S.bossAttacks=[];S.projectiles=[];S.enemyShots=[];S.scheduled=[];
+ S.next=S.time+10;S.spawnCD=.45;
+ S.effects.push({type:'fire',x:bx,y:by,radius:180,life:.67,max:.67});
+ particles(bx,by,'#ffe58e',60,2.0);playNote(720,.45,'triangle',.08);
+ toast('🏆 ボス撃破！ '+S.bossClears+'体目！　通常ステージへ！');
+ updateBossHud();
+}
+function drawBoss(b){
+ let x=b.x,y=b.y,s=Math.sin(b.phase)*2,tail=Math.sin(b.phase*.8)*8,jaw=Math.sin(S.time*8)*2;
+ ellipse(x,y+38,60,16,'#000a');
+ circle(x-8,y+4,68,'#5cff7a10','#89ff9d35',2);
+ // tail
+ poly([[x+40,y+6+s],[x+72,y-8+tail+s],[x+104,y-16+tail+s],[x+126,y-10+tail+s],[x+109,y+4+tail+s],[x+82,y+10+tail+s],[x+54,y+14+s]],'#6da338','#365c1b',3);
+ poly([[x+77,y+2+tail+s],[x+100,y-21+tail+s],[x+112,y-7+tail+s]],'#f0d7a4','#82683b',2);
+ // hind leg
+ poly([[x+22,y+19+s],[x+44,y+18+s],[x+39,y+46+s],[x+22,y+48+s],[x+16,y+34+s]],'#d8b37b','#8e6f43',2.4);
+ poly([[x+25,y+46+s],[x+35,y+46+s],[x+43,y+59+s],[x+28,y+58+s]],'#d8b37b','#8e6f43',2.2);
+ // rear claw
+ poly([[x+27,y+57+s],[x+23,y+66+s],[x+30,y+61+s]],'#efe8de','#96908b',1.5);
+ poly([[x+34,y+57+s],[x+33,y+67+s],[x+38,y+61+s]],'#efe8de','#96908b',1.5);
+ poly([[x+41,y+56+s],[x+43,y+65+s],[x+47,y+58+s]],'#efe8de','#96908b',1.5);
+ // wing behind
+ poly([[x-5,y-8+s],[x+18,y-42+s],[x+52,y-58+s],[x+39,y-16+s],[x+18,y+12+s]],'#f3f0eb','#b7b1aa',2.4);
+ poly([[x+18,y-42+s],[x+26,y-5+s],[x+39,y-16+s]],'#d8d2cb','#a8a29b',1.8);
+ // body
+ poly([[x-41,y+10+s],[x-24,y-16+s],[x+14,y-24+s],[x+44,y-10+s],[x+48,y+12+s],[x+24,y+26+s],[x-8,y+30+s],[x-35,y+26+s]],b.flash>0?'#dfffe0':'#76ad3b','#365f1c',3.2);
+ // belly
+ poly([[x-14,y+4+s],[x+10,y-3+s],[x+28,y+2+s],[x+22,y+24+s],[x-2,y+26+s],[x-18,y+17+s]],'#e8c690','#9c7f50',2.2);
+ // back spikes
+ poly([[x-8,y-15+s],[x+0,y-30+s],[x+9,y-15+s]],'#f5f6f7','#8d9298',2);
+ poly([[x+8,y-17+s],[x+18,y-34+s],[x+27,y-16+s]],'#f5f6f7','#8d9298',2);
+ poly([[x+26,y-14+s],[x+37,y-28+s],[x+42,y-11+s]],'#f5f6f7','#8d9298',2);
+ // front leg
+ poly([[x-20,y+16+s],[x-1,y+15+s],[-4+x,y+41+s],[x-22,y+42+s],[x-27,y+27+s]],'#d8b37b','#8e6f43',2.4);
+ poly([[x-17,y+40+s],[x-6,y+40+s],[x-1,y+54+s],[x-15,y+55+s]],'#d8b37b','#8e6f43',2.2);
+ poly([[x-16,y+54+s],[x-20,y+63+s],[x-13,y+58+s]],'#efe8de','#96908b',1.5);
+ poly([[x-9,y+54+s],[x-9,y+64+s],[x-4,y+58+s]],'#efe8de','#96908b',1.5);
+ poly([[x-2,y+53+s],[x+2,y+61+s],[x+5,y+54+s]],'#efe8de','#96908b',1.5);
+ // neck
+ poly([[x-34,y+3+s],[x-50,y-3+s],[x-63,y-18+s],[x-45,y-22+s],[x-26,y-12+s],[x-18,y+1+s]],'#76ad3b','#365f1c',3);
+ poly([[x-33,y+3+s],[x-44,y-4+s],[x-40,y+11+s],[x-24,y+12+s]],'#e8c690','#9c7f50',2);
+ // head
+ poly([[x-44,y-22+s],[x-72,y-18+s],[x-94,y-7+s],[x-101,y+4+s],[x-89,y+16+s],[x-63,y+18+s],[x-44,y+8+s],[x-35,y-7+s]],b.flash>0?'#dfffe0':'#6fa53b','#365f1c',3.2);
+ // jaw lower
+ poly([[x-80,y+4+s],[x-100,y+8+s+jaw],[x-88,y+23+s+jaw],[x-62,y+19+s],[x-55,y+11+s]],'#d9b27d','#8f6a43',2.4);
+ // snout top
+ poly([[x-92,y-8+s],[x-106,y-4+s],[x-111,y+5+s],[x-101,y+4+s],[x-92,y+0+s]],'#6fa53b','#365f1c',2.4);
+ // horn and frill
+ poly([[x-66,y-22+s],[x-74,y-40+s],[x-54,y-28+s]],'#f2f3f5','#8f9399',2);
+ poly([[x-56,y-20+s],[x-61,y-36+s],[x-45,y-24+s]],'#f2f3f5','#8f9399',2);
+ poly([[x-49,y-16+s],[x-41,y-34+s],[x-33,y-16+s]],'#f2f3f5','#8f9399',2);
+ // eyes
+ circle(x-69,y-6+s,5,'#fff','#27401a',1.5);circle(x-70,y-5+s,2.3,'#22321d');
+ // nostril
+ circle(x-102,y+2+s,2.5,'#233019');
+ // mouth and tongue
+ poly([[x-89,y+10+s],[x-74,y+8+s],[x-63,y+11+s],[x-76,y+17+s+jaw]],'#521214');
+ poly([[x-83,y+12+s],[x-69,y+18+s+jaw],[x-78,y+28+s+jaw],[x-91,y+20+s+jaw]],'#d83030','#8d1313',1.5);
+ // teeth
+ poly([[x-90,y+7+s],[x-86,y+15+s],[x-81,y+7+s]],'#fffefb','#b7b4af',1.2);
+ poly([[x-80,y+8+s],[x-76,y+16+s],[x-71,y+8+s]],'#fffefb','#b7b4af',1.2);
+ poly([[x-71,y+9+s],[x-67,y+16+s],[x-62,y+10+s]],'#fffefb','#b7b4af',1.2);
+ poly([[x-93,y+10+s+jaw],[x-88,y+4+s+jaw],[x-84,y+11+s+jaw]],'#fffefb','#b7b4af',1.2);
+ poly([[x-83,y+12+s+jaw],[x-78,y+5+s+jaw],[x-74,y+12+s+jaw]],'#fffefb','#b7b4af',1.2);
+ // wing front / small forewing feel
+ poly([[x-6,y-6+s],[x+15,y-29+s],[x+42,y-36+s],[x+28,y-6+s],[x+12,y+7+s]],'#f1eee9','#bdb7af',2.2);
+ poly([[x+15,y-29+s],[x+17,y-8+s],[x+28,y-6+s]],'#d8d2cb','#a8a29b',1.7);
+ // slight aura
+ circle(x-10,y+6+s,74,null,'#84ff9f35',1.6);
+}
+function drawBossAttacks(){
+ for(let a of S.bossAttacks){
+  if(a.type==='zone'){
+   let f=clamp(a.age/a.warn,0,1);
+   if(!a.resolved){
+    ctx.save();ctx.globalCompositeOperation='lighter';
+    circle(a.x,a.y,a.radius,`rgba(255,40,40,${.09+.14*f})`,`rgba(255,120,35,${.5+.4*f})`,4+f*4);
+    circle(a.x,a.y,12+f*(a.radius-12),null,`rgba(255,220,111,${.8-f*.2})`,2);
+    // an X indicates the locked target position
+    ctx.lineWidth=4;ctx.strokeStyle='#ffeaa9';ctx.beginPath();ctx.moveTo(a.x-10,a.y-10);ctx.lineTo(a.x+10,a.y+10);ctx.moveTo(a.x+10,a.y-10);ctx.lineTo(a.x-10,a.y+10);ctx.stroke();ctx.restore();
+   }
+  }else{
+   ctx.save();ctx.globalCompositeOperation='lighter';
+   for(let i=0;i<a.trail.length;i++){let p=a.trail[i],r=(i+1)/a.trail.length*14;circle(p.x,p.y,r,'#b778ff55')}
+   circle(a.x,a.y,27,'#8d4aff33','#b35aff88',4);
+   circle(a.x,a.y,17,'#c879ff','#fff1ff',3);
+   circle(a.x-5,a.y-5,5,'#fff');ctx.restore();
+  }
+ }
+ for(let ef of S.effects.filter(e=>e.type==='bossBlast')){
+  let f=1-ef.life/ef.max;
+  circle(ef.x,ef.y,ef.radius*(.25+f),`rgba(255,95,32,${(1-f)*.19})`,`rgba(255,212,70,${1-f})`,16*(1-f)+2);
+ }
+}
+function drawEnemy(e){let x=e.x,y=e.y,phase=Math.sin(e.phase),c=e.flash>0?'#fff':null;ellipse(x,y+e.rad*.82,e.rad*1.05,e.rad*.37,'#0008');if(e.type==='slime'){ellipse(x,y+4,e.rad,e.rad*.9,c||'#8b80dc');circle(x-e.rad*.4,y-1,4,'#1a153a');circle(x+e.rad*.4,y-1,4,'#1a153a');circle(x-e.rad*.3,y-2,1.5,'#fff');circle(x+e.rad*.5,y-2,1.5,'#fff');poly([[x-9,y-15],[x-4,y-24],[x+1,y-14]],c||'#8b80dc');poly([[x+3,y-14],[x+9,y-23],[x+13,y-9]],c||'#8b80dc')}
+ else if(e.type==='bat'){let fl=8+phase*4;poly([[x,y],[x-17,y-fl],[x-25,y-4],[x-34,y-14],[x-29,y+10],[x-15,y+10],[x-6,y+16]],c||'#aa59b6','#52296c',2);poly([[x,y],[x+17,y-fl],[x+25,y-4],[x+34,y-14],[x+29,y+10],[x+15,y+10],[x+6,y+16]],c||'#aa59b6','#52296c',2);circle(x,y,13,c||'#6d3e8e');circle(x-5,y,2.9,'#ff7d8d');circle(x+5,y,2.9,'#ff7d8d')}
+ else if(e.type==='ranger'){
+   // 紫の砲台型モンスター。足場は固定、発射口は点滅。
+   let pulse=.5+.5*Math.sin(S.time*7+e.phase);
+   ellipse(x,y+12,23,9,'#100517aa');
+   poly([[x-18,y+15],[x-23,y-1],[x-13,y-21],[x+13,y-21],[x+23,y-1],[x+18,y+15]],c||'#61307e','#ff83db',3);
+   poly([[x-13,y-20],[x-22,y-33],[x-3,y-24]],'#a34ac2','#ffd2fb',1.5);
+   poly([[x+13,y-20],[x+22,y-33],[x+3,y-24]],'#a34ac2','#ffd2fb',1.5);
+   circle(x,y-4,12,'#2b0b39','#f768c9',2.8);
+   circle(x,y-4,6+pulse*2,'#ff277d','#fff1ff',2);
+   circle(x,y-4,2.5,'#fff');
+   ctx.save();ctx.font='bold 12px sans-serif';ctx.textAlign='center';ctx.fillStyle='#fff5ff';ctx.fillText('●',x,y+12);ctx.restore();
+ }
+ else if(e.type==='specter'){ctx.save();ctx.globalAlpha=.86;circle(x,y-7,17,c||'#75d0d3');poly([[x-17,y-5],[x+17,y-5],[x+18,y+16],[x+7,y+10],[x,y+18],[x-9,y+10],[x-18,y+17]],c||'#75d0d3');circle(x-6,y-6,3,'#123048');circle(x+6,y-6,3,'#123048');ctx.restore()}
+ else{poly([[x,y-26],[x+22,y-16],[x+20,y+17],[x,y+24],[x-21,y+16],[x-22,y-17]],c||'#b97c6a','#663e52',3);poly([[x-13,y-7],[x+13,y-7],[x+9,y+11],[x-9,y+11]],'#342a4b','#231a30',2);circle(x-4,y+1,2.5,'#ff575b');circle(x+4,y+1,2.5,'#ff575b');poly([[x-21,y-12],[x,y-31],[x+21,y-12]],c||'#d9bc85','#7a4d4d',2)}
+}
+function drawHero(){
+ let x=S.px,y=S.py,b=Math.sin(S.heroPhase)*1.5,sway=Math.sin(S.heroPhase*.55)*2;
+ ellipse(x,y+24,22,8,'#0009');
+ if(S.invuln>0){ctx.save();ctx.globalAlpha=.2+.18*Math.sin(S.time*28);circle(x,y+2,38,null,'#fff2ba',5);ctx.restore()}
+ // cape (behind body)
+ poly([[x-12,y-4+b],[x-28+sway,y+18+b],[x-11,y+29+b],[x+8,y+18+b],[x+4,y-1+b]],'#f4c44f','#d48d19',2.4);
+ // sword behind/right arm
+ ctx.save();ctx.translate(x+6,y-1+b);ctx.rotate(-0.72);
+ ctx.lineCap='round';
+ ctx.strokeStyle='#cfe9ff';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(36,-26);ctx.stroke();
+ ctx.strokeStyle='#7da4cf';ctx.lineWidth=2.2;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(36,-26);ctx.stroke();
+ ctx.strokeStyle='#6b4324';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(-7,6);ctx.lineTo(4,-4);ctx.stroke();
+ ctx.strokeStyle='#f2c15a';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(-8,-1);ctx.lineTo(8,9);ctx.stroke();
+ ctx.restore();
+ // boots
+ poly([[x-14,y+30+b],[x-5,y+30+b],[x-1,y+42+b],[x-13,y+42+b]],'#2b3447','#101827',2);
+ poly([[x+3,y+30+b],[x+13,y+30+b],[x+16,y+42+b],[x+3,y+42+b]],'#2b3447','#101827',2);
+ // legs
+ poly([[x-10,y+12+b],[x-1,y+12+b],[x-4,y+30+b],[x-15,y+30+b]],'#74b957','#456d32',2);
+ poly([[x+2,y+12+b],[x+11,y+12+b],[x+16,y+30+b],[x+5,y+30+b]],'#74b957','#456d32',2);
+ // tunic / torso
+ poly([[x-18,y-5+b],[x+13,y-5+b],[x+10,y+18+b],[x-15,y+20+b]],'#2f63af','#163b73',2.7);
+ // yellow overcoat panels
+ poly([[x-18,y-5+b],[x-3,y+2+b],[x-8,y+28+b],[x-21,y+24+b]],'#f0c347','#d28d15',2.2);
+ poly([[x+2,y+0+b],[x+17,y+6+b],[x+12,y+28+b],[x-1,y+22+b]],'#f0c347','#d28d15',2.2);
+ // belt
+ ctx.fillStyle='#6d4025';ctx.fillRect(x-13,y+11+b,24,5);
+ ctx.fillStyle='#d7bf73';ctx.fillRect(x-2,y+11+b,5,5);
+ // satchel
+ ellipse(x-20,y+12+b,8,11,'#5f8a3d');circle(x-16,y+3+b,3,'#50742f');
+ // arms
+ ctx.strokeStyle='#f6d2ab';ctx.lineWidth=7;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x-11,y+1+b);ctx.lineTo(x-21,y+16+b);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(x+4,y+1+b);ctx.lineTo(x+17,y+12+b);ctx.stroke();
+ // head
+ circle(x,y-18+b,12,'#f6d2ab','#9d6b4b',1.5);
+ // hair
+ poly([[x-10,y-20+b],[x-3,y-30+b],[x+7,y-28+b],[x+10,y-16+b],[x+2,y-11+b],[x-9,y-12+b]],'#5c3524','#3a2116',1.5);
+ // bandana
+ poly([[x-13,y-25+b],[x+8,y-27+b],[x+12,y-18+b],[x-12,y-17+b]],'#f18928','#b94f1b',2);
+ poly([[x+7,y-24+b],[x+18+sway,y-31+b],[x+13+sway,y-18+b]],'#f18928','#b94f1b',2);
+ poly([[x+7,y-18+b],[x+20+sway,y-16+b],[x+10+sway,y-10+b]],'#f2a22e','#b94f1b',2);
+ // face
+ circle(x-4,y-18+b,1.6,'#1d1b2d');circle(x+3,y-18+b,1.6,'#1d1b2d');
+ ctx.strokeStyle='#8e5b49';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(x-2,y-13+b);ctx.quadraticCurveTo(x+2,y-10+b,x+5,y-12+b);ctx.stroke();
+ // aura
+ circle(x,y+4+b,29,'#f8fbff08','#68d2ff44',1.3);
+}
+function drawBackground(){ctx.fillStyle='#080f20';ctx.fillRect(0,0,S.w,S.h);let spacing=75,ox=((S.camX%spacing)+spacing)%spacing,oy=((S.camY%spacing)+spacing)%spacing;ctx.strokeStyle='#1b2c40';ctx.lineWidth=1;for(let x=-ox-S.w%spacing-90;x<S.w+90;x+=spacing){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,S.h);ctx.stroke()}for(let y=-oy-S.h%spacing-90;y<S.h+90;y+=spacing){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(S.w,y);ctx.stroke()}let tile=300;let startX=Math.floor((S.camX-S.w/2)/tile)-1,endX=Math.floor((S.camX+S.w/2)/tile)+1,startY=Math.floor((S.camY-S.h/2)/tile)-1,endY=Math.floor((S.camY+S.h/2)/tile)+1;for(let ix=startX;ix<=endX;ix++)for(let iy=startY;iy<=endY;iy++){let seed=Math.abs((ix*371+iy*827)^0x5aa3);let sx=ix*tile+((seed%97)-40),sy=iy*tile+(((seed*7)%99)-33);ctx.save();ctx.translate(sx,sy);ctx.rotate(seed%7);ctx.fillStyle='#2b3f5e66';ctx.fillRect(-3,-9,6,18);ctx.fillRect(-9,-3,18,6);ctx.restore();if(seed%4===0){circle(sx+76,sy+68,2,'#1d506a')}}
+}
+function fireEffect(e){let k=1-e.life/e.max,r=e.radius*(.40+k*.75);ctx.save();ctx.globalCompositeOperation='lighter';circle(e.x,e.y,r,null,`rgba(255,143,45,${(1-k)*.9})`,16*(1-k)+2);circle(e.x,e.y,r*.78,`rgba(255,61,28,${(1-k)*.14})`,null);for(let i=0;i<18;i++){let a=i*TAU/18+S.time*1.4;let x=e.x+Math.cos(a)*r,y=e.y+Math.sin(a)*r;circle(x,y,Math.max(2,15*(1-k)),`rgba(255,${Math.floor(110+k*120)},49,${1-k})`)}ctx.restore()}
+function lightningEffect(e){let k=e.life/e.max;ctx.save();ctx.globalCompositeOperation='lighter';let dx=e.toX-e.x,dy=e.toY-e.y;const sections=8,points=[[e.x,e.y]];for(let i=1;i<sections;i++){let t=i/sections,off=Math.sin(i*22.3+e.seed*100+S.time*14)*18*k;let norm=Math.hypot(dx,dy)||1;points.push([e.x+dx*t-dy/norm*off,e.y+dy*t+dx/norm*off])}points.push([e.toX,e.toY]);ctx.beginPath();ctx.moveTo(...points[0]);for(let p of points.slice(1))ctx.lineTo(...p);ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=`rgba(130,84,255,${k*.9})`;ctx.lineWidth=19*k+4;ctx.stroke();ctx.strokeStyle=`rgba(179,248,255,${k})`;ctx.lineWidth=7*k+2;ctx.stroke();ctx.strokeStyle=`rgba(255,255,255,${k})`;ctx.lineWidth=2*k+1;ctx.stroke();ctx.restore()}
+function draw(){ctx.setTransform(S.dpr,0,0,S.dpr,0,0);ctx.clearRect(0,0,S.w,S.h);drawBackground();if(S.state==='menu'){let tt=performance.now()/1000;ctx.save();ctx.translate(S.w/2,S.h/2);for(let i=0;i<5;i++){let a=tt*.55+i*TAU/5;circle(Math.cos(a)*240,Math.sin(a)*145,19,`hsla(${170+i*34},90%,65%,.36)`)}ctx.restore();return}
+ ctx.save();ctx.translate(Math.round(S.w/2-S.camX)+rand(-S.shake,S.shake),Math.round(S.h/2-S.camY)+rand(-S.shake,S.shake));
+ for(let d of S.drops){circle(d.x,d.y+Math.sin(d.phase)*3,9,'#31ff9b','#dcffe6',2);circle(d.x-2,d.y-3,3,'#fff')}
+ for(let e of S.enemies){if(e.type==='boss')drawBoss(e);else drawEnemy(e);let w=e.type==='boss'?150:e.rad*1.7,y=e.type==='boss'?e.y-e.rad-39:e.y-e.rad-13,h=e.type==='boss'?10:4;ctx.fillStyle='#081322bb';ctx.fillRect(e.x-w/2,y,w,h);ctx.fillStyle=e.type==='boss'?'#ff8a5a':'#75f4ad';ctx.fillRect(e.x-w/2,y,Math.max(0,w*e.hp/e.max),h)}
+ drawBossAttacks();
+ for(let ef of S.effects.filter(e=>e.type==='fire'))fireEffect(ef);
+ for(let p of S.projectiles){let color=p.type==='ice'?'#80e9ff':'#ffd45e';ctx.save();ctx.globalCompositeOperation='lighter';for(let i=0;i<p.trails.length;i++){let j=p.trails[i];circle(j.x,j.y,(i+1)/p.trails.length*(p.type==='ice'?7:5),color+'55')}circle(p.x,p.y,p.rad*2,color+'77');circle(p.x,p.y,p.rad,color);ctx.restore()}
+ // Enemy shots glow magenta/red, with a thick neon ring and long trail.
+ for(let p of S.enemyShots){
+   ctx.save();ctx.globalCompositeOperation='lighter';
+   for(let i=0;i<p.trail.length;i++){
+     let t=(i+1)/p.trail.length,q=p.trail[i];
+     circle(q.x,q.y,4+8*t,`rgba(255,28,119,${.13+.32*t})`);
+   }
+   circle(p.x,p.y,23,'#ff006038','#ff3a94aa',3);
+   circle(p.x,p.y,15,'#f70076a0','#ffa3e4',3.5);
+   circle(p.x,p.y,9,'#ff237c','#ffffff',2.7);
+   circle(p.x-3,p.y-3,3.8,'#ffffff');
+   ctx.restore();
+ }
+ for(let ef of S.effects.filter(e=>e.type==='arc'))lightningEffect(ef);
+ for(let ef of S.effects.filter(e=>e.type==='burst')){let k=1-ef.life/ef.max;circle(ef.x,ef.y,ef.radius*(.28+k),null,`rgba(255,212,94,${1-k})`,7*(1-k)+1)}
+ drawHero();for(let d of S.damageNumbers){ctx.save();ctx.globalAlpha=clamp(d.life/d.max,0,1);ctx.textAlign='center';ctx.font='1000 17px sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#29172b';ctx.strokeText(d.text,d.x,d.y);ctx.fillStyle=d.color;ctx.fillText(d.text,d.x,d.y);ctx.restore()}for(let p of S.particles){ctx.save();ctx.globalAlpha=clamp(p.life,0,1);ctx.globalCompositeOperation='lighter';circle(p.x,p.y,p.rad,p.color);ctx.restore()}
+ for(let ef of S.effects.filter(e=>e.type==='kill')){let t=1-ef.life/ef.max;circle(ef.x,ef.y,t*28,null,`rgba(255,255,255,${1-t})`,2)}
+ ctx.restore();if(S.state==='playing'){ctx.save();ctx.fillStyle='#81ecff';ctx.font='900 12px sans-serif';ctx.textAlign='center';ctx.fillText((S.bossStage?'👹 ボスに集中！ 攻撃は動いて回避！   •   ':'')+'クイズ正解 '+S.correct+'回  •  敵撃破 '+S.kills+'体',S.w/2,Math.max(99,S.h-25));ctx.restore()}}
+function frame(now){let dt=Math.min((now-S.last)/1000,.045);S.last=now;if(S.state==='playing')update(Math.max(0,dt));draw();requestAnimationFrame(frame)}
+requestAnimationFrame(frame);showMenu();
+// 動作確認用（プレイ時には表示されません）
+window.__survivorDebug={snapshot:()=>({state:S.state,time:S.time,hp:S.hp,kills:S.kills,correct:S.correct,wrong:S.wrong,completedQuizzes:S.completedQuizzes,rangerChance:rangerSpawnChance(),bossStage:S.bossStage,bossHits:S.bossHits,bossClears:S.bossClears,bossHp:S.boss?.hp||0,bossMax:S.boss?.max||0,bossAttackCount:S.bossAttacks.length,enemyCount:S.enemies.length,rangerCount:S.enemies.filter(e=>e.type==='ranger').length,enemyShotCount:S.enemyShots.length,hpMultiplier:enemyHpMultiplier(),wavePressure:wavePressure(),levels:{...S.levels},enemyHp:enemyHp(),baseDamage:baseDamage()}),question:()=>S.quiz,quizTimer:()=>({limit:S.quizLimit,deadline:S.quizDeadline,remaining:Math.max(0,(S.quizDeadline-performance.now())/1000)}),forceQuizTimeout:()=>{if(S.state==='quiz'){S.quizDeadline=performance.now()-1;tickQuizTimer();}},quizSamples:(n=100)=>Array.from({length:n},()=>makeQuiz()),enemyCount:()=>S.enemies.length,enemySamples:()=>S.enemies.slice(0,5).map(e=>({hp:e.hp,max:e.max,type:e.type,x:e.x,y:e.y})),rangerSamples:()=>S.enemies.filter(e=>e.type==='ranger').slice(0,10).map(e=>({x:e.x,y:e.y,fireCD:e.fireCD})),enemyShotSamples:()=>S.enemyShots.slice(0,8).map(p=>({x:p.x,y:p.y,vx:p.vx,vy:p.vy})),forceRanger:()=>{if(S.state==='playing'&&!S.bossStage){let e={x:S.px+230,y:S.py-75,hp:enemyHp(),max:enemyHp(),speed:0,rad:22,type:'ranger',phase:0,slow:0,flash:0,contact:0,hitsTaken:0,fireCD:.1};S.enemies.push(e);return {x:e.x,y:e.y}}},triggerFire:()=>{if(S.state==='playing'){S.levels.fire=Math.max(1,S.levels.fire||0);castFire()}},triggerIce:()=>{if(S.state==='playing'){S.levels.ice=Math.max(1,S.levels.ice||0);castIce()}},triggerLightning:()=>{if(S.state==='playing'){S.levels.lightning=Math.max(1,S.levels.lightning||0);castLightning()}},advanceTime:(sec=1)=>{if(S.state==='playing'){S.time=Math.min(S.next-.05,S.time+sec)}},giveSkill:(id)=>{if(S.state==='playing'){S.levels[id]=(S.levels[id]||0)+1}},skipToQuiz:()=>{if(S.state==='playing'){S.time=S.next;showQuiz()}},setHp:v=>{S.hp=v},forceOver:()=>{if(S.state==='playing'){S.hp=0;over()}},spawnTest:(n=10)=>{for(let i=0;i<n;i++)spawnEnemy(true)},forceBoss:()=>{if(S.state==='playing'&&!S.bossStage)beginBoss()},setBossHp:(v)=>{if(S.boss)S.boss.hp=v},bossAttack:(type)=>{if(S.boss){S.boss.pattern=type==='orb'?1:0;castBossAttack(S.boss)}},setPosition:(x,y)=>{S.px=x;S.py=y},skipBoss:()=>{if(S.bossStage){S.boss.hp=0;S.bossClearPending=true;finishBoss()}},simulateTime:(seconds)=>{let steps=Math.ceil(seconds/.04);for(let i=0;i<steps;i++){if(S.state!=='playing')break;update(.04)}},correctNextQuiz:()=>{if(S.state==='playing'&&!S.bossStage){showQuiz();answer(S.quiz.answer);showSkills();let first=panel.querySelector('[data-skill]');if(first)first.click()}}};
+})();
+</script></body></html>

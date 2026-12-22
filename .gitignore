@@ -1,0 +1,26 @@
+node_modules/
+dist/
+dist-*/
+.retained/
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env.local
+.env.*.local
+.deploy-secrets.local
+.token
+*.log
+.DS_Store
+*.tsbuildinfo
+__pycache__/
+# v86 assets downloaded by scripts/setup-v86.mjs (large binaries, re-downloadable)
+apps/web-os/public/v86/*.bin
+apps/web-os/public/v86/*.iso
+apps/web-os-b-repro/public/v86/*.bin
+apps/web-os-b-repro/public/v86/*.iso
+apps/web-os/public/images/
+apps/web-os-b-repro/public/images/
+# Linux runtime assets fetched by scripts/prepare-linux-assets.mjs (large, re-downloadable)
+apps/web-os/linux-assets/
+apps/web-os/scripts/webos.apkovl.tar.gz

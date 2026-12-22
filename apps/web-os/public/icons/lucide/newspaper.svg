@@ -1,0 +1,4 @@
+<!-- glyph assets in Lucide style (ISC-style stroke icons), drawn for Web OS -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M4 18.2V5.8A1.8 1.8 0 0 1 5.8 4H18v14.2"/><path d="M4 18.2A1.8 1.8 0 0 0 5.8 20h12.2"/><path d="M18 20h1.2a1.8 1.8 0 0 0 1.8-1.8V9.5"/><rect x="7" y="7" width="4.2" height="3.6" rx="0.5"/><path d="M14.2 7.6h1.6"/><path d="M7 14.2h8"/><path d="M7 17h8"/>
+</svg>

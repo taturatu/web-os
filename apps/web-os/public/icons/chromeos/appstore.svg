@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- Google Play triangle (shown as the store icon in CB mode). -->
+  <path fill="#00a0ff" d="M13 7.5v33L27 24z"/>
+  <path fill="#00d563" d="M13 7.5L36.5 19 27 24z"/>
+  <path fill="#ffce00" d="M27 24l9.5-5 4.2 2.4c1.9 1.1 1.9 4.1 0 5.2L36.5 29z"/>
+  <path fill="#ff3a44" d="M13 40.5L27 24l9.5 5z"/>
+</svg>

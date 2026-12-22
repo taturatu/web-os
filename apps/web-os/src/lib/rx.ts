@@ -1,0 +1,832 @@
+import { useEffect, useState } from "react";
+import { gateFetch, relayEndpoint } from "./proxyGate";
+import { rawGetItem, rawSetItem, rawRemoveItem } from "./users";
+import { getCloudSession } from "./cloudSync";
+import { recordAdGatePass } from "./supporterRewards";
+
+/**
+ * rx — device-local entitlement, verified on-device.
+ *
+ * The relay issues a signed token (Ed25519; the private key never
+ * leaves the relay) once the unlock conditions are met. This
+ * module is the client half: it verifies tokens against the
+ * embedded relay public key (WebCrypto Ed25519) — a forged or
+ * hand-edited token cannot verify, so editing localStorage cannot
+ * grant the entitlement — stores the verified token under a RAW
+ * "webos.sys." key (device-level, outside the per-local-user
+ * namespace lib/users.ts patches onto localStorage), and keeps a
+ * synchronous cache the gated apps consult.
+ *
+ * Token format: `v1.<payloadB64url>.<sigB64url>`, payload JSON
+ * { v: 1, rx: 1, k: "t" | "o", s: sub, iat, exp } (iat/exp are
+ * epoch seconds, JWT-style). Verification requires rx === 1, a
+ * live exp, and a valid signature. The signature is checked
+ * against several candidate signing inputs ("v1.<payload>",
+ * "<payload>", the raw payload bytes) — every candidate binds the
+ * exact payload bytes, so accepting any of them is still a full
+ * Ed25519 check; this only removes ambiguity about which framing
+ * the relay chose when signing.
+ *
+ * IMPORTANT (build layout): this module must only ever be
+ * imported from app-side code (apps / packs). Shell modules
+ * (main.tsx, Desktop, lib/cloudSync, lib/users, lib/proxyGate…)
+ * must not import it — verification is lazy, driven by the first
+ * app-side use via ensureRx().
+ */
+
+/** Relay public key (SPKI, base64). Public — safe to embed. */
+export const RX_PUBLIC_KEY_SPKI_B64 =
+  "MCowBQYDK2VwAyEAf3GUelxvH1k1qTV5eb3vtkInhHJYFadAh6F+ug5lfK0=";
+
+const TOKEN_KEY = "webos.sys.rx.v1";
+export const RX_CHANGED_EVENT = "webos-rx-changed";
+
+/**
+ * Ad-gate locker tiers (Work.ink link lockers; originally
+ * launched on LootLabs 2026-12-13, switched 2026-12-14).
+ * The ONE place the locker addresses live: the unlock panel and
+ * the support page both render their tier picker from this table.
+ * Visitors pick a tier; each tier is a separate locker whose
+ * destination is the relay's GET /rx/adgate, which mints the
+ * 24 h token and redirects back here with ?rxpass=. A tier with
+ * an empty url hides itself; when no tier has a URL, every
+ * ad-gate entry point hides. New tiers are added by appending a
+ * row here and rebuilding.
+ *
+ * The first row is the default: the "Web OS Pro 24h" locker,
+ * pinned to a safety-leaning tier on the Work.ink side. Higher
+ * tiers (caution: true) show an extra safety note next to the
+ * open button when selected — see the panel / support page.
+ */
+export interface AdGateTier {
+  id: string;
+  /** Display name (Japanese source string, translated via t()). */
+  name: string;
+  /** One factual line describing the tier's character. */
+  description: string;
+  /** Locker URL; empty hides the tier. */
+  url: string;
+  /** Rendered with an "おすすめ" style emphasis as the default. */
+  recommended?: boolean;
+  /** Show the spin / look-alike-site safety note when selected. */
+  caution?: boolean;
+}
+
+export const AD_GATE_TIERS: AdGateTier[] = [
+  {
+    // Linkvertise link pinned to a safety-leaning entry; its
+    // destination is plain /rx/adgate.
+    id: "safe",
+    name: "安全（おすすめ）",
+    description: "通常の動画広告が中心の、安全寄りのティアです。",
+    url: "https://example.com/ad-gate/safe",
+    recommended: true,
+  },
+  {
+    // Destination: /rx/adgate?tier=gaming (the relay ignores the
+    // query and issues the same 24 h token either way).
+    id: "gaming",
+    name: "ゲーム系",
+    description: "ゲーム系のオファーが中心のティアです。",
+    url: "https://example.com/ad-gate/gaming",
+  },
+  {
+    // Destination: /rx/adgate?tier=profit.
+    id: "profit",
+    name: "高収益",
+    description: "タスクの種類が多く、単価が高めのティアです。",
+    url: "https://example.com/ad-gate/profit",
+    caution: true,
+  },
+  {
+    // Destination: /rx/adgate?tier=max.
+    id: "max",
+    name: "最大収益",
+    description: "単価が最も高めのティアです。",
+    url: "https://example.com/ad-gate/max",
+    caution: true,
+  },
+];
+
+/** Tiers that can actually be shown (URL filled in). */
+export function visibleAdGateTiers(): AdGateTier[] {
+  return AD_GATE_TIERS.filter((tier) => tier.url);
+}
+
+/* ---------------- base64 helpers ---------------- */
+
+function b64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function b64urlToBytes(s: string): Uint8Array {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+  return b64ToBytes(padded);
+}
+
+function b64urlToString(s: string): string {
+  return new TextDecoder().decode(b64urlToBytes(s));
+}
+
+/* ---------------- token verification ---------------- */
+
+export interface RxTokenInfo {
+  valid: boolean;
+  /** Payload "k": "t" (tasks) or "o" (owner). */
+  kind?: string;
+  sub?: string;
+  /** Entitlement expiry, epoch seconds (as carried in the payload). */
+  exp?: number;
+}
+
+interface RxPayload {
+  v?: number;
+  rx?: number;
+  k?: string;
+  s?: string;
+  iat?: number;
+  exp?: number;
+}
+
+let keyPromise: Promise<CryptoKey> | null = null;
+function rxPublicKey(): Promise<CryptoKey> {
+  if (!keyPromise) {
+    keyPromise = crypto.subtle.importKey(
+      "spki",
+      b64ToBytes(RX_PUBLIC_KEY_SPKI_B64) as BufferSource,
+      { name: "Ed25519" },
+      false,
+      ["verify"],
+    );
+  }
+  return keyPromise;
+}
+
+/** Normalise an epoch value that may be seconds or milliseconds. */
+function expToMs(exp: number): number {
+  return exp < 1e12 ? exp * 1000 : exp;
+}
+
+export async function verifyRxToken(token: string): Promise<RxTokenInfo> {
+  try {
+    if (typeof token !== "string") return { valid: false };
+    const parts = token.split(".");
+    if (parts.length !== 3 || parts[0] !== "v1") return { valid: false };
+    const [, payloadB64, sigB64] = parts;
+    const payload = JSON.parse(b64urlToString(payloadB64)) as RxPayload;
+    if (!payload || payload.v !== 1 || payload.rx !== 1) return { valid: false };
+    if (typeof payload.exp !== "number" || expToMs(payload.exp) <= Date.now()) {
+      return { valid: false };
+    }
+    const sig = b64urlToBytes(sigB64);
+    const key = await rxPublicKey();
+    const enc = new TextEncoder();
+    const candidates: Uint8Array[] = [
+      enc.encode(`v1.${payloadB64}`),
+      enc.encode(payloadB64),
+      b64urlToBytes(payloadB64),
+    ];
+    let ok = false;
+    for (const data of candidates) {
+      try {
+        if (
+          await crypto.subtle.verify(
+            { name: "Ed25519" },
+            key,
+            sig as BufferSource,
+            data as BufferSource,
+          )
+        ) {
+          ok = true;
+          break;
+        }
+      } catch {
+        /* try the next framing */
+      }
+    }
+    if (!ok) return { valid: false };
+    return {
+      valid: true,
+      kind: typeof payload.k === "string" ? payload.k : undefined,
+      sub: typeof payload.s === "string" ? payload.s : undefined,
+      exp: payload.exp,
+    };
+  } catch {
+    return { valid: false };
+  }
+}
+
+/* ---------------- storage + cache ---------------- */
+
+export function getRxToken(): string | null {
+  const v = rawGetItem(TOKEN_KEY);
+  return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+interface RxCache {
+  pro: boolean;
+  ready: boolean;
+  kind?: string;
+  sub?: string;
+  exp?: number;
+}
+
+let cache: RxCache = { pro: false, ready: false };
+
+function setCache(next: RxCache): void {
+  cache = next;
+  try {
+    window.dispatchEvent(new CustomEvent(RX_CHANGED_EVENT));
+  } catch {
+    /* non-browser context */
+  }
+}
+
+/**
+ * Verify and store a token. Only a token whose signature, rx flag
+ * and expiry all check out is saved; anything else is refused
+ * (returns false) and the previous state is kept.
+ */
+export async function setRxToken(token: string): Promise<boolean> {
+  const info = await verifyRxToken(token);
+  if (!info.valid) return false;
+  rawSetItem(TOKEN_KEY, token);
+  setCache({ pro: true, ready: true, kind: info.kind, sub: info.sub, exp: info.exp });
+  return true;
+}
+
+/** Drop the stored token on this device. */
+export function clearRxToken(): void {
+  rawRemoveItem(TOKEN_KEY);
+  setCache({ pro: false, ready: true });
+}
+
+/* ---------------- local pass (point exchange, 2026-12-14) ---------------- */
+
+/**
+ * A device-local Pro pass, bought with supporter points in the
+ * Support app's exchange (owner instruction: points must be
+ * spendable). Unlike the relay tokens above it carries NO
+ * signature — it is a plain expiry timestamp under a raw sys
+ * key, granted and honoured entirely on this device. That is a
+ * deliberate scope: the points themselves are device-local and
+ * farmable by design, so the pass they buy is a local
+ * convenience (it lifts the client-side gates: the daily watch
+ * caps, the Pro banner, gated-app checks via isRxNow/useRx).
+ * Relay-side checks that verify the signed token (e.g. the
+ * /browse proxy's Pro requirement for youtube.com / tiktok.com)
+ * are UNAFFECTED — the ad-gate / task / owner token flow is
+ * exactly as before, and a local pass never shortens or
+ * replaces a held token.
+ */
+const LOCAL_PASS_KEY = "webos.sys.rx.localpass.v1";
+
+/** Local-pass expiry (epoch ms), 0 when none is stored. */
+export function getLocalPassExp(): number {
+  try {
+    const raw = rawGetItem(LOCAL_PASS_KEY);
+    if (!raw) return 0;
+    const p = JSON.parse(raw) as { exp?: unknown };
+    return typeof p.exp === "number" && p.exp > 0 ? p.exp : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function localPassActive(): boolean {
+  return getLocalPassExp() > Date.now();
+}
+
+/**
+ * Grant (or extend) a local pass: the new expiry is
+ * max(now, current expiry) + hours, so redeeming twice stacks.
+ * Fires RX_CHANGED_EVENT so useRx() consumers update at once.
+ * Returns the new expiry (epoch ms).
+ */
+export function grantLocalPass(hours = 24): number {
+  const exp = Math.max(Date.now(), getLocalPassExp()) + hours * 3600_000;
+  try {
+    rawSetItem(LOCAL_PASS_KEY, JSON.stringify({ exp }));
+  } catch {
+    /* storage unavailable — the grant simply does not persist */
+  }
+  try {
+    window.dispatchEvent(new CustomEvent(RX_CHANGED_EVENT));
+  } catch {
+    /* non-browser context */
+  }
+  return exp;
+}
+
+/* ---------------- ad-gate pass (?rxpass=) ---------------- */
+
+let rxPassConsumed = false;
+/**
+ * Consume an ad-gate pass landing in the URL (the relay's
+ * /rx/adgate redirect target). Runs once per page load, ahead of
+ * the stored-token check in ensureRx():
+ *   - the parameter is stripped from the URL first (history is
+ *     rewritten without it, so the token never lingers in the
+ *     address bar or a shared link);
+ *   - the token goes through the same signature/expiry
+ *     verification as every rx token; an invalid one is ignored;
+ *   - a valid one is stored — UNLESS the device already holds a
+ *     token that stays valid longer, which is never shortened;
+ *   - each accepted pass records a supporter reward draw
+ *     (lib/supporterRewards), which also arms the one-shot
+ *     thank-you surprise in the shell.
+ * Returns true when a pass was accepted and stored.
+ */
+async function consumeRxPassParam(): Promise<boolean> {
+  if (rxPassConsumed) return false;
+  rxPassConsumed = true;
+  let pass: string | null = null;
+  try {
+    const url = new URL(window.location.href);
+    pass = url.searchParams.get("rxpass");
+    if (!pass) return false;
+    url.searchParams.delete("rxpass");
+    window.history.replaceState(window.history.state, "", url.toString());
+  } catch {
+    return false;
+  }
+  const info = await verifyRxToken(pass);
+  if (!info.valid) return false;
+  const existing = getRxToken();
+  if (existing && existing !== pass) {
+    const cur = await verifyRxToken(existing);
+    if (
+      cur.valid &&
+      typeof cur.exp === "number" &&
+      typeof info.exp === "number" &&
+      expToMs(cur.exp) >= expToMs(info.exp)
+    ) {
+      // A longer-lived entitlement is already held: the pass is
+      // honoured (reward below) but the stored token is kept.
+      recordAdGatePass();
+      return false;
+    }
+  }
+  if (existing !== pass) {
+    rawSetItem(TOKEN_KEY, pass);
+  }
+  setCache({ pro: true, ready: true, kind: info.kind, sub: info.sub, exp: info.exp });
+  recordAdGatePass();
+  return true;
+}
+
+let ensurePromise: Promise<boolean> | null = null;
+/**
+ * Lazy verification, driven by the first app-side use: verify the
+ * stored token once and settle the cache. Resolves to the current
+ * entitlement state. Idempotent — later calls return the settled
+ * cache (re-checking expiry).
+ */
+export function ensureRx(): Promise<boolean> {
+  if (cache.ready) return Promise.resolve(isRxNow());
+  if (ensurePromise) return ensurePromise;
+  ensurePromise = (async () => {
+    // An ad-gate pass in the URL is consumed first: it may have
+    // just stored a fresh token (and settled the cache itself).
+    await consumeRxPassParam();
+    if (cache.ready) return isRxNow();
+    const token = getRxToken();
+    if (!token) {
+      setCache({ pro: false, ready: true });
+      return false;
+    }
+    const info = await verifyRxToken(token);
+    if (info.valid) {
+      setCache({ pro: true, ready: true, kind: info.kind, sub: info.sub, exp: info.exp });
+      return true;
+    }
+    // Expired or invalid stored token: drop it so nothing keeps
+    // presenting a stale entitlement.
+    rawRemoveItem(TOKEN_KEY);
+    setCache({ pro: false, ready: true });
+    return false;
+  })();
+  return ensurePromise;
+}
+
+/** Synchronous view of the verified cache. Before ensureRx()
+ *  settles this is false — callers that must distinguish "not yet
+ *  checked" should use useRx()'s ready flag. */
+export function isRxNow(): boolean {
+  // A live local pass (point exchange) counts on this device.
+  if (localPassActive()) return true;
+  // A cached entitlement whose expiry has passed since it was
+  // verified is honoured no longer, even without re-verification.
+  if (cache.pro && typeof cache.exp === "number" && expToMs(cache.exp) <= Date.now()) {
+    return false;
+  }
+  return cache.pro;
+}
+
+/** Snapshot of the full cache (kind / sub / exp for display). */
+export function getRxState(): RxCache {
+  return { ...cache, pro: isRxNow() };
+}
+
+/** Compatibility aliases: some gated apps were written against
+ *  these names. They are the same functions, not a second state. */
+export const isProNow = isRxNow;
+export const usePro = useRx;
+
+export function useRx(): { pro: boolean; ready: boolean } {
+  const [state, setState] = useState<{ pro: boolean; ready: boolean }>(() => ({
+    pro: isRxNow(),
+    ready: cache.ready,
+  }));
+  useEffect(() => {
+    const fn = () => setState({ pro: isRxNow(), ready: cache.ready });
+    window.addEventListener(RX_CHANGED_EVENT, fn);
+    // First app-side use drives the lazy verification.
+    if (!cache.ready) void ensureRx().then(fn);
+    return () => window.removeEventListener(RX_CHANGED_EVENT, fn);
+  }, []);
+  return state;
+}
+
+/* ---------------- daily watch counters (free tier) ---------------- */
+
+export const RX_CAPS = { youtube: 10, tiktok: 30 } as const;
+export type WatchApp = "youtube" | "tiktok";
+
+function localDateString(d = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function watchKey(app: WatchApp): string {
+  return `webos.watch.${app}.v1`;
+}
+
+export function watchCountToday(app: WatchApp): number {
+  try {
+    const raw = localStorage.getItem(watchKey(app));
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { date?: string; count?: number };
+    if (parsed.date !== localDateString()) return 0;
+    return typeof parsed.count === "number" && parsed.count > 0
+      ? Math.floor(parsed.count)
+      : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Free tier: today's count below the cap. Entitled: always true. */
+export function canWatch(app: WatchApp): boolean {
+  if (isRxNow()) return true;
+  return watchCountToday(app) < RX_CAPS[app];
+}
+
+export function recordWatch(app: WatchApp): void {
+  try {
+    const today = localDateString();
+    const next = watchCountToday(app) + 1;
+    localStorage.setItem(watchKey(app), JSON.stringify({ date: today, count: next }));
+  } catch {
+    /* storage unavailable: the counter simply does not advance */
+  }
+}
+
+/* ---------------- relay /rx/* calls ---------------- */
+
+export interface RxConfig {
+  taskUrl: string;
+  scratchId: number;
+  scratchAuthor: string;
+  caps: { youtube: number; tiktok: number };
+}
+
+/** Spec defaults, used whenever the relay config cannot be read
+ *  (offline, relay down) so the unlock panel still shows the real
+ *  tasks. */
+export const RX_CONFIG_FALLBACK: RxConfig = {
+  taskUrl: "https://x.com/your-x-account/status/0000000000000000000",
+  scratchId: 0000000000,
+  scratchAuthor: "YourOwnerName",
+  caps: { youtube: RX_CAPS.youtube, tiktok: RX_CAPS.tiktok },
+};
+
+async function apiGet(path: string): Promise<Record<string, unknown>> {
+  const res = await gateFetch(relayEndpoint(path), { method: "GET" });
+  let json: Record<string, unknown> = {};
+  try {
+    json = (await res.json()) as Record<string, unknown>;
+  } catch {
+    /* non-JSON body */
+  }
+  if (!res.ok) {
+    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+  }
+  return json;
+}
+
+async function apiPost(
+  path: string,
+  body: Record<string, unknown>,
+  sessionToken?: string,
+): Promise<Record<string, unknown>> {
+  const res = await gateFetch(relayEndpoint(path), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...(sessionToken ? { "x-account-token": sessionToken } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+  let json: Record<string, unknown> = {};
+  try {
+    json = (await res.json()) as Record<string, unknown>;
+  } catch {
+    /* non-JSON body */
+  }
+  if (!res.ok) {
+    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+  }
+  return json;
+}
+
+function numOr(v: unknown, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
+}
+
+/** GET /rx/config — the current task target and Scratch task
+ *  parameters (relay-side editable). Falls back to the spec values
+ *  on any failure. */
+export async function fetchRxConfig(): Promise<RxConfig> {
+  try {
+    const res = await apiGet("/rx/config");
+    const capsRaw = (res.caps ?? {}) as Record<string, unknown>;
+    const idRaw = res.scratchId ?? res.scratchProjectId;
+    const urlRaw = res.taskUrl ?? res.xTaskUrl;
+    return {
+      taskUrl:
+        typeof urlRaw === "string" && urlRaw ? urlRaw : RX_CONFIG_FALLBACK.taskUrl,
+      scratchId:
+        typeof idRaw === "number"
+          ? idRaw
+          : typeof idRaw === "string" && /^\d+$/.test(idRaw)
+            ? Number(idRaw)
+            : RX_CONFIG_FALLBACK.scratchId,
+      scratchAuthor:
+        typeof res.scratchAuthor === "string" && res.scratchAuthor
+          ? res.scratchAuthor
+          : RX_CONFIG_FALLBACK.scratchAuthor,
+      caps: {
+        youtube: numOr(capsRaw.youtube, RX_CAPS.youtube),
+        tiktok: numOr(capsRaw.tiktok, RX_CAPS.tiktok),
+      },
+    };
+  } catch {
+    return RX_CONFIG_FALLBACK;
+  }
+}
+
+/* ---------------- one-time unlock codes (2026-12-13) ---------------- */
+
+/**
+ * POST /rx/code — ask the relay to issue a one-time unlock code
+ * ("WOS-XXXX", 30-minute TTL, single use). The user posts the
+ * code inside their X reply to the task post, or inside a
+ * comment on the Scratch project; check/claim then match BOTH
+ * the entered username as the post's author AND the code in its
+ * text, so a code can only ever redeem for the account that
+ * posted it.
+ */
+export async function issueRxCode(): Promise<{ code: string; exp: number }> {
+  const res = await apiPost("/rx/code", {});
+  const code = typeof res.code === "string" ? res.code : "";
+  if (!code) throw new Error("no_code");
+  const exp = typeof res.exp === "number" ? res.exp : 0;
+  return { code, exp };
+}
+
+/** Relay-side state of a presented code, when it reports one:
+ *  "ok" while the code is live, otherwise why it is dead. */
+export type RxCodeState = "ok" | "missing" | "expired" | "used" | string;
+
+function codeStateOf(res: Record<string, unknown>): RxCodeState | undefined {
+  return typeof res.codeState === "string" ? res.codeState : undefined;
+}
+
+export interface ScratchCheck {
+  /** The project is in the user's Scratch favorites. */
+  favorite: boolean;
+  /** The love condition holds (see loveCheck for how it was judged). */
+  love: boolean;
+  /** How love was judged by the relay (e.g. the project's love
+   *  count) — passed through verbatim for display; may be a
+   *  boolean when the relay reports it that way. */
+  loveCheck: unknown;
+  /** How many studios containing the project the relay counted. */
+  studios: number;
+  /** Code flow: the user has a top-level comment on the project. */
+  commented: boolean;
+  /** Code flow: one of the user's comments carries the code. */
+  codeFound: boolean;
+  /** State of the presented code, when one was sent. */
+  codeState?: RxCodeState;
+  /** True when the gate condition holds (code flow: the coded
+   *  comment; legacy flow: favorite + love + studios). */
+  ok: boolean;
+}
+
+/** POST /rx/check — ask the relay to verify a Scratch user's
+ *  task state for the task project. With a one-time `code`, the
+ *  relay looks for the user's comment carrying the code; without
+ *  one it answers the legacy favorite / love / studio state.
+ *  The relay answers with the per-task results nested
+ *  ({ x, scratch, ok }) and the Scratch fields also spread at
+ *  the top level; read the nested object when present. */
+export async function checkScratch(
+  scratchName: string,
+  code?: string,
+): Promise<ScratchCheck> {
+  const name = scratchName.trim();
+  const body: Record<string, unknown> = { scratchName: name, username: name };
+  const trimmedCode = code?.trim();
+  if (trimmedCode) body.code = trimmedCode;
+  const res = await apiPost("/rx/check", body);
+  const s =
+    res.scratch && typeof res.scratch === "object"
+      ? (res.scratch as Record<string, unknown>)
+      : res;
+  const studiosRaw = s.studios;
+  return {
+    favorite: s.favorite === true,
+    love: s.love === true,
+    loveCheck: s.loveCheck,
+    studios:
+      typeof studiosRaw === "number"
+        ? studiosRaw
+        : Array.isArray(studiosRaw)
+          ? studiosRaw.length
+          : 0,
+    commented: s.commented === true,
+    codeFound: s.codeFound === true,
+    codeState: codeStateOf(res),
+    ok: s.ok === true,
+  };
+}
+
+export interface XCheck {
+  /** The relay found this username among the task post's reply
+   *  authors (server-verified against the X data providers). */
+  replied: boolean;
+  /** Code flow: one of the user's replies carries the code. */
+  codeFound: boolean;
+  /** State of the presented code, when one was sent. */
+  codeState?: RxCodeState;
+  /** How the like was judged — the relay reports "unavailable":
+   *  no data path it has can see who liked a post, so the like is
+   *  a requested action but never a gate condition. */
+  likeCheck: unknown;
+  /** True when the X task counts as complete (code flow: a reply
+   *  by the user carrying the code; legacy: the reply itself). */
+  ok: boolean;
+}
+
+/** POST /rx/check — ask the relay to verify an X user's reply to
+ *  the task post (with a one-time code: the reply must carry it). */
+export async function checkX(xName: string, code?: string): Promise<XCheck> {
+  const name = xName.trim().replace(/^@/, "");
+  const body: Record<string, unknown> = { xName: name };
+  const trimmedCode = code?.trim();
+  if (trimmedCode) body.code = trimmedCode;
+  const res = await apiPost("/rx/check", body);
+  const x =
+    res.x && typeof res.x === "object" ? (res.x as Record<string, unknown>) : {};
+  return {
+    replied: x.replied === true,
+    codeFound: x.codeFound === true,
+    codeState: codeStateOf(res),
+    likeCheck: x.likeCheck,
+    ok: x.ok === true,
+  };
+}
+
+/**
+ * POST /rx/claim — exchange ONE completed task (either suffices)
+ * plus the one-time code for a signed token. The relay
+ * re-verifies whichever account name(s) are sent, server-side,
+ * including the code inside that account's own reply/comment;
+ * a successful claim consumes the code. On success the token
+ * is verified and stored.
+ */
+export async function claimRxTasks(names: {
+  xName?: string;
+  scratchName?: string;
+  code: string;
+}): Promise<{ token: string; exp: number }> {
+  const body: Record<string, unknown> = {};
+  const xName = names.xName?.trim().replace(/^@/, "");
+  if (xName) body.xName = xName;
+  const scratchName = names.scratchName?.trim();
+  if (scratchName) {
+    body.scratchName = scratchName;
+    body.username = scratchName;
+  }
+  if (!body.xName && !body.scratchName) throw new Error("no_task_name");
+  const code = names.code?.trim();
+  if (!code) throw new Error("code_required");
+  body.code = code;
+  const res = await apiPost("/rx/claim", body);
+  const token = typeof res.token === "string" ? res.token : "";
+  if (!token) throw new Error("no_token");
+  const saved = await setRxToken(token);
+  if (!saved) throw new Error("token_verify_failed");
+  const exp = typeof res.exp === "number" ? res.exp : (getRxState().exp ?? 0);
+  return { token, exp };
+}
+
+/**
+ * POST /rx/owner — the YourOwnerName cloud-account owner claims the
+ * entitlement directly (no tasks). Sends the cloud session token
+ * as the x-account-token header; on success the issued token is
+ * verified and stored. Returns false on any failure (not logged
+ * in, not the owner account, relay refusal, bad token).
+ */
+export async function claimRxOwner(): Promise<boolean> {
+  try {
+    const session = getCloudSession();
+    if (!session) return false;
+    const res = await apiPost("/rx/owner", {}, session.token);
+    const token = typeof res.token === "string" ? res.token : "";
+    if (!token) return false;
+    return setRxToken(token);
+  } catch {
+    return false;
+  }
+}
+
+/* ---------------- feedback inbox (owner, developer page) ---------------- */
+
+export interface FeedbackInboxItem {
+  id: string;
+  ts?: number;
+  appId?: string;
+  text?: string;
+  buildId?: string;
+  image?: string;
+}
+
+export interface FeedbackInboxRating {
+  id: string;
+  ts?: number;
+  at?: number;
+  appId?: string;
+  score?: number;
+  comment?: string;
+  appVersion?: string;
+}
+
+export interface FeedbackInbox {
+  items: FeedbackInboxItem[];
+  ratings: FeedbackInboxRating[];
+}
+
+/** True when the verified entitlement on this device is the
+ *  owner token (kind "o"). Call after ensureRx() has settled. */
+export function isRxOwner(): boolean {
+  return isRxNow() && getRxState().kind === "o";
+}
+
+/**
+ * POST /feedback/inbox — read the user feedback / ratings inbox.
+ * The relay authorises this with the rx owner token itself
+ * (signature-verified server-side, kind "o" only), so the
+ * operator read key never ships in the client. Throws on any
+ * failure; a 403 surfaces as Error("not_owner").
+ */
+export async function fetchFeedbackInbox(): Promise<FeedbackInbox> {
+  const token = getRxToken();
+  if (!token) throw new Error("no_token");
+  const res = await gateFetch(relayEndpoint("/feedback/inbox"), {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-rx-token": token },
+    body: "{}",
+  });
+  let json: Record<string, unknown> = {};
+  try {
+    json = (await res.json()) as Record<string, unknown>;
+  } catch {
+    /* non-JSON body */
+  }
+  if (!res.ok) {
+    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+  }
+  return {
+    items: Array.isArray(json.items) ? (json.items as FeedbackInboxItem[]) : [],
+    ratings: Array.isArray(json.ratings) ? (json.ratings as FeedbackInboxRating[]) : [],
+  };
+}

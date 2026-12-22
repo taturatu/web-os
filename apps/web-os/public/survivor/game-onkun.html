@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>漢字おんくん・サバイバーズ｜戦闘システム強化版</title>
+<style>
+:root{--ink:#ecf6ff;--muted:#9bc0d8;--cyan:#65f2f0;--orange:#ff9b38;--violet:#ac86ff;--red:#ff6172;--blue:#58aaff}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#060c1d;color:var(--ink);font-family:'Hiragino Kaku Gothic ProN','Yu Gothic',Meiryo,sans-serif;-webkit-tap-highlight-color:transparent;touch-action:none}
+button{font-family:inherit;cursor:pointer;touch-action:manipulation}button:focus-visible{outline:3px solid #fff;outline-offset:3px}#stage{position:fixed;inset:0;width:100%;height:100%;display:block;background:#07101e}
+#vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 37%,rgba(1,4,19,.49) 100%)}
+.hud{position:fixed;top:0;left:0;right:0;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:12px 18px;pointer-events:none;z-index:8}
+.hud>*{pointer-events:auto}.hud-left{min-width:220px;max-width:320px;width:29vw}.eyebrow{font-size:11px;letter-spacing:2px;color:#7fe8eb;font-weight:900;text-shadow:0 0 9px #2cdce884}.hud-title{font-size:20px;font-weight:1000;line-height:1.3;text-shadow:0 2px 6px #000}.hp-line{display:flex;align-items:center;gap:9px;margin-top:6px}.hp-line strong{font-size:12px;min-width:58px}.hp-track{flex:1;background:#17263b;border:2px solid #58718f;border-radius:12px;height:16px;overflow:hidden;box-shadow:inset 0 1px 7px #000}
+#hp-fill{height:100%;width:100%;border-radius:9px;background:linear-gradient(90deg,#ff5d71,#ffa8a9);transition:width .2s;box-shadow:0 0 9px #fa486d}.hud-center{text-align:center;min-width:130px;background:#071428cf;border:1px solid #446079;border-radius:15px;padding:6px 18px;box-shadow:0 8px 22px #0006}.tiny{font-size:11px;letter-spacing:1px;color:#a8d1e4;font-weight:900}.timer{font-size:clamp(25px,3vw,37px);color:#fff;font-weight:1000;line-height:1.05;font-variant-numeric:tabular-nums;text-shadow:0 0 15px #30d8f680}
+.hud-right{display:flex;gap:10px;align-items:start}.count-card{min-width:122px;background:#06182ad9;border:1px solid #4e7886;border-radius:14px;padding:7px 12px;text-align:center}.count-card strong{display:block;font-size:22px;color:#ffd36f;line-height:1.1;font-variant-numeric:tabular-nums}.icon-btn{width:38px;height:38px;background:#142a3fcb;color:#effaff;border:1px solid #5b8097;border-radius:12px;font-size:20px}
+#skillsBar{position:fixed;top:92px;right:16px;z-index:8;display:flex;gap:6px;pointer-events:none;flex-wrap:wrap;max-width:200px;justify-content:flex-end}.skill-chip{background:#0a1934d9;border:1px solid #536d9c;border-radius:9px;padding:5px 7px;font-weight:1000;font-size:13px;box-shadow:0 3px 10px #0006}
+#bottomHelp{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);font-size:12px;color:#d2deec;background:#091b2ac9;border:1px solid #456079;border-radius:20px;padding:7px 17px;z-index:5;pointer-events:none;white-space:nowrap}
+#toast{position:fixed;left:50%;top:21%;transform:translate(-50%,-20px);background:#0b2534df;border:2px solid #61f8e7;border-radius:18px;padding:13px 20px;color:#eaffff;white-space:nowrap;font-size:19px;font-weight:1000;z-index:21;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;text-shadow:0 2px 8px #000;box-shadow:0 10px 30px #0008}#toast.show{opacity:1;transform:translate(-50%,0)}
+.overlay{position:fixed;inset:0;z-index:20;background:rgba(2,6,21,.79);display:flex;justify-content:center;align-items:center;padding:18px;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;backdrop-filter:blur(7px)}.overlay.hidden{display:none}.panel{position:relative;width:min(730px,100%);max-height:calc(100dvh - 28px);overflow:auto;background:linear-gradient(155deg,#152945 0%,#101b35 65%,#211b45 100%);border:2px solid #51718e;border-radius:27px;padding:clamp(16px,3.4vw,33px);text-align:center;box-shadow:0 24px 95px #000c, inset 0 0 65px #5260ab1a;touch-action:pan-y}.panel:before{content:'';position:absolute;height:4px;left:26px;right:26px;top:0;background:linear-gradient(90deg,#2fbbff,#a67aff,#ff8b69);border-radius:9px}
+.kicker{font-size:12px;font-weight:1000;color:#80e6f3;letter-spacing:3px}.big-title{font-size:clamp(34px,6vw,61px);font-weight:1000;line-height:1.1;margin:7px 0 12px;background:linear-gradient(180deg,#fff 18%,#ffe18b 85%);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:0 4px 25px #ff7b7b30}.desc{color:#c4d3e6;font-size:15px;font-weight:700;line-height:1.95}.hero-sigils{display:flex;align-items:center;justify-content:center;gap:18px;margin:20px 0;font-size:clamp(34px,6vw,62px);filter:drop-shadow(0 0 14px #90c3fd6a)}
+.primary{border:0;border-radius:15px;min-height:53px;padding:12px 27px;background:linear-gradient(135deg,#ffad49,#f26853);color:#16182a;font-weight:1000;font-size:21px;box-shadow:0 6px 0 #94412c,0 12px 28px #f75a4e50;transition:transform .12s}.primary:active{transform:translateY(4px);box-shadow:0 2px 0 #94412c}.secondary{background:#1c3552;color:#e8f4ff;border:2px solid #64829f;border-radius:12px;padding:12px 17px;font-weight:900;font-size:15px}.rule-row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:15px auto 21px}.rule{background:#20324c;border:1px solid #425c78;border-radius:13px;color:#b9d8e9;padding:8px 13px;font-size:12px;font-weight:800}
+.quiz-clock{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#111d39;border:2px solid #6dc7e8;border-radius:14px;padding:8px 14px;margin:4px 0 8px;font-size:15px;font-weight:1000;color:#c9ecff}
+.quiz-clock strong{font-variant-numeric:tabular-nums;font-size:29px;color:#ffeb8b;line-height:1}
+.quiz-clock.urgent{border-color:#ff647c;background:#422031;animation:quizPulse .65s infinite alternate}.quiz-clock.urgent strong{color:#ff7070}
+@keyframes quizPulse{from{box-shadow:0 0 0 #f74c5c00}to{box-shadow:0 0 19px #ff426f88}}
+.quiz-time-track{height:9px;background:#243754;border-radius:10px;overflow:hidden;margin:0 0 10px}.quiz-time-fill{height:100%;width:100%;background:linear-gradient(90deg,#40deba,#ffde74);border-radius:10px;transition:width .07s linear}
+.quiz-time-fill.urgent{background:linear-gradient(90deg,#f4516b,#ff8a58)}
+.quiz-head{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:13px}.quiz-tag{border:1px solid #5addf0;color:#76e9fa;border-radius:10px;padding:6px 10px;font-size:12px;font-weight:1000}.quiz-number{color:#a9c1dd;font-weight:1000;font-size:12px}.question{font-size:clamp(21px,3.2vw,29px);font-weight:1000;line-height:1.5;margin:9px 0 15px;color:#fff;word-break:keep-all}.quiz-figure{margin:6px auto 2px;width:min(230px,52vw);height:125px;display:flex;justify-content:center;align-items:center}.quiz-figure svg{max-width:100%;height:100%;filter:drop-shadow(0 8px 8px #0005)}.quiz-figure svg text{font-family:Meiryo,sans-serif;font-weight:800;font-size:14px;fill:#fdf7e8}.quiz-foot{color:#8ce4ee;font-weight:800;font-size:13px;margin:5px 0 11px}.answers{display:grid;grid-template-columns:1fr 1fr;gap:13px}.answer{background:#233a57;border:2px solid #65839f;color:#f8fdff;border-radius:15px;min-height:80px;padding:15px 8px;font-size:clamp(19px,2.6vw,25px);font-weight:1000;box-shadow:0 5px 0 #0b1a31;transition:background .12s,transform .12s}.answer:hover{background:#2c4f75}.answer:active{transform:translateY(3px)}.answer:disabled{opacity:.65;cursor:default}.hintline{font-size:13px;color:#a3b8d5;margin-top:17px}
+.mark{font-size:clamp(118px,19vw,190px);font-weight:1000;line-height:1;letter-spacing:-10px;filter:drop-shadow(0 0 16px currentColor);margin:7px auto}.mark.ok{color:#ff475a}.mark.ng{color:#3d91ff}.feedback-title{font-size:26px;font-weight:1000;margin:6px 0;color:#fff}.feedback-sub{font-size:17px;font-weight:800;color:#b3ccdf;line-height:1.7}
+.skill-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:17px}.skill-card{border:2px solid #667fa3;border-radius:19px;background:linear-gradient(180deg,#273a5a,#15253e);color:#fff;padding:16px 9px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:214px;transition:transform .14s,box-shadow .14s}.skill-card:hover{transform:translateY(-4px);box-shadow:0 0 18px #8cbaf74d}.skill-card:active{transform:translateY(1px)}.skill-emoji{font-size:49px;filter:drop-shadow(0 0 11px #ffffff6b)}.skill-title{font-size:17px;font-weight:1000}.skill-desc{font-size:12px;color:#bed2eb;line-height:1.6;font-weight:700}.skill-level{font-size:11px;color:#ffda87;font-weight:1000;letter-spacing:1px}.subheads{font-size:14px;color:#b9d0e4;font-weight:900;margin:9px 0 12px}
+.final-time{font-size:clamp(58px,11vw,90px);color:#ffdb88;font-weight:1000;text-shadow:0 0 25px #ff9d477c;line-height:1.1;margin:7px 0}.final-stats{display:flex;gap:10px;justify-content:center;margin:20px 0;flex-wrap:wrap}.stat{background:#1b314b;border:1px solid #4c728c;border-radius:14px;padding:12px;min-width:110px;flex:1}.stat strong{display:block;font-size:25px;color:#8af2ed}.stat small{display:block;color:#c4d5e4;font-size:12px;font-weight:700}
+#joystick{position:fixed;bottom:44px;left:24px;width:128px;height:128px;border-radius:50%;border:3px solid #9fc0dd69;background:radial-gradient(circle,#163c5c85,#10223555);z-index:9;display:none;touch-action:none}#stick{position:absolute;width:52px;height:52px;left:35px;top:35px;background:#a0eaf4a8;border:3px solid #dbffffa9;border-radius:50%;box-shadow:0 0 20px #57fbff55;pointer-events:none}
+#damageFlash{position:fixed;inset:0;z-index:6;pointer-events:none;opacity:0;background:radial-gradient(circle,transparent 25%,#ff27495a 95%)}
+.ranger-meter{display:block;width:max-content;max-width:100%;margin-top:4px;color:#f4bcff;font-size:12px;font-weight:900;background:#2c113eb5;border:1px solid #a65fce9e;border-radius:9px;padding:3px 9px;text-shadow:0 1px 3px #000} .danger-meter{display:inline-block;margin-top:5px;padding:5px 11px;border-radius:10px;background:#10283dcb;border:1px solid #7194a7;color:#cceffa;font-weight:900;font-size:12px;letter-spacing:.3px;transition:background .18s,color .18s,border-color .18s}
+.danger-meter.warn{background:#3d240cda;border-color:#ffb14d;color:#ffdf91}.danger-meter.danger{background:#581c2bea;border-color:#ff4776;color:#ffe2ed;box-shadow:0 0 13px #ff3b6e66}
+@media(max-width:600px){.danger-meter{font-size:9px;padding:3px 5px;line-height:1.3}}
+@media (pointer:coarse){#joystick{display:block}#bottomHelp{bottom:9px;font-size:10px;padding:5px 9px;left:auto;right:10px;transform:none}#skillsBar{top:110px}}
+@media(max-width:600px){.hud{padding:8px;gap:5px}.hud-left{width:38%;min-width:0}.eyebrow{font-size:8px;letter-spacing:.6px}.hud-title{font-size:13px}.hp-line{gap:3px}.hp-line strong{font-size:9px;min-width:37px}.hp-track{height:11px;border-width:1px}.hud-center{min-width:95px;padding:5px 8px}.timer{font-size:24px}.tiny{font-size:9px}.hud-right{gap:4px}.count-card{min-width:80px;padding:5px}.count-card strong{font-size:16px}.icon-btn{width:30px;height:30px;font-size:17px}.panel{padding:18px 13px;border-radius:18px}.skill-grid{grid-template-columns:1fr 1fr;gap:8px}.skill-card{min-height:145px;padding:9px 5px}.skill-emoji{font-size:35px}.skill-title{font-size:14px}.skill-desc{font-size:10px}.answers{gap:9px}.answer{min-height:66px;padding:8px;font-size:18px}.question{font-size:23px}.stat{min-width:0;padding:9px 5px}.stat strong{font-size:21px}}
+@media(max-height:640px){.panel{padding:12px 18px}.hero-sigils{margin:5px;font-size:35px}.big-title{font-size:36px;margin:3px}.rule-row{margin:8px auto}.question{margin:8px auto 12px}.answer{min-height:58px}.skill-card{min-height:143px}.skill-emoji{font-size:35px}.mark{font-size:100px}}
+
+#bossHud{position:fixed;z-index:9;top:82px;left:50%;transform:translateX(-50%);width:min(400px,68vw);background:#1c112de8;border:2px solid #fb7967;border-radius:15px;padding:8px 13px;box-shadow:0 0 25px #f44b5480;pointer-events:none;text-align:center}
+#bossHud.hidden{display:none}.boss-head{display:flex;gap:9px;align-items:center;justify-content:space-between;font-size:14px;font-weight:1000;color:#ffe5ac}.boss-head span:last-child{color:#ff8b8f}.boss-hp-track{width:100%;height:14px;margin-top:7px;background:#290e2a;border:2px solid #b95c6b;border-radius:12px;overflow:hidden}.boss-hp-fill{height:100%;width:100%;background:linear-gradient(90deg,#ee506b,#ffa23e);transition:width .16s}
+@media(max-width:600px){#bossHud{top:111px;width:min(360px,93vw);padding:6px 11px}.boss-head{font-size:11px}#bossHud .boss-hp-track{height:10px}}
+
+/* 計算式を大きく読みやすく表示。 */
+.speed-formula-figure{margin:10px auto 14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:13px;padding:19px 13px;width:min(650px,100%);min-height:158px;border-radius:21px;background:linear-gradient(145deg,#103c55,#223662);border:2px solid #55daef;box-shadow:inset 0 0 21px #80d7ee21,0 8px 22px #0005}
+.formula-caption{font-size:clamp(13px,1.8vw,17px);font-weight:900;color:#c2f4ff}
+.speed-formula-line{font-size:clamp(24px,4.35vw,39px);font-weight:1000;color:#fff7c6;letter-spacing:.01em;white-space:nowrap;line-height:1.75;text-shadow:0 3px 10px #0005}
+.speed-blank{display:inline-flex;min-width:1.05em;align-items:center;justify-content:center;color:#ffeb63;background:#ffbb3250;border:2px dashed #ffd465;border-radius:9px;line-height:1.25;padding:0 3px;vertical-align:middle}
+.speed-answers{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.speed-answers .answer{font-size:clamp(18px,2.4vw,27px);min-height:78px}
+@media(max-width:640px){.speed-formula-figure{margin:5px auto 7px;min-height:111px;padding:13px 6px;gap:6px}.speed-formula-line{font-size:clamp(18px,5.3vw,28px)}.formula-caption{font-size:12px}.speed-answers{gap:6px}.speed-answers .answer{font-size:clamp(16px,4vw,20px);min-height:64px;padding:10px 3px}.question{font-size:clamp(18px,4.4vw,24px)}}
+.hero-sigils{flex-wrap:wrap;gap:12px;font-size:clamp(25px,5vw,50px)}
+
+#skillsBar{max-width:min(320px,48vw)}.skill-grid:has(.skill-card:nth-child(7)){grid-template-columns:repeat(4,minmax(0,1fr))}.skill-grid:has(.skill-card:nth-child(7)) .skill-card{min-height:145px;padding:8px 5px}.skill-grid:has(.skill-card:nth-child(7)) .skill-emoji{font-size:35px}@media(max-width:600px){.skill-grid:has(.skill-card:nth-child(7)){grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* 漢字の見やすい大きな表示。単語の読みは熟語クイズのみ補助表示。 */
+.kanji-figure{margin:5px auto 11px;min-height:117px;display:flex;justify-content:center;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 22px;width:fit-content;max-width:100%;border-radius:22px;background:linear-gradient(145deg,#0b3150,#1d3556);border:2px solid #61d6ed;box-shadow:inset 0 0 20px #5dadd022,0 6px 19px #0005}
+.big-kanji{font-size:clamp(52px,8vw,86px);font-weight:1000;line-height:1.1;letter-spacing:.12em;text-shadow:0 4px 7px #0006;color:#fff5ca}
+.reading-ruby{font-size:clamp(17px,3vw,25px);font-weight:1000;color:#adf4ff;white-space:nowrap}
+@media(max-width:620px){.kanji-figure{min-height:80px;margin:2px auto 8px;padding:6px 12px;gap:6px}.big-kanji{font-size:clamp(42px,11vw,61px)}.reading-ruby{font-size:16px}.question{font-size:clamp(19px,4.2vw,23px)}}
+
+
+.grade-picker{margin:12px auto 8px}.grade-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.grade-card{border:2px solid #7896b7;border-radius:14px;background:#203a58;color:#e9f5ff;padding:12px 5px;min-height:65px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px}.grade-card b{font-size:clamp(18px,3vw,25px)}.grade-card small{font-size:12px}.grade-card.chosen{background:#ffe08a;border-color:#fff1bd;color:#26304c;box-shadow:0 0 16px #ffdb6666}.grade-card:hover{border-color:#fff1bd}.grade-card:focus-visible{outline:3px solid white}
+</style></head><body>
+<canvas id="stage" aria-label="敵をよけながら自動攻撃するゲーム画面"></canvas><div id="vignette"></div><div id="damageFlash"></div>
+<div class="hud" id="hud" style="display:none">
+ <div class="hud-left"><div class="eyebrow">SURVIVAL ADVENTURE <span id="gradeLabel" style="color:#ffe48b"></span></div><div class="hud-title">⚔️ 漢字おんくん・サバイバーズ</div><div class="hp-line"><strong id="hpText">❤ 100/100</strong><div class="hp-track"><div id="hp-fill"></div></div></div><div class="danger-meter" id="dangerMeter">敵のHP ×1｜ミス 0回</div><div class="ranger-meter" id="rangerMeter">🎯 遠距離敵の出現率 2.0％</div></div>
+ <div class="hud-center"><div class="tiny">⏱ 生存タイム</div><div class="timer" id="timer">00:00</div></div>
+ <div class="hud-right"><div class="count-card"><div class="tiny">次のクイズまで</div><strong id="nextQuiz">10.0秒</strong></div><button id="sound" class="icon-btn" aria-label="音の切り替え">🔊</button><button id="pause" class="icon-btn" aria-label="一時停止">Ⅱ</button></div>
+</div>
+<div id="bossHud" class="hidden" aria-live="polite"><div class="boss-head"><span>👹 ボス戦 <span id="bossNumber">1</span>　HP <span id="bossHpText">0/0</span></span><span>被弾 <span id="bossHits">0</span>/3</span></div><div class="boss-hp-track"><div id="bossHpFill" class="boss-hp-fill"></div></div></div><div id="skillsBar"></div><div id="bottomHelp" style="display:none">🎮 矢印キー / WASD で移動　💗 赤紫の球は敵の攻撃！</div><div id="toast" role="status"></div>
+<div id="joystick" aria-label="移動スティック"><div id="stick"></div></div>
+<div class="overlay" id="modal"><div class="panel" id="panel"></div></div>
+<script>
+(()=>{'use strict';
+const canvas=document.getElementById('stage'),ctx=canvas.getContext('2d',{alpha:false});
+const $=id=>document.getElementById(id);const panel=$('panel'),modal=$('modal');
+const TAU=Math.PI*2,rand=(a,b)=>a+Math.random()*(b-a),irand=(a,b)=>Math.floor(rand(a,b+1)),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const pick=a=>a[Math.floor(Math.random()*a.length)];function shuffle(a){for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+const S={state:'menu',time:0,next:10,quizzes:0,completedQuizzes:0,correct:0,wrong:0,kills:0,hp:100,maxHp:100,px:0,py:0,camX:0,camY:0,heroPhase:0,invuln:0,hitFlash:0,enemies:[],projectiles:[],enemyShots:[],particles:[],effects:[],drops:[],scheduled:[],damageNumbers:[],levels:{},basicCD:0,fireCD:3,iceCD:2,lightningCD:3,windCD:0,gravityCD:0,wind:[],gravity:[],laser:null,laserCD:0,barrierCD:0,barrierTime:0,facing:0,spawnCD:0,shake:0,run:0,last:performance.now(),keys:new Set(),touch:{x:0,y:0,active:false},mouse:{x:0,y:0,active:false},w:0,h:0,dpr:1,sound:true,quiz:null,quizTimer:null,quizDeadline:0,quizLimit:0,bossStage:false,bosses:[],bossHits:0,bossClears:0,bossBaseHp:0,bossAttacks:[],bossClearPending:false,bossDamageCD:0,deathCause:'',used:[],best:0};
+
+const SKILLS=[
+{id:'fire',icon:'🔥',title:'灼熱の爆炎',desc:'周囲の敵を巻き込む広範囲の炎を放つ！',color:'#ff8c3e'},
+{id:'ice',icon:'❄️',title:'氷結連射',desc:'氷のつぶてを連続発射！敵の動きを遅くする。',color:'#87e9ff'},
+{id:'lightning',icon:'⚡',title:'連鎖の雷',desc:'雷が敵から敵へ次々とつながる！',color:'#dfadff'},
+{id:'wind',icon:'🌪️',title:'旋風の竜巻',desc:'勇者の周りを3秒間回る竜巻で攻撃！ 強化で最大3つ。',color:'#78f5b7'},
+{id:'gravity',icon:'🕳️',title:'重力のブラックホール',desc:'最も遠い敵の位置に出現し、周囲の敵を引き寄せて攻撃！ 強化で最大3つ。',color:'#c69aff'},
+{id:'laser',icon:'🔆',title:'光のレーザー',desc:'正面へ4秒間レーザーを照射！ 強化で最長8秒。',color:'#ffe77c'},
+{id:'barrier',icon:'🛡️',title:'無敵バリア',desc:'10秒ごとに3秒間無敵。攻撃枠とは別枠・強化なし。',color:'#68dfff'},
+{id:'burn',icon:'🔥',title:'燃焼',desc:'炎で被弾した敵に4秒間、1秒ごとに被弾ダメージの1/20。',color:'#ff7638'},
+{id:'iceburst',icon:'🧊',title:'氷瀑',desc:'氷弾命中時に氷が爆発。周囲の敵を1秒間凍結！',color:'#a7f5ff'},
+{id:'windblade',icon:'🍃',title:'風の刃',desc:'竜巻から風の刃を発射！ 竜巻の1/5の威力。',color:'#72ffae'},
+{id:'bounce',icon:'🌀',title:'バウンド',desc:'発動中のブラックホールが画面の端で跳ね返る！',color:'#bb9aff'},
+{id:'laserchain',icon:'🔗',title:'レーザー屈折',desc:'命中した敵から近くの敵へ屈折。最大5体。',color:'#fff0a1'},
+{id:'laserbeam',icon:'✨',title:'レーザー本数',desc:'同時に照射するレーザーが増える。最大3本。',color:'#ffe58f'},
+{id:'laserdirection',icon:'✴️',title:'レーザー方向',desc:'照射できる方向を追加（前・後・右・左）。最大3本を方向に振り分ける。',color:'#ffe3af'},
+{id:'power',icon:'💥',title:'攻撃力アップ',desc:'すべての攻撃のダメージを強化！',color:'#ffa37b'},
+{id:'haste',icon:'🌪️',title:'クールタイム短縮',desc:'攻撃スキルの待ち時間を短縮（1段階10%、最大50%）。バリアは固定。',color:'#a9ffcc'},
+{id:'radius',icon:'☀️',title:'範囲・射程強化',desc:'炎の範囲や雷の連鎖距離が広くなる！',color:'#f8d980'},
+{id:'frost',icon:'🧊',title:'氷の増幅',desc:'氷弾の数と連射性能がアップ！',color:'#b4f7ff'},
+{id:'chain',icon:'🔗',title:'雷の増幅',desc:'雷が連鎖する敵の数が増える！',color:'#f3a8ff'}];
+const level=id=>S.levels[id]||0;
+const ELEMENTS=['fire','ice','lightning','wind','gravity','laser'];
+const ELEMENT_CAP={wind:3,gravity:3,laser:9,barrier:1,burn:1,iceburst:1,windblade:1,bounce:1,laserchain:4,laserbeam:2,laserdirection:3,haste:5};
+const REQUIRE={frost:'ice',chain:'lightning',burn:'fire',iceburst:'ice',windblade:'wind',bounce:'gravity',laserchain:'laser',laserbeam:'laser',laserdirection:'laser'};
+const BASE_CD={fire:5,ice:3,lightning:4,wind:4,gravity:3,laser:5,barrier:10};
+const cooldown=id=>BASE_CD[id]*(id==='barrier'?1:1-level('haste')*.1);
+const laserDuration=()=>4+Math.max(0,level('laser')-1)*.5;
+const elementCount=()=>ELEMENTS.filter(id=>level(id)>0).length;
+const canLearn=id=>SKILLS.some(s=>s.id===id)&&(!ELEMENT_CAP[id]||level(id)<ELEMENT_CAP[id])&&(!ELEMENTS.includes(id)||level(id)>0||elementCount()<3)&&(!REQUIRE[id]||level(REQUIRE[id])>0);
+function learn(id){if(!canLearn(id))return false;let first=!level(id);S.levels[id]=level(id)+1;if(first&&id in BASE_CD)S[id+'CD']=0;if(id==='haste'){for(const k of ELEMENTS)S[k+'CD']=Math.min(S[k+'CD'],cooldown(k));}return true;}
+
+const mixedBoss=()=>S.bossStage&&S.bossClears>=4;
+const bossHp=()=>S.bosses.reduce((n,b)=>n+Math.max(0,b.hp),0);
+const bossMax=()=>S.bosses.reduce((n,b)=>n+b.max,0);
+
+function baseDamage(){return 30+S.correct*7+level('power')*15}
+// 一発で倒せない強敵へ：通常・炎・氷・雷の単発最大威力を計算。
+function strongestSingleHit(){
+ const d=baseDamage();
+ return Math.max(d,d*1.13+level('fire')*18,d*1.05+level('ice')*9,d*1.05+level('lightning')*14);
+}
+function enemyHpMultiplier(){return Math.pow(2,S.wrong)}
+function enemyHp(){
+ const weakHp=Math.min(11+S.time*.19,baseDamage()*.68);
+ if(S.wrong===0)return weakHp;
+ // 1ミスで最大の単発ダメージを超えるHP。以降のミスでさらに上昇。
+ return Math.max(weakHp*enemyHpMultiplier(),strongestSingleHit()*1.65*Math.pow(1.5,S.wrong-1));
+}
+// ミス１回で敵の数・移動速度が上がり、立ち止まると囲まれやすくなる。
+function wavePressure(){return S.wrong>=2?3.9:S.wrong===1?2.9:1}
+function doubleLivingEnemyHp(){
+ const strong=enemyHp();
+ for(const e of S.enemies){if(e.hp<=0||e.type==='boss')continue;
+   const next=Math.max(e.max*2,strong);
+   e.max=next;e.hp=Math.max(e.hp*2,next);e.hitsTaken=0;
+   e.speed*=S.wrong===1?1.35:1.12;
+ }
+}
+
+// 遠距離攻撃モンスターは初期2%、クイズ解答が確定するたび0.5ポイント上昇。
+// どんな長時間プレイでも確率は100%を超えない。
+function rangerSpawnChance(){return Math.min(1,0.02+S.completedQuizzes*0.005)}
+function rangerSpawnPercent(){return (rangerSpawnChance()*100).toFixed(1)}
+function speedFactor(){return 1+level('haste')*.24}
+function playNote(freq=440,dur=.12,type='sine',vol=.035){if(!S.sound)return;try{const a=window.__audio||(window.__audio=new (window.AudioContext||window.webkitAudioContext)());if(a.state==='suspended')a.resume();const o=a.createOscillator(),g=a.createGain();o.type=type;o.frequency.value=freq;g.gain.setValueAtTime(vol,a.currentTime);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+dur);o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+dur)}catch(e){}}
+function beepGood(){[560,740,930].forEach((v,i)=>setTimeout(()=>playNote(v,.22,'sine',.045),i*85))}function beepBad(){playNote(240,.25,'sawtooth',.028)}
+// 学年別漢字配当表（平成29年告示）に基づく漢字。読みは代表例、熟語は独自作成。
+const GRADE_DATA={"4":{"kanji":[{"k":"愛","on":["アイ"],"kun":[]},{"k":"案","on":["アン"],"kun":[]},{"k":"以","on":["イ"],"kun":[]},{"k":"衣","on":["イ"],"kun":["ころも"]},{"k":"位","on":["イ"],"kun":["くらい"]},{"k":"茨","on":[],"kun":["いばら"]},{"k":"印","on":["イン"],"kun":["しるし"]},{"k":"英","on":["エイ"],"kun":[]},{"k":"栄","on":["エイ"],"kun":["さかえる"]},{"k":"媛","on":[],"kun":[],"special":true},{"k":"塩","on":["エン"],"kun":["しお"]},{"k":"岡","on":[],"kun":["おか"]},{"k":"億","on":["オク"],"kun":[]},{"k":"加","on":["カ"],"kun":["くわえる","くわわる"]},{"k":"果","on":["カ"],"kun":["はたす","はてる","はて"]},{"k":"貨","on":["カ"],"kun":[]},{"k":"課","on":["カ"],"kun":[]},{"k":"芽","on":["ガ"],"kun":["め"]},{"k":"賀","on":["ガ"],"kun":[]},{"k":"改","on":["カイ"],"kun":["あらためる","あらたまる"]},{"k":"械","on":["カイ"],"kun":[]},{"k":"害","on":["ガイ"],"kun":[]},{"k":"街","on":["ガイ","カイ"],"kun":["まち"]},{"k":"各","on":["カク"],"kun":[]},{"k":"覚","on":["カク"],"kun":["おぼえる","さます","さめる"]},{"k":"潟","on":[],"kun":["かた"]},{"k":"完","on":["カン"],"kun":[]},{"k":"官","on":["カン"],"kun":[]},{"k":"管","on":["カン"],"kun":["くだ"]},{"k":"関","on":["カン"],"kun":["せき","かかわる"]},{"k":"観","on":["カン"],"kun":[]},{"k":"願","on":["ガン"],"kun":["ねがう"]},{"k":"岐","on":["キ"],"kun":[]},{"k":"希","on":["キ"],"kun":[]},{"k":"季","on":["キ"],"kun":[]},{"k":"旗","on":["キ"],"kun":["はた"]},{"k":"器","on":["キ"],"kun":["うつわ"]},{"k":"機","on":["キ"],"kun":["はた"]},{"k":"議","on":["ギ"],"kun":[]},{"k":"求","on":["キュウ"],"kun":["もとめる"]},{"k":"泣","on":["キュウ"],"kun":["なく"]},{"k":"給","on":["キュウ"],"kun":[]},{"k":"挙","on":["キョ"],"kun":["あげる","あがる"]},{"k":"漁","on":["ギョ","リョウ"],"kun":[]},{"k":"共","on":["キョウ"],"kun":["とも"]},{"k":"協","on":["キョウ"],"kun":[]},{"k":"鏡","on":["キョウ"],"kun":["かがみ"]},{"k":"競","on":["キョウ","ケイ"],"kun":["きそう","せる"]},{"k":"極","on":["キョク","ゴク"],"kun":["きわめる","きわまる","きわみ"]},{"k":"熊","on":[],"kun":["くま"]},{"k":"訓","on":["クン"],"kun":[]},{"k":"軍","on":["グン"],"kun":[]},{"k":"郡","on":["グン"],"kun":[]},{"k":"群","on":["グン"],"kun":["むれる","むれ","むら"]},{"k":"径","on":["ケイ"],"kun":[]},{"k":"景","on":["ケイ"],"kun":[]},{"k":"芸","on":["ゲイ"],"kun":[]},{"k":"欠","on":["ケツ"],"kun":["かける","かく"]},{"k":"結","on":["ケツ"],"kun":["むすぶ","ゆう","ゆわえる"]},{"k":"建","on":["ケン","コン"],"kun":["たてる","たつ"]},{"k":"健","on":["ケン"],"kun":["すこやか"]},{"k":"験","on":["ケン","ゲン"],"kun":[]},{"k":"固","on":["コ"],"kun":["かたい","かためる","かたまる"]},{"k":"功","on":["コウ","ク"],"kun":[]},{"k":"好","on":["コウ"],"kun":["このむ","すく"]},{"k":"香","on":["コウ","キョウ"],"kun":["か","かおり","かおる"]},{"k":"候","on":["コウ"],"kun":[]},{"k":"康","on":["コウ"],"kun":[]},{"k":"佐","on":["サ"],"kun":[]},{"k":"差","on":["サ"],"kun":["さす"]},{"k":"菜","on":["サイ"],"kun":["な"]},{"k":"最","on":["サイ"],"kun":["もっとも"]},{"k":"埼","on":[],"kun":["さい"]},{"k":"材","on":["ザイ"],"kun":[]},{"k":"崎","on":[],"kun":["さき"]},{"k":"昨","on":["サク"],"kun":[]},{"k":"札","on":["サツ"],"kun":["ふだ"]},{"k":"刷","on":["サツ"],"kun":["する"]},{"k":"察","on":["サツ"],"kun":[]},{"k":"参","on":["サン"],"kun":["まいる"]},{"k":"産","on":["サン"],"kun":["うむ","うまれる","うぶ"]},{"k":"散","on":["サン"],"kun":["ちる","ちらす","ちらかる","ちらかす"]},{"k":"残","on":["ザン"],"kun":["のこる","のこす"]},{"k":"氏","on":["シ"],"kun":["うじ"]},{"k":"司","on":["シ"],"kun":[]},{"k":"試","on":["シ"],"kun":["ためす","こころみる"]},{"k":"児","on":["ジ","ニ"],"kun":[]},{"k":"治","on":["ジ","チ"],"kun":["なおる","なおす","おさめる","おさまる"]},{"k":"滋","on":["ジ"],"kun":[]},{"k":"辞","on":["ジ"],"kun":["やめる"]},{"k":"鹿","on":[],"kun":["しか","か"]},{"k":"失","on":["シツ"],"kun":["うしなう"]},{"k":"借","on":["シャク"],"kun":["かりる"]},{"k":"種","on":["シュ"],"kun":["たね"]},{"k":"周","on":["シュウ"],"kun":["まわり"]},{"k":"祝","on":["シュク","シュウ"],"kun":["いわう"]},{"k":"順","on":["ジュン"],"kun":[]},{"k":"初","on":["ショ"],"kun":["はじめ","はじめて","はつ","うい","そめる"]},{"k":"松","on":["ショウ"],"kun":["まつ"]},{"k":"笑","on":["ショウ"],"kun":["わらう","えむ"]},{"k":"唱","on":["ショウ"],"kun":["となえる"]},{"k":"焼","on":["ショウ"],"kun":["やく","やける"]},{"k":"照","on":["ショウ"],"kun":["てる","てらす","てれる"]},{"k":"城","on":["ジョウ"],"kun":["しろ"]},{"k":"縄","on":["ジョウ"],"kun":["なわ"]},{"k":"臣","on":["シン","ジン"],"kun":[]},{"k":"信","on":["シン"],"kun":[]},{"k":"井","on":["セイ","ショウ"],"kun":["い"]},{"k":"成","on":["セイ","ジョウ"],"kun":["なる","なす"]},{"k":"省","on":["セイ","ショウ"],"kun":["はぶく","かえりみる"]},{"k":"清","on":["セイ","ショウ"],"kun":["きよい","きよまる","きよめる"]},{"k":"静","on":["セイ","ジョウ"],"kun":["しずか","しずまる","しずめる","しず"]},{"k":"席","on":["セキ"],"kun":[]},{"k":"積","on":["セキ"],"kun":["つむ","つもる"]},{"k":"折","on":["セツ"],"kun":["おる","おり","おれる"]},{"k":"節","on":["セツ","セチ"],"kun":["ふし"]},{"k":"説","on":["セツ","ゼイ"],"kun":["とく"]},{"k":"浅","on":["セン"],"kun":["あさい"]},{"k":"戦","on":["セン"],"kun":["たたかう","いくさ"]},{"k":"選","on":["セン"],"kun":["えらぶ"]},{"k":"然","on":["ゼン","ネン"],"kun":[]},{"k":"争","on":["ソウ"],"kun":["あらそう"]},{"k":"倉","on":["ソウ"],"kun":["くら"]},{"k":"巣","on":["ソウ"],"kun":["す"]},{"k":"束","on":["ソク"],"kun":["たば"]},{"k":"側","on":["ソク"],"kun":["がわ"]},{"k":"続","on":["ゾク"],"kun":["つづく","つづける"]},{"k":"卒","on":["ソツ"],"kun":[]},{"k":"孫","on":["ソン"],"kun":["まご"]},{"k":"帯","on":["タイ"],"kun":["おび","おびる"]},{"k":"隊","on":["タイ"],"kun":[]},{"k":"達","on":["タツ"],"kun":[]},{"k":"単","on":["タン"],"kun":[]},{"k":"置","on":["チ"],"kun":["おく"]},{"k":"仲","on":["チュウ"],"kun":["なか"]},{"k":"沖","on":["チュウ"],"kun":["おき"]},{"k":"兆","on":["チョウ"],"kun":["きざす","きざし"]},{"k":"低","on":["テイ"],"kun":["ひくい","ひくめる","ひくまる"]},{"k":"底","on":["テイ"],"kun":["そこ"]},{"k":"的","on":["テキ"],"kun":["まと"]},{"k":"典","on":["テン"],"kun":[]},{"k":"伝","on":["デン"],"kun":["つたえる","つたわる","つたう"]},{"k":"徒","on":["ト"],"kun":[]},{"k":"努","on":["ド"],"kun":["つとめる"]},{"k":"灯","on":["トウ"],"kun":["ひ"]},{"k":"働","on":["ドウ"],"kun":["はたらく"]},{"k":"特","on":["トク"],"kun":[]},{"k":"徳","on":["トク"],"kun":[]},{"k":"栃","on":[],"kun":["とち"]},{"k":"奈","on":["ナ"],"kun":[]},{"k":"梨","on":[],"kun":["なし"]},{"k":"熱","on":["ネツ"],"kun":["あつい"]},{"k":"念","on":["ネン"],"kun":[]},{"k":"敗","on":["ハイ"],"kun":["やぶれる"]},{"k":"梅","on":["バイ"],"kun":["うめ"]},{"k":"博","on":["ハク","バク"],"kun":[]},{"k":"阪","on":["ハン"],"kun":[]},{"k":"飯","on":["ハン"],"kun":["めし"]},{"k":"飛","on":["ヒ"],"kun":["とぶ","とばす"]},{"k":"必","on":["ヒツ"],"kun":["かならず"]},{"k":"票","on":["ヒョウ"],"kun":[]},{"k":"標","on":["ヒョウ"],"kun":[]},{"k":"不","on":["フ","ブ"],"kun":[]},{"k":"夫","on":["フ","フウ"],"kun":["おっと"]},{"k":"付","on":["フ"],"kun":["つく","つける"]},{"k":"府","on":["フ"],"kun":[]},{"k":"阜","on":["フ"],"kun":[]},{"k":"富","on":["フ","フウ"],"kun":["とむ","とみ"]},{"k":"副","on":["フク"],"kun":[]},{"k":"兵","on":["ヘイ","ヒョウ"],"kun":[]},{"k":"別","on":["ベツ"],"kun":["わかれる"]},{"k":"辺","on":["ヘン"],"kun":["あたり","べ"]},{"k":"変","on":["ヘン"],"kun":["かわる","かえる"]},{"k":"便","on":["ベン","ビン"],"kun":["たより"]},{"k":"包","on":["ホウ"],"kun":["つつむ"]},{"k":"法","on":["ホウ","ハッ","ホッ"],"kun":[]},{"k":"望","on":["ボウ","モウ"],"kun":["のぞむ"]},{"k":"牧","on":["ボク"],"kun":["まき"]},{"k":"末","on":["マツ","バツ"],"kun":["すえ"]},{"k":"満","on":["マン"],"kun":["みちる","みたす"]},{"k":"未","on":["ミ"],"kun":[]},{"k":"民","on":["ミン"],"kun":["たみ"]},{"k":"無","on":["ム","ブ"],"kun":["ない"]},{"k":"約","on":["ヤク"],"kun":[]},{"k":"勇","on":["ユウ"],"kun":["いさむ"]},{"k":"要","on":["ヨウ"],"kun":["いる","かなめ"]},{"k":"養","on":["ヨウ"],"kun":["やしなう"]},{"k":"浴","on":["ヨク"],"kun":["あびる","あびせる"]},{"k":"利","on":["リ"],"kun":["きく"]},{"k":"陸","on":["リク"],"kun":[]},{"k":"良","on":["リョウ"],"kun":["よい"]},{"k":"料","on":["リョウ"],"kun":[]},{"k":"量","on":["リョウ"],"kun":["はかる"]},{"k":"輪","on":["リン"],"kun":["わ"]},{"k":"類","on":["ルイ"],"kun":["たぐい"]},{"k":"令","on":["レイ"],"kun":[]},{"k":"冷","on":["レイ"],"kun":["つめたい","ひえる","ひや","ひやす","ひやかす","さめる","さます"]},{"k":"例","on":["レイ"],"kun":["たとえる"]},{"k":"連","on":["レン"],"kun":["つらなる","つらねる","つれる"]},{"k":"老","on":["ロウ"],"kun":["おいる","ふける"]},{"k":"労","on":["ロウ"],"kun":[]},{"k":"録","on":["ロク"],"kun":[]}],"compounds":[{"word":"結果","reading":"けっか","group":"oo"},{"word":"競争","reading":"きょうそう","group":"oo"},{"word":"信号","reading":"しんごう","group":"oo"},{"word":"反省","reading":"はんせい","group":"oo"},{"word":"連続","reading":"れんぞく","group":"oo"},{"word":"伝説","reading":"でんせつ","group":"oo"},{"word":"低温","reading":"ていおん","group":"oo"},{"word":"勇気","reading":"ゆうき","group":"oo"},{"word":"祝日","reading":"しゅくじつ","group":"oo"},{"word":"観察","reading":"かんさつ","group":"oo"},{"word":"機械","reading":"きかい","group":"oo"},{"word":"季節","reading":"きせつ","group":"oo"},{"word":"塩水","reading":"しおみず","group":"kk"},{"word":"松林","reading":"まつばやし","group":"kk"},{"word":"青菜","reading":"あおな","group":"kk"},{"word":"目印","reading":"めじるし","group":"kk"},{"word":"旗色","reading":"はたいろ","group":"kk"},{"word":"倉番","reading":"くらばん","group":"ko"},{"word":"夕飯","reading":"ゆうはん","group":"ko"},{"word":"手順","reading":"てじゅん","group":"ko"},{"word":"手札","reading":"てふだ","group":"kk"},{"word":"新芽","reading":"しんめ","group":"ok"},{"word":"茶飯","reading":"ちゃめし","group":"ok"},{"word":"番札","reading":"ばんふだ","group":"ok"},{"word":"種火","reading":"たねび","group":"kk"},{"word":"火種","reading":"ひだね","group":"kk"},{"word":"米飯","reading":"べいはん","group":"oo"},{"word":"竹輪","reading":"ちくわ","group":"ok"}]},"5":{"kanji":[{"k":"圧","on":["アツ"],"kun":[]},{"k":"囲","on":["イ"],"kun":["かこむ","かこう"]},{"k":"移","on":["イ"],"kun":["うつる","うつす"]},{"k":"因","on":["イン"],"kun":["よる"]},{"k":"永","on":["エイ"],"kun":["ながい"]},{"k":"営","on":["エイ"],"kun":["いとなむ"]},{"k":"衛","on":["エイ"],"kun":[]},{"k":"易","on":["エキ","イ"],"kun":["やさしい"]},{"k":"益","on":["エキ","ヤク"],"kun":[]},{"k":"液","on":["エキ"],"kun":[]},{"k":"演","on":["エン"],"kun":[]},{"k":"応","on":["オウ"],"kun":["こたえる"]},{"k":"往","on":["オウ"],"kun":[]},{"k":"桜","on":["オウ"],"kun":["さくら"]},{"k":"可","on":["カ"],"kun":[]},{"k":"仮","on":["カ","ケ"],"kun":["かり"]},{"k":"価","on":["カ"],"kun":["あたい"]},{"k":"河","on":["カ"],"kun":["かわ"]},{"k":"過","on":["カ"],"kun":["すぎる","すごす","あやまつ","あやまち"]},{"k":"快","on":["カイ"],"kun":["こころよい"]},{"k":"解","on":["カイ","ゲ"],"kun":["とく","とかす","とける"]},{"k":"格","on":["カク","コウ"],"kun":[]},{"k":"確","on":["カク"],"kun":["たしか","たしかめる"]},{"k":"額","on":["ガク"],"kun":["ひたい"]},{"k":"刊","on":["カン"],"kun":[]},{"k":"幹","on":["カン"],"kun":["みき"]},{"k":"慣","on":["カン"],"kun":["なれる","ならす"]},{"k":"眼","on":["ガン","ゲン"],"kun":["まなこ"]},{"k":"紀","on":["キ"],"kun":[]},{"k":"基","on":["キ"],"kun":["もと","もとい"]},{"k":"寄","on":["キ"],"kun":["よる","よせる"]},{"k":"規","on":["キ"],"kun":[]},{"k":"喜","on":["キ"],"kun":["よろこぶ"]},{"k":"技","on":["ギ"],"kun":["わざ"]},{"k":"義","on":["ギ"],"kun":[]},{"k":"逆","on":["ギャク"],"kun":["さか","さからう"]},{"k":"久","on":["キュウ","ク"],"kun":["ひさしい"]},{"k":"旧","on":["キュウ"],"kun":[]},{"k":"救","on":["キュウ"],"kun":["すくう"]},{"k":"居","on":["キョ"],"kun":["いる"]},{"k":"許","on":["キョ"],"kun":["ゆるす"]},{"k":"境","on":["キョウ","ケイ"],"kun":["さかい"]},{"k":"均","on":["キン"],"kun":[]},{"k":"禁","on":["キン"],"kun":[]},{"k":"句","on":["ク"],"kun":[]},{"k":"型","on":["ケイ"],"kun":["かた"]},{"k":"経","on":["ケイ","キョウ"],"kun":["へる"]},{"k":"潔","on":["ケツ"],"kun":["いさぎよい"]},{"k":"件","on":["ケン"],"kun":[]},{"k":"険","on":["ケン"],"kun":["けわしい"]},{"k":"検","on":["ケン"],"kun":[]},{"k":"限","on":["ゲン"],"kun":["かぎる"]},{"k":"現","on":["ゲン"],"kun":["あらわれる","あらわす"]},{"k":"減","on":["ゲン"],"kun":["へる","へらす"]},{"k":"故","on":["コ"],"kun":["ゆえ"]},{"k":"個","on":["コ"],"kun":[]},{"k":"護","on":["ゴ"],"kun":[]},{"k":"効","on":["コウ"],"kun":["きく"]},{"k":"厚","on":["コウ"],"kun":["あつい"]},{"k":"耕","on":["コウ"],"kun":["たがやす"]},{"k":"航","on":["コウ"],"kun":[]},{"k":"鉱","on":["コウ"],"kun":[]},{"k":"構","on":["コウ"],"kun":["かまえる","かまう"]},{"k":"興","on":["コウ","キョウ"],"kun":["おこる","おこす"]},{"k":"講","on":["コウ"],"kun":[]},{"k":"告","on":["コク"],"kun":["つげる"]},{"k":"混","on":["コン"],"kun":["まじる","まざる","まぜる","こむ"]},{"k":"査","on":["サ"],"kun":[]},{"k":"再","on":["サイ","サ"],"kun":["ふたたび"]},{"k":"災","on":["サイ"],"kun":["わざわい"]},{"k":"妻","on":["サイ"],"kun":["つま"]},{"k":"採","on":["サイ"],"kun":["とる"]},{"k":"際","on":["サイ"],"kun":["きわ"]},{"k":"在","on":["ザイ"],"kun":["ある"]},{"k":"財","on":["ザイ","サイ"],"kun":[]},{"k":"罪","on":["ザイ"],"kun":["つみ"]},{"k":"殺","on":["サツ","サイ","セツ"],"kun":["ころす"]},{"k":"雑","on":["ザツ","ゾウ"],"kun":[]},{"k":"酸","on":["サン"],"kun":["すい"]},{"k":"賛","on":["サン"],"kun":[]},{"k":"士","on":["シ"],"kun":[]},{"k":"支","on":["シ"],"kun":["ささえる"]},{"k":"史","on":["シ"],"kun":[]},{"k":"志","on":["シ"],"kun":["こころざす","こころざし"]},{"k":"枝","on":["シ"],"kun":["えだ"]},{"k":"師","on":["シ"],"kun":[]},{"k":"資","on":["シ"],"kun":[]},{"k":"飼","on":["シ"],"kun":["かう"]},{"k":"示","on":["ジ","シ"],"kun":["しめす"]},{"k":"似","on":["ジ"],"kun":["にる"]},{"k":"識","on":["シキ"],"kun":[]},{"k":"質","on":["シツ","シチ","チ"],"kun":[]},{"k":"舎","on":["シャ"],"kun":[]},{"k":"謝","on":["シャ"],"kun":["あやまる"]},{"k":"授","on":["ジュ"],"kun":["さずける","さずかる"]},{"k":"修","on":["シュウ","シュ"],"kun":["おさめる","おさまる"]},{"k":"述","on":["ジュツ"],"kun":["のべる"]},{"k":"術","on":["ジュツ"],"kun":[]},{"k":"準","on":["ジュン"],"kun":[]},{"k":"序","on":["ジョ"],"kun":[]},{"k":"招","on":["ショウ"],"kun":["まねく"]},{"k":"証","on":["ショウ"],"kun":[]},{"k":"象","on":["ショウ","ゾウ"],"kun":[]},{"k":"賞","on":["ショウ"],"kun":[]},{"k":"条","on":["ジョウ"],"kun":[]},{"k":"状","on":["ジョウ"],"kun":[]},{"k":"常","on":["ジョウ"],"kun":["つね","とこ"]},{"k":"情","on":["ジョウ","セイ"],"kun":["なさけ"]},{"k":"織","on":["ショク","シキ"],"kun":["おる"]},{"k":"職","on":["ショク"],"kun":[]},{"k":"制","on":["セイ"],"kun":[]},{"k":"性","on":["セイ","ショウ"],"kun":[]},{"k":"政","on":["セイ","ショウ"],"kun":["まつりごと"]},{"k":"勢","on":["セイ"],"kun":["いきおい"]},{"k":"精","on":["セイ","ショウ"],"kun":[]},{"k":"製","on":["セイ"],"kun":[]},{"k":"税","on":["ゼイ"],"kun":[]},{"k":"責","on":["セキ"],"kun":["せめる"]},{"k":"績","on":["セキ"],"kun":[]},{"k":"接","on":["セツ"],"kun":["つぐ"]},{"k":"設","on":["セツ"],"kun":["もうける"]},{"k":"絶","on":["ゼツ"],"kun":["たえる","たやす","たつ"]},{"k":"祖","on":["ソ"],"kun":[]},{"k":"素","on":["ソ","ス"],"kun":[]},{"k":"総","on":["ソウ"],"kun":[]},{"k":"造","on":["ゾウ"],"kun":["つくる"]},{"k":"像","on":["ゾウ"],"kun":[]},{"k":"増","on":["ゾウ"],"kun":["ふえる","ふやす","ます"]},{"k":"則","on":["ソク"],"kun":[]},{"k":"測","on":["ソク"],"kun":["はかる"]},{"k":"属","on":["ゾク"],"kun":[]},{"k":"率","on":["リツ","ソツ"],"kun":["ひきいる"]},{"k":"損","on":["ソン"],"kun":["そこなう","そこねる"]},{"k":"貸","on":["タイ"],"kun":["かす"]},{"k":"態","on":["タイ"],"kun":[]},{"k":"団","on":["ダン","トン"],"kun":[]},{"k":"断","on":["ダン"],"kun":["たつ","ことわる"]},{"k":"築","on":["チク"],"kun":["きずく"]},{"k":"貯","on":["チョ"],"kun":[]},{"k":"張","on":["チョウ"],"kun":["はる"]},{"k":"停","on":["テイ"],"kun":[]},{"k":"提","on":["テイ"],"kun":["さげる"]},{"k":"程","on":["テイ"],"kun":["ほど"]},{"k":"適","on":["テキ"],"kun":[]},{"k":"統","on":["トウ"],"kun":["すべる"]},{"k":"堂","on":["ドウ"],"kun":[]},{"k":"銅","on":["ドウ"],"kun":[]},{"k":"導","on":["ドウ"],"kun":["みちびく"]},{"k":"得","on":["トク"],"kun":["える","うる"]},{"k":"毒","on":["ドク"],"kun":[]},{"k":"独","on":["ドク"],"kun":["ひとり"]},{"k":"任","on":["ニン"],"kun":["まかせる","まかす"]},{"k":"燃","on":["ネン"],"kun":["もえる","もやす","もす"]},{"k":"能","on":["ノウ"],"kun":[]},{"k":"破","on":["ハ"],"kun":["やぶる","やぶれる"]},{"k":"犯","on":["ハン"],"kun":["おかす"]},{"k":"判","on":["ハン","バン"],"kun":[]},{"k":"版","on":["ハン"],"kun":[]},{"k":"比","on":["ヒ"],"kun":["くらべる"]},{"k":"肥","on":["ヒ"],"kun":["こえる","こやす","こえ","こやし"]},{"k":"非","on":["ヒ"],"kun":[]},{"k":"費","on":["ヒ"],"kun":["つかう","ついやす","ついえる"]},{"k":"備","on":["ビ"],"kun":["そなえる","そなわる"]},{"k":"評","on":["ヒョウ"],"kun":[]},{"k":"貧","on":["ヒン","ビン"],"kun":["まずしい"]},{"k":"布","on":["フ"],"kun":["ぬの"]},{"k":"婦","on":["フ"],"kun":[]},{"k":"武","on":["ブ","ム"],"kun":[]},{"k":"復","on":["フク"],"kun":[]},{"k":"複","on":["フク"],"kun":[]},{"k":"仏","on":["ブツ"],"kun":["ほとけ"]},{"k":"粉","on":["フン"],"kun":["こな","こ"]},{"k":"編","on":["ヘン"],"kun":["あむ"]},{"k":"弁","on":["ベン"],"kun":[]},{"k":"保","on":["ホ"],"kun":["たもつ"]},{"k":"墓","on":["ボ"],"kun":["はか"]},{"k":"報","on":["ホウ"],"kun":["むくいる"]},{"k":"豊","on":["ホウ"],"kun":["ゆたか"]},{"k":"防","on":["ボウ"],"kun":["ふせぐ"]},{"k":"貿","on":["ボウ"],"kun":[]},{"k":"暴","on":["ボウ","バク"],"kun":["あばれる","あばく"]},{"k":"脈","on":["ミャク"],"kun":[]},{"k":"務","on":["ム"],"kun":["つとめる","つとまる"]},{"k":"夢","on":["ム"],"kun":["ゆめ"]},{"k":"迷","on":["メイ"],"kun":["まよう"]},{"k":"綿","on":["メン"],"kun":["わた"]},{"k":"輸","on":["ユ"],"kun":[]},{"k":"余","on":["ヨ"],"kun":["あまる","あます"]},{"k":"容","on":["ヨウ"],"kun":[]},{"k":"略","on":["リャク"],"kun":[]},{"k":"留","on":["リュウ","ル"],"kun":["とめる","とまる"]},{"k":"領","on":["リョウ"],"kun":[]},{"k":"歴","on":["レキ"],"kun":[]}],"compounds":[{"word":"貿易","reading":"ぼうえき","group":"oo"},{"word":"移動","reading":"いどう","group":"oo"},{"word":"条件","reading":"じょうけん","group":"oo"},{"word":"災害","reading":"さいがい","group":"oo"},{"word":"職業","reading":"しょくぎょう","group":"oo"},{"word":"設計","reading":"せっけい","group":"oo"},{"word":"混合","reading":"こんごう","group":"oo"},{"word":"構成","reading":"こうせい","group":"oo"},{"word":"増加","reading":"ぞうか","group":"oo"},{"word":"減少","reading":"げんしょう","group":"oo"},{"word":"規則","reading":"きそく","group":"oo"},{"word":"技術","reading":"ぎじゅつ","group":"oo"},{"word":"経験","reading":"けいけん","group":"oo"},{"word":"絶対","reading":"ぜったい","group":"oo"},{"word":"桜色","reading":"さくらいろ","group":"kk"},{"word":"枝豆","reading":"えだまめ","group":"kk"},{"word":"桜木","reading":"さくらぎ","group":"kk"},{"word":"墓石","reading":"はかいし","group":"kk"},{"word":"夢見","reading":"ゆめみ","group":"kk"},{"word":"金型","reading":"かながた","group":"kk"},{"word":"大型","reading":"おおがた","group":"kk"},{"word":"小型","reading":"こがた","group":"kk"},{"word":"足型","reading":"あしがた","group":"kk"},{"word":"県境","reading":"けんざかい","group":"ok"},{"word":"新妻","reading":"しんづま","group":"ok"},{"word":"手製","reading":"てせい","group":"ko"},{"word":"夕刊","reading":"ゆうかん","group":"ko"},{"word":"手際","reading":"てぎわ","group":"kk"},{"word":"朝刊","reading":"ちょうかん","group":"oo"}]},"6":{"kanji":[{"k":"胃","on":["イ"],"kun":[]},{"k":"異","on":["イ"],"kun":["こと"]},{"k":"遺","on":["イ","ユイ"],"kun":[]},{"k":"域","on":["イキ"],"kun":[]},{"k":"宇","on":["ウ"],"kun":[]},{"k":"映","on":["エイ"],"kun":["うつる","うつす","はえる"]},{"k":"延","on":["エン"],"kun":["のびる","のべる","のばす"]},{"k":"沿","on":["エン"],"kun":["そう"]},{"k":"恩","on":["オン"],"kun":[]},{"k":"我","on":["ガ"],"kun":["われ","わ"]},{"k":"灰","on":["カイ"],"kun":["はい"]},{"k":"拡","on":["カク"],"kun":[]},{"k":"革","on":["カク"],"kun":["かわ"]},{"k":"閣","on":["カク"],"kun":[]},{"k":"割","on":["カツ"],"kun":["わる","わり","われる","さく"]},{"k":"株","on":[],"kun":["かぶ"]},{"k":"干","on":["カン"],"kun":["ほす","ひる"]},{"k":"巻","on":["カン"],"kun":["まく","まき"]},{"k":"看","on":["カン"],"kun":[]},{"k":"簡","on":["カン"],"kun":[]},{"k":"危","on":["キ"],"kun":["あぶない","あやうい","あやぶむ"]},{"k":"机","on":["キ"],"kun":["つくえ"]},{"k":"揮","on":["キ"],"kun":[]},{"k":"貴","on":["キ"],"kun":["とうとい","たっとい","とうとぶ","たっとぶ"]},{"k":"疑","on":["ギ"],"kun":["うたがう"]},{"k":"吸","on":["キュウ"],"kun":["すう"]},{"k":"供","on":["キョウ","ク"],"kun":["そなえる","とも"]},{"k":"胸","on":["キョウ"],"kun":["むね","むな"]},{"k":"郷","on":["キョウ","ゴウ"],"kun":[]},{"k":"勤","on":["キン","ゴン"],"kun":["つとめる","つとまる"]},{"k":"筋","on":["キン"],"kun":["すじ"]},{"k":"系","on":["ケイ"],"kun":[]},{"k":"敬","on":["ケイ"],"kun":["うやまう"]},{"k":"警","on":["ケイ"],"kun":[]},{"k":"劇","on":["ゲキ"],"kun":[]},{"k":"激","on":["ゲキ"],"kun":["はげしい"]},{"k":"穴","on":["ケツ"],"kun":["あな"]},{"k":"券","on":["ケン"],"kun":[]},{"k":"絹","on":["ケン"],"kun":["きぬ"]},{"k":"権","on":["ケン","ゴン"],"kun":[]},{"k":"憲","on":["ケン"],"kun":[]},{"k":"源","on":["ゲン"],"kun":["みなもと"]},{"k":"厳","on":["ゲン","ゴン"],"kun":["きびしい","おごそか"]},{"k":"己","on":["コ","キ"],"kun":["おのれ"]},{"k":"呼","on":["コ"],"kun":["よぶ"]},{"k":"誤","on":["ゴ"],"kun":["あやまる"]},{"k":"后","on":["コウ","ゴ"],"kun":[]},{"k":"孝","on":["コウ"],"kun":[]},{"k":"皇","on":["コウ","オウ"],"kun":[]},{"k":"紅","on":["コウ","ク"],"kun":["べに","くれない"]},{"k":"降","on":["コウ"],"kun":["おりる","おろす","ふる"]},{"k":"鋼","on":["コウ"],"kun":["はがね"]},{"k":"刻","on":["コク"],"kun":["きざむ"]},{"k":"穀","on":["コク"],"kun":[]},{"k":"骨","on":["コツ"],"kun":["ほね"]},{"k":"困","on":["コン"],"kun":["こまる"]},{"k":"砂","on":["サ","シャ"],"kun":["すな"]},{"k":"座","on":["ザ"],"kun":["すわる"]},{"k":"済","on":["サイ"],"kun":["すむ","すます"]},{"k":"裁","on":["サイ"],"kun":["たつ","さばく"]},{"k":"策","on":["サク"],"kun":[]},{"k":"冊","on":["サツ","サク"],"kun":[]},{"k":"蚕","on":["サン"],"kun":["かいこ"]},{"k":"至","on":["シ"],"kun":["いたる"]},{"k":"私","on":["シ"],"kun":["わたし","わたくし"]},{"k":"姿","on":["シ"],"kun":["すがた"]},{"k":"視","on":["シ"],"kun":[]},{"k":"詞","on":["シ"],"kun":[]},{"k":"誌","on":["シ"],"kun":[]},{"k":"磁","on":["ジ"],"kun":[]},{"k":"射","on":["シャ"],"kun":["いる"]},{"k":"捨","on":["シャ"],"kun":["すてる"]},{"k":"尺","on":["シャク"],"kun":[]},{"k":"若","on":["ジャク","ニャク"],"kun":["わかい","もしくは"]},{"k":"樹","on":["ジュ"],"kun":[]},{"k":"収","on":["シュウ"],"kun":["おさめる","おさまる"]},{"k":"宗","on":["シュウ","ソウ"],"kun":[]},{"k":"就","on":["シュウ","ジュ"],"kun":["つく","つける"]},{"k":"衆","on":["シュウ","シュ"],"kun":[]},{"k":"従","on":["ジュウ","ショウ","ジュ"],"kun":["したがう","したがえる"]},{"k":"縦","on":["ジュウ"],"kun":["たて"]},{"k":"縮","on":["シュク"],"kun":["ちぢむ","ちぢめる","ちぢまる","ちぢれる","ちぢらす"]},{"k":"熟","on":["ジュク"],"kun":["うれる"]},{"k":"純","on":["ジュン"],"kun":[]},{"k":"処","on":["ショ"],"kun":[]},{"k":"署","on":["ショ"],"kun":[]},{"k":"諸","on":["ショ"],"kun":[]},{"k":"除","on":["ジョ","ジ"],"kun":["のぞく"]},{"k":"承","on":["ショウ"],"kun":["うけたまわる"]},{"k":"将","on":["ショウ"],"kun":[]},{"k":"傷","on":["ショウ"],"kun":["きず","いたむ","いためる"]},{"k":"障","on":["ショウ"],"kun":["さわる"]},{"k":"蒸","on":["ジョウ"],"kun":["むす","むれる","むらす"]},{"k":"針","on":["シン"],"kun":["はり"]},{"k":"仁","on":["ジン","ニ"],"kun":[]},{"k":"垂","on":["スイ"],"kun":["たれる","たらす"]},{"k":"推","on":["スイ"],"kun":["おす"]},{"k":"寸","on":["スン"],"kun":[]},{"k":"盛","on":["セイ","ジョウ"],"kun":["もる","さかる","さかん"]},{"k":"聖","on":["セイ"],"kun":[]},{"k":"誠","on":["セイ"],"kun":["まこと"]},{"k":"舌","on":["ゼツ"],"kun":["した"]},{"k":"宣","on":["セン"],"kun":[]},{"k":"専","on":["セン"],"kun":["もっぱら"]},{"k":"泉","on":["セン"],"kun":["いずみ"]},{"k":"洗","on":["セン"],"kun":["あらう"]},{"k":"染","on":["セン"],"kun":["そめる","そまる","しみる","しみ"]},{"k":"銭","on":["セン"],"kun":["ぜに"]},{"k":"善","on":["ゼン"],"kun":["よい"]},{"k":"奏","on":["ソウ"],"kun":["かなでる"]},{"k":"窓","on":["ソウ"],"kun":["まど"]},{"k":"創","on":["ソウ"],"kun":["つくる"]},{"k":"装","on":["ソウ","ショウ"],"kun":["よそおう"]},{"k":"層","on":["ソウ"],"kun":[]},{"k":"操","on":["ソウ"],"kun":["あやつる","みさお"]},{"k":"蔵","on":["ゾウ"],"kun":["くら"]},{"k":"臓","on":["ゾウ"],"kun":[]},{"k":"存","on":["ソン","ゾン"],"kun":[]},{"k":"尊","on":["ソン"],"kun":["とうとい","たっとい","とうとぶ","たっとぶ"]},{"k":"退","on":["タイ"],"kun":["しりぞく","しりぞける"]},{"k":"宅","on":["タク"],"kun":[]},{"k":"担","on":["タン"],"kun":["かつぐ","になう"]},{"k":"探","on":["タン"],"kun":["さがす","さぐる"]},{"k":"誕","on":["タン"],"kun":[]},{"k":"段","on":["ダン"],"kun":[]},{"k":"暖","on":["ダン"],"kun":["あたたかい","あたたまる","あたためる"]},{"k":"値","on":["チ"],"kun":["ね","あたい"]},{"k":"宙","on":["チュウ"],"kun":[]},{"k":"忠","on":["チュウ"],"kun":[]},{"k":"著","on":["チョ"],"kun":["あらわす","いちじるしい"]},{"k":"庁","on":["チョウ"],"kun":[]},{"k":"頂","on":["チョウ"],"kun":["いただく","いただき"]},{"k":"腸","on":["チョウ"],"kun":[]},{"k":"潮","on":["チョウ"],"kun":["しお"]},{"k":"賃","on":["チン"],"kun":[]},{"k":"痛","on":["ツウ"],"kun":["いたい","いたむ","いためる"]},{"k":"敵","on":["テキ"],"kun":["かたき"]},{"k":"展","on":["テン"],"kun":[]},{"k":"討","on":["トウ"],"kun":["うつ"]},{"k":"党","on":["トウ"],"kun":[]},{"k":"糖","on":["トウ"],"kun":[]},{"k":"届","on":[],"kun":["とどく","とどける"]},{"k":"難","on":["ナン"],"kun":["むずかしい","かたい"]},{"k":"乳","on":["ニュウ"],"kun":["ちち","ち"]},{"k":"認","on":["ニン"],"kun":["みとめる"]},{"k":"納","on":["ノウ","ナッ","ナ","ナン","トウ"],"kun":["おさめる","おさまる"]},{"k":"脳","on":["ノウ"],"kun":[]},{"k":"派","on":["ハ"],"kun":[]},{"k":"拝","on":["ハイ"],"kun":["おがむ"]},{"k":"背","on":["ハイ"],"kun":["せ","せい","そむく","そむける"]},{"k":"肺","on":["ハイ"],"kun":[]},{"k":"俳","on":["ハイ"],"kun":[]},{"k":"班","on":["ハン"],"kun":[]},{"k":"晩","on":["バン"],"kun":[]},{"k":"否","on":["ヒ"],"kun":["いな"]},{"k":"批","on":["ヒ"],"kun":[]},{"k":"秘","on":["ヒ"],"kun":["ひめる"]},{"k":"俵","on":["ヒョウ"],"kun":["たわら"]},{"k":"腹","on":["フク"],"kun":["はら"]},{"k":"奮","on":["フン"],"kun":["ふるう"]},{"k":"並","on":["ヘイ"],"kun":["なみ","ならぶ","ならべる","ならびに"]},{"k":"陛","on":["ヘイ"],"kun":[]},{"k":"閉","on":["ヘイ"],"kun":["とじる","とざす","しめる","しまる"]},{"k":"片","on":["ヘン"],"kun":["かた"]},{"k":"補","on":["ホ"],"kun":["おぎなう"]},{"k":"暮","on":["ボ"],"kun":["くれる","くらす"]},{"k":"宝","on":["ホウ"],"kun":["たから"]},{"k":"訪","on":["ホウ"],"kun":["たずねる","おとずれる"]},{"k":"亡","on":["ボウ","モウ"],"kun":["ない"]},{"k":"忘","on":["ボウ"],"kun":["わすれる"]},{"k":"棒","on":["ボウ"],"kun":[]},{"k":"枚","on":["マイ"],"kun":[]},{"k":"幕","on":["マク","バク"],"kun":[]},{"k":"密","on":["ミツ"],"kun":[]},{"k":"盟","on":["メイ"],"kun":[]},{"k":"模","on":["モ","ボ"],"kun":[]},{"k":"訳","on":["ヤク"],"kun":["わけ"]},{"k":"郵","on":["ユウ"],"kun":[]},{"k":"優","on":["ユウ"],"kun":["やさしい","すぐれる"]},{"k":"預","on":["ヨ"],"kun":["あずける","あずかる"]},{"k":"幼","on":["ヨウ"],"kun":["おさない"]},{"k":"欲","on":["ヨク"],"kun":["ほしい","ほっする"]},{"k":"翌","on":["ヨク"],"kun":[]},{"k":"乱","on":["ラン"],"kun":["みだれる","みだす"]},{"k":"卵","on":["ラン"],"kun":["たまご"]},{"k":"覧","on":["ラン"],"kun":[]},{"k":"裏","on":["リ"],"kun":["うら"]},{"k":"律","on":["リツ","リチ"],"kun":[]},{"k":"臨","on":["リン"],"kun":["のぞむ"]},{"k":"朗","on":["ロウ"],"kun":["ほがらか"]},{"k":"論","on":["ロン"],"kun":[]}],"compounds":[{"word":"宇宙","reading":"うちゅう","group":"oo"},{"word":"警察","reading":"けいさつ","group":"oo"},{"word":"敬意","reading":"けいい","group":"oo"},{"word":"展開","reading":"てんかい","group":"oo"},{"word":"探検","reading":"たんけん","group":"oo"},{"word":"認定","reading":"にんてい","group":"oo"},{"word":"牛乳","reading":"ぎゅうにゅう","group":"oo"},{"word":"洗顔","reading":"せんがん","group":"oo"},{"word":"鉄骨","reading":"てっこつ","group":"oo"},{"word":"磁石","reading":"じしゃく","group":"oo"},{"word":"憲法","reading":"けんぽう","group":"oo"},{"word":"窓口","reading":"まどぐち","group":"kk"},{"word":"片手","reading":"かたて","group":"kk"},{"word":"片道","reading":"かたみち","group":"kk"},{"word":"背中","reading":"せなか","group":"kk"},{"word":"裏口","reading":"うらぐち","group":"kk"},{"word":"裏表","reading":"うらおもて","group":"kk"},{"word":"裏道","reading":"うらみち","group":"kk"},{"word":"背筋","reading":"せすじ","group":"kk"},{"word":"背骨","reading":"せぼね","group":"kk"},{"word":"裏庭","reading":"うらにわ","group":"kk"},{"word":"裏地","reading":"うらじ","group":"ko"},{"word":"裏面","reading":"うらめん","group":"ko"},{"word":"金棒","reading":"かなぼう","group":"ko"},{"word":"本筋","reading":"ほんすじ","group":"ok"},{"word":"鉄棒","reading":"てつぼう","group":"oo"},{"word":"卵黄","reading":"らんおう","group":"oo"},{"word":"砂糖","reading":"さとう","group":"oo"}]}};
+let selectedGrade=4,bank=[];
+const READ_GROUPS={oo:'音読み → 音読み',kk:'訓読み → 訓読み',ok:'音読み → 訓読み',ko:'訓読み → 音読み'};
+const gradeKey=()=> 'kanjiOnKunSurvivorsBestGrade'+selectedGrade;
+function loadGradeBest(){S.best=0;try{S.best=Number(localStorage.getItem(gradeKey())||0)||0}catch(e){}}
+function differentOptions(answer,source,exclude=[]){
+ const available=shuffle([...new Set(source)].filter(x=>x!==answer&&!exclude.includes(x)));
+ if(available.length<3)throw new Error('選択肢不足');return shuffle([answer,...available.slice(0,3)]);
+}
+function wordPanel(word,reading=''){
+ return `<div class="kanji-figure" aria-label="出題する漢字：${word}"><span class="big-kanji">${word}</span>${reading?`<span class="reading-ruby">（${reading}）</span>`:''}</div>`;
+}
+function quizLibrary(grade){
+ const {kanji,compounds}=GRADE_DATA[grade],all=[],ons=kanji.flatMap(x=>x.on.slice(0,1)),kuns=kanji.flatMap(x=>x.kun.slice(0,1));
+ for(const k of kanji){
+  const on=k.on[0],kun=k.kun[0];
+  const explain=`「${k.k}」の読みの例：${on?'音読み「'+on+'」':''}${on&&kun?'、':''}${kun?'訓読み「'+kun+'」':''}。`;
+  if(on)all.push({type:'on',display:k.k,text:`次のうち「${k.k}」の音読みはどれ？`,opts:differentOptions(on,ons,k.on),answer:on,explain});
+  if(kun)all.push({type:'kun',display:k.k,text:`次のうち「${k.k}」の訓読みはどれ？`,opts:differentOptions(kun,kuns,k.kun),answer:kun,explain});
+  if(on&&kun){const otherOn=pick(ons.filter(x=>!k.on.includes(x))),otherKun=pick(kuns.filter(x=>!k.kun.includes(x))),answer=on+' ／ '+kun;
+   all.push({type:'pair',display:k.k,text:`「${k.k}」の音読みと訓読みの組み合わせは？（音読み／訓読み）`,opts:shuffle([answer,otherOn+' ／ '+kun,on+' ／ '+otherKun,otherOn+' ／ '+otherKun]),answer,explain});}
+  if(k.special)all.push({type:'kun',display:'愛媛',text:'都道府県名「愛媛」の読み方はどれ？',opts:shuffle(['えひめ','えはら','あいめ','あいひめ']),answer:'えひめ',explain:'愛媛県（えひめけん）。都道府県名で使われる特別な読み方です。'});
+ }
+ for(const c of compounds){const answer=READ_GROUPS[c.group];all.push({type:'compound',display:c.word,reading:c.reading,text:`「${c.word}（${c.reading}）」は、どんな読み方の組み合わせ？（左の漢字 → 右の漢字）`,opts:shuffle(Object.values(READ_GROUPS)),answer,explain:`${c.word}（${c.reading}）：${answer}。`});}
+ return all;
+}
+function makeQuiz(){const type=pick(['on','kun','pair','compound']);let candidates=shuffle(bank.filter(q=>q.type===type&&!S.used.includes(q.text)));if(!candidates.length){S.used=S.used.filter(t=>!bank.some(q=>q.type===type&&q.text===t));candidates=shuffle(bank.filter(q=>q.type===type))}let q=candidates[0];S.used.push(q.text);return {...q,opts:shuffle([...q.opts])};}
+function selectGrade(g){selectedGrade=Number(g);bank=quizLibrary(selectedGrade);S.used=[];loadGradeBest();}
+selectGrade(4);
+function calcQuizLimit(completed){return Math.max(1,25-completed)}
+function size(){S.dpr=Math.min(2,window.devicePixelRatio||1);S.w=window.innerWidth;S.h=window.innerHeight;canvas.width=Math.round(S.w*S.dpr);canvas.height=Math.round(S.h*S.dpr);canvas.style.width=S.w+'px';canvas.style.height=S.h+'px';ctx.setTransform(S.dpr,0,0,S.dpr,0,0)}window.addEventListener('resize',size);size();
+function openPanel(html){panel.innerHTML=html;modal.classList.remove('hidden')}
+function closePanel(){modal.classList.add('hidden')}
+function fmt(t){let a=Math.floor(Math.max(0,t));return String(Math.floor(a/60)).padStart(2,'0')+':'+String(a%60).padStart(2,'0')}
+function showMenu(){clearQuizTimer();S.state='menu';S.bossStage=false;$('bossHud').classList.add('hidden');$('hud').style.display='none';$('bottomHelp').style.display='none';$('skillsBar').innerHTML='';openPanel(`<div class="kicker">10秒ごとに 音読み・訓読みで進化！</div><h1 class="big-title">⚔️ 漢字おんくん<br>サバイバーズ</h1><div class="hero-sigils">🔥 ❄️ ⚡ 🌪️ 🕳️ 🔆 🛡️</div><p class="desc">大量の敵を自動攻撃でなぎ倒そう！ クイズを1回ミスすると敵が一撃で倒せなくなる！<br><b style="color:#ffe48b">10秒ごとの音読み・訓読みクイズに正解</b>すると、火・氷・雷・風・重力・レーザーの6種類から最大3種類を獲得できる！ バリアは別枠。<br>どこまで生き残れるかな？</p><div class="rule-row"><span class="rule">🎮 矢印キー・WASD / スマホのパッドで移動</span><span class="rule">⚔️ 攻撃は自動</span><span class="rule">📚 漢字の音読み・訓読み・熟語の読み方（4択）</span><span class="rule">🎯 遠距離敵は最初2％、1問ごとに＋0.5ポイント／弾速0.9倍から＋0.2倍</span><span class="rule">❗ １ミスで敵が一撃に耐える！ 止まると危険！</span><span class="rule">⏳ 初回25秒、1問ごとに1秒短縮（最短1秒）</span><span class="rule">👹 ５問ごとに龍ボス／第3戦から2体・第5戦から雑魚敵も出現</span><span class="rule">❤️ 正解しても体力は回復しない</span><span class="rule">⏱ 生存時間がスコア</span></div><div class="grade-picker"><div class="subheads">学年を選んで冒険しよう！</div><div class="grade-grid">${[4,5,6].map(g=>`<button class="grade-card ${g===selectedGrade?'chosen':''}" data-grade="${g}" aria-pressed="${g===selectedGrade}"><b>${g}年生</b><small>${GRADE_DATA[g].kanji.length}字</small></button>`).join('')}</div><p class="subheads" id="gradeBest">🏆 ${selectedGrade}年生の最高記録 ${fmt(S.best)}</p></div><button id="start" class="primary">▶ ${selectedGrade}年生でスタート！</button><p class="subheads" style="font-size:11px">文部科学省 学年別漢字配当表（平成29年告示）に基づく</p>`);panel.querySelectorAll('[data-grade]').forEach(b=>b.onclick=()=>{selectGrade(b.dataset.grade);showMenu()});$('start').onclick=start}
+function reset(){clearQuizTimer();S.run++;S.time=0;S.next=10;S.quizzes=0;S.completedQuizzes=0;S.correct=0;S.wrong=0;S.kills=0;S.hp=100;S.maxHp=100;S.px=0;S.py=0;S.camX=0;S.camY=0;S.invuln=0;S.enemies=[];S.projectiles=[];S.enemyShots=[];S.particles=[];S.effects=[];S.drops=[];S.scheduled=[];S.damageNumbers=[];S.levels={};S.basicCD=.12;S.fireCD=0;S.iceCD=0;S.lightningCD=0;S.windCD=0;S.gravityCD=0;S.wind=[];S.gravity=[];S.laser=null;S.laserCD=0;S.laserRotation=0;S.barrierCD=0;S.barrierTime=0;S.facing=0;S.spawnCD=.22;S.shake=0;S.used=[];S.keys.clear();S.touch.active=false;S.mouse.active=false;S.heroPhase=0;S.hitFlash=0;S.quiz=null;S.bossStage=false;S.bosses=[];S.bossHits=0;S.bossClears=0;S.bossBaseHp=0;S.bossAttacks=[];S.bossClearPending=false;S.bossDamageCD=0;S.deathCause='';$('bossHud').classList.add('hidden')}
+function start(){reset();$('gradeLabel').textContent=selectedGrade+'年生';for(let i=0;i<44;i++)spawnEnemy(true);S.state='playing';closePanel();$('hud').style.display='flex';$('bottomHelp').style.display='block';updateHud();toast('💫 生き残れ！ 10秒ごとにクイズ！');S.last=performance.now()}
+function updateHud(){$('timer').textContent=fmt(S.time);$('nextQuiz').textContent=S.bossStage?'👹 ボス戦':Math.max(0,S.next-S.time).toFixed(1)+'秒';$('hpText').textContent='❤ '+Math.ceil(S.hp)+'/'+S.maxHp;$('hp-fill').style.width=clamp(S.hp/S.maxHp,0,1)*100+'%';$('skillsBar').innerHTML=`<span class="skill-chip">攻撃 ${elementCount()}/3</span>`+SKILLS.filter(x=>level(x.id)).map(x=>`<span class="skill-chip" title="${x.title}">${x.icon}${level(x.id)}${x.id in BASE_CD?` ${x.id==='barrier'&&S.barrierTime>0?'無敵':x.id==='laser'&&S.laser?'照射中':Math.max(0,S[x.id+'CD']).toFixed(1)+'s'}`:''}</span>`).join('');let meter=$('dangerMeter');meter.textContent=S.wrong?`敵は一撃に耐える！ 強化×${enemyHpMultiplier()}｜ミス ${S.wrong}回`:'敵のHP ×1｜ミス 0回';meter.className='danger-meter'+(S.wrong>=2?' danger':S.wrong===1?' warn':'');$('rangerMeter').textContent=`🎯 遠距離敵の出現率 ${rangerSpawnPercent()}％`;updateBossHud()}
+let toastId=0;function toast(msg){let id=++toastId;let n=$('toast');n.textContent=msg;n.classList.add('show');setTimeout(()=>{if(toastId===id)n.classList.remove('show')},1500)}
+// クイズ中は戦闘の時間を止めつつ、解答用の残り時間だけ現実時間で減らす。
+function clearQuizTimer(){if(S.quizTimer!=null){clearInterval(S.quizTimer);S.quizTimer=null}S.quizDeadline=0;}
+function tickQuizTimer(){
+ if(S.state!=='quiz')return;
+ const left=Math.max(0,(S.quizDeadline-performance.now())/1000);
+ const label=$('quizSeconds'), bar=$('quizTimeFill'), box=$('quizClock');
+ if(label)label.textContent=left.toFixed(1)+' 秒';
+ if(bar){bar.style.width=(left/S.quizLimit*100)+'%';bar.classList.toggle('urgent',left<=3)}
+ if(box)box.classList.toggle('urgent',left<=3);
+ if(left<=0)answer(null,true);
+}
+function showQuiz(){
+ clearQuizTimer();S.state='quiz';S.quizzes++;S.quiz=makeQuiz();let q=S.quiz;
+ S.quizLimit=calcQuizLimit(S.completedQuizzes);
+ S.quizDeadline=performance.now()+S.quizLimit*1000;
+ let kind=q.type==='compound'?'熟語の音訓':'漢字の音訓';
+ openPanel(`<div class="quiz-head"><span class="quiz-tag">📚 ${selectedGrade}年生｜音読み・訓読みクイズ！</span><span class="quiz-number">第${S.quizzes}問　正解でスキル獲得</span></div><div class="quiz-clock" id="quizClock" role="timer"><span>⏳ ${kind}　残り時間</span><strong id="quizSeconds">${S.quizLimit.toFixed(1)} 秒</strong></div><div class="quiz-time-track"><div class="quiz-time-fill" id="quizTimeFill"></div></div>${wordPanel(q.display,q.reading||'')}<h2 class="question">${q.text}</h2><div class="answers">${q.opts.map((v,i)=>`<button class="answer" data-ans="${i}">${['Ａ','Ｂ','Ｃ','Ｄ'][i]}　${v}</button>`).join('')}</div><p class="hintline">⏸ 戦闘は停止中。時間切れも不正解！ １回のミスで敵が強敵に変わる！</p>`);
+ panel.querySelectorAll('[data-ans]').forEach(b=>b.onclick=()=>answer(q.opts[Number(b.dataset.ans)]));
+ S.quizTimer=setInterval(tickQuizTimer,80);tickQuizTimer();
+}
+function answer(value,timedOut=false){if(S.state!=='quiz')return;if(performance.now()>=S.quizDeadline){timedOut=true;value=null;}clearQuizTimer();let yes=!timedOut&&value===S.quiz.answer;S.state='feedback';S.completedQuizzes++;if(yes){S.correct++;beepGood();}else{S.wrong++;doubleLivingEnemyHp();S.hp=Math.max(1,S.hp-9);beepBad()}updateHud();
+openPanel(`<div class="mark ${yes?'ok':'ng'}">${yes?'○':'×'}</div><h2 class="feedback-title">${yes?'大正解！ スキルを選ぼう！':timedOut?'時間切れ！ 不正解！':'ざんねん！ つぎで取り返そう！'}</h2><p class="feedback-sub">正しい答え：<b style="color:#fff">${S.quiz.answer}</b><br><span style="font-size:14px;color:#ffe29b">${S.quiz.explain}</span><br>${yes?'体力回復なし！ スキルで強化！':`体力－9　敵のHP強化！ 攻撃を一発は耐える！ (ミス${S.wrong}回)`}</p>`);let currentRun=S.run;setTimeout(()=>{if(S.state==='feedback'&&S.run===currentRun){if(yes)showSkills();else resumeAfterQuiz()}},1150)}
+function choices(){
+ if(elementCount()===0)return [...ELEMENTS,'barrier'].filter(canLearn).map(id=>SKILLS.find(s=>s.id===id));
+ const pool=SKILLS.filter(s=>canLearn(s.id));
+ const unlocked=pool.filter(s=>ELEMENTS.includes(s.id)&&!level(s.id));
+ const options=unlocked.length?[pick(unlocked)]:[];
+ return shuffle([...options,...shuffle(pool.filter(s=>!options.includes(s))).slice(0,3-options.length)]);
+}
+function skillDescription(s){let n=level(s.id)+1;if(s.id==='wind')return `3秒間回る竜巻を${n}つ発生！`;if(s.id==='gravity')return `ブラックホールを${n}つ発生！ 周囲を引き寄せる。`;if(s.id==='laser')return `レーザーを${4+(n-1)*.5}秒照射！`;if(s.id==='laserchain')return `屈折して最大${n+1}体に命中（1本あたり）`;if(s.id==='laserbeam')return `同時に${n+1}本を照射！`;if(s.id==='laserdirection')return `照射可能な方向が${n+1}方向に増える（発動ごとに切替）！`;if(s.id==='haste')return `攻撃スキルの基本クールタイムを${n*10}%短縮！`;return s.desc+(s.id in BASE_CD?` 基本CT ${BASE_CD[s.id]}秒。`:'');}
+
+function showSkills(){S.state='skill';const cs=choices();openPanel(`<div class="kicker">スキルを強化！</div><h2 style="font-size:clamp(25px,4vw,37px);margin:10px 0;color:#ffe4a9">✨ スキルを１つ選んで進化！</h2><p class="subheads">攻撃スキル ${elementCount()}/3 種類　｜　バリア・補助強化は別枠</p><div class="skill-grid">${cs.map(s=>`<button class="skill-card" data-skill="${s.id}" style="border-color:${s.color}a6"><span class="skill-emoji">${s.icon}</span><span class="skill-title">${s.title}</span><span class="skill-level">${level(s.id)?'現在 Lv.'+level(s.id)+' → '+(level(s.id)+1):'NEW SKILL'}</span><span class="skill-desc">${skillDescription(s)}</span></button>`).join('')}</div>`);panel.querySelectorAll('[data-skill]').forEach(b=>b.onclick=()=>{if(S.state!=='skill')return;let id=b.dataset.skill;if(!learn(id))return;playNote(950,.3,'triangle',.05);toast(SKILLS.find(s=>s.id===id).icon+' '+SKILLS.find(s=>s.id===id).title+' Lv.'+level(id));resumeAfterQuiz()})}
+function resumeAfterQuiz(){closePanel();S.state='playing';S.next+=10;S.last=performance.now();if(S.quizzes>0&&S.quizzes%5===0){beginBoss()}else if(S.wrong>=2){toast('🚨 1ミスで強敵！ 立ち止まらずに逃げろ！')}updateHud()}
+function pause(){if(S.state==='playing'){S.state='paused';openPanel(`<div class="kicker">PAUSE</div><h2 class="big-title" style="font-size:40px">⏸ ひとやすみ</h2><p class="desc">今の生存タイム：${fmt(S.time)}<br>時間は止まっているよ。</p><button class="primary" id="resume">▶ ぼうけんを続ける</button><div style="height:12px"></div><button class="secondary" id="quit">最初の画面にもどる</button>`);$('resume').onclick=()=>{S.state='playing';S.last=performance.now();closePanel()};$('quit').onclick=()=>{S.run++;showMenu()}}}
+$('pause').onclick=pause;$('sound').onclick=()=>{S.sound=!S.sound;$('sound').textContent=S.sound?'🔊':'🔇'};
+window.addEventListener('keydown',e=>{let k=e.key.toLowerCase();if('arrowleft arrowright arrowup arrowdown w a s d'.split(' ').includes(k)){e.preventDefault();S.keys.add(k)}if(k==='escape'&&S.state==='playing')pause();else if(k==='escape'&&S.state==='paused')$('resume').click()});window.addEventListener('keyup',e=>S.keys.delete(e.key.toLowerCase()));window.addEventListener('blur',()=>{S.keys.clear();S.touch.active=false;S.mouse.active=false});
+const joy=$('joystick'),stick=$('stick');let jid=null;function moveJoy(e){let r=joy.getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dy=e.clientY-r.top-r.height/2;let mag=Math.hypot(dx,dy)||1,scale=Math.min(mag,40)/mag;let x=dx*scale,y=dy*scale;stick.style.transform=`translate(${x}px,${y}px)`;S.touch.x=x/40;S.touch.y=y/40}joy.addEventListener('pointerdown',e=>{e.preventDefault();jid=e.pointerId;joy.setPointerCapture(jid);S.touch.active=true;moveJoy(e)});joy.addEventListener('pointermove',e=>{if(jid===e.pointerId)moveJoy(e)});function stopJoy(){jid=null;S.touch.active=false;S.touch.x=S.touch.y=0;stick.style.transform='translate(0,0)'}joy.addEventListener('pointerup',stopJoy);joy.addEventListener('pointercancel',stopJoy);
+canvas.addEventListener('pointerdown',e=>{if(S.state!=='playing')return;S.mouse.active=true;S.mouse.x=e.clientX;S.mouse.y=e.clientY;try{canvas.setPointerCapture(e.pointerId)}catch(_){}});canvas.addEventListener('pointermove',e=>{if(S.mouse.active){S.mouse.x=e.clientX;S.mouse.y=e.clientY}});canvas.addEventListener('pointerup',()=>S.mouse.active=false);canvas.addEventListener('pointercancel',()=>S.mouse.active=false);
+function spawnEnemy(initial=false){if(S.bossStage&&!mixedBoss())return;let cap=Math.min(S.w,S.h)<560?(S.wrong>=1?155:125):(S.wrong>=1?245:210);if(mixedBoss())cap=30;if(S.enemies.length>=cap)return;let a=rand(0,TAU),r=initial?Math.min(S.w,S.h)*.26+rand(75,170):Math.min(S.w,S.h)*(S.wrong>=1?.36:.46)+rand(25,100);let type=Math.random()<rangerSpawnChance()?'ranger':pick(['slime','slime','slime','slime','bat','bat','specter','specter','armored']);let hp=enemyHp(),spe=rand(55,79)+Math.min(60,S.time*.095);if(type==='bat')spe*=1.28;if(type==='armored')spe*=.85;if(S.wrong>=1)spe*=1.35;S.enemies.push({x:S.px+Math.cos(a)*r,y:S.py+Math.sin(a)*r,hp,max:hp,speed:type==='ranger'?0:spe,rad:type==='bat'?15:type==='armored'?24:type==='ranger'?22:19,type,phase:rand(0,TAU),slow:0,flash:0,contact:0,hitsTaken:0,fireCD:rand(1.0,2.4)})}
+// 初期2％、解答済みクイズ1問ごとに0.5ポイント増える固定砲台型の敵。発射の瞬間に照準を決め、弾は直進のみ。
+function fireRangedEnemy(e){
+ if((S.bossStage&&!mixedBoss())||S.state!=='playing'||S.enemyShots.length>=110)return;
+ let dx=S.px-e.x,dy=S.py-e.y,dist=Math.hypot(dx,dy);
+ if(dist>790||dist<.1)return;
+ let speed=245*(0.9+0.2*S.completedQuizzes); // 初期0.9倍、解答済みクイズ1問ごとに0.2倍加算
+ let vx=dx/dist*speed,vy=dy/dist*speed;
+ let startX=e.x+dx/dist*24,startY=e.y+dy/dist*24;
+ S.enemyShots.push({x:startX,y:startY,vx,vy,rad:5,life:3.7,phase:rand(0,TAU),trail:[]});
+ particles(startX,startY,'#ff4dbe',7,.48);
+}
+function nearest(x,y,range=1e9,skip=[]){let best=null,d=range*range;for(let e of S.enemies){if(e.hp<=0||skip.includes(e))continue;let dx=x-e.x,dy=y-e.y;let dist=dx*dx+dy*dy;if(dist<d){d=dist;best=e}}return best}
+function particles(x,y,color,n=10,scale=1){for(let i=0;i<n;i++){if(S.particles.length>430)S.particles.shift();let a=rand(0,TAU),sp=rand(35,195)*scale;S.particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rand(.25,.8),max:0,rad:rand(2,5)*scale,color})}}
+function hit(e,dmg,color='#fff'){if(!e||e.hp<=0)return;if(e.type==='boss'){if(S.time<e.shieldUntil)return;dmg=Math.min(dmg,e.max*.028)}else if(S.wrong>=1&&!(e.hitsTaken>0)){dmg=Math.min(dmg,Math.max(0,e.hp-1));e.hitsTaken=1;}else if(e.type!=='boss'){e.hitsTaken=(e.hitsTaken||0)+1;}e.hp-=dmg;e.flash=.14;particles(e.x,e.y,color,5,.62);if(S.damageNumbers.length<150)S.damageNumbers.push({x:e.x+rand(-13,13),y:e.y-15,life:.65,max:.65,text:String(Math.round(dmg)),color});if(e.hp<=0){S.kills++;particles(e.x,e.y,e.type==='bat'?'#e492ff':'#8fffbc',19,1.03);S.effects.push({type:'kill',x:e.x,y:e.y,life:.40,max:.40});if(e.type==='boss'){S.bossClearPending=S.bosses.every(b=>b.hp<=0)}else if(Math.random()<.006)S.drops.push({x:e.x,y:e.y,life:12,phase:0});playNote(230+Math.random()*230,.07,'triangle',.011)}return dmg;}
+function shot(x,y,tx,ty,type,damage,speed=520){let dx=tx-x,dy=ty-y,dist=Math.hypot(dx,dy)||1;S.projectiles.push({x,y,vx:dx/dist*speed,vy:dy/dist*speed,life:2.5,type,damage,rad:type==='ice'?9:6,trails:[],speed})}
+function shootBasic(){let e=nearest(S.px,S.py,Math.max(480,S.w*.7));if(e)shot(S.px,S.py,e.x,e.y,'basic',baseDamage(),860);else{let a=rand(0,TAU);shot(S.px,S.py,S.px+Math.cos(a)*230,S.py+Math.sin(a)*230,'basic',baseDamage(),760)}}
+function castFire(){let lv=level('fire');if(!lv)return;let radius=185+lv*27+level('radius')*28;let dmg=baseDamage()*1.13+lv*18;S.effects.push({type:'fire',x:S.px,y:S.py,radius,life:.68,max:.68});for(let e of S.enemies){if(Math.hypot(e.x-S.px,e.y-S.py)<radius+e.rad){const dealt=hit(e,dmg,'#ff9e32');if(level('burn')&&dealt>0&&e.hp>0){e.burnDamage=dealt/20;e.burnTicks=4;e.burnNext=S.time+1;}}}for(let i=0;i<48;i++){let a=rand(0,TAU),r=rand(radius*.4,radius);particles(S.px+Math.cos(a)*r,S.py+Math.sin(a)*r,pick(['#ffdb62','#ff702f','#ffbc3d']),1,.75)}S.shake=Math.max(S.shake,7);playNote(100,.3,'sawtooth',.045)}
+function castIce(){let lv=level('ice');if(!lv)return;let amount=5+lv*2+level('frost')*2;for(let j=0;j<amount;j++){S.scheduled.push({t:S.time+j*.12,type:'ice'})}playNote(670,.2,'sine',.027)}
+function castLightning(){let lv=level('lightning');if(!lv)return;let targets=[],from={x:S.px,y:S.py},n=5+lv*3+level('chain')*2,range=290+level('radius')*40;for(let i=0;i<n;i++){let e=nearest(from.x,from.y,i===0?450:range,targets);if(!e)break;targets.push(e);S.effects.push({type:'arc',x:from.x,y:from.y,toX:e.x,toY:e.y,life:.35,max:.35,seed:Math.random()});hit(e,baseDamage()*1.05+lv*14,'#c58aff');particles(e.x,e.y,'#bde7ff',8,1.1);from=e}if(targets.length){S.shake=Math.max(S.shake,4);playNote(90,.15,'sawtooth',.05)}}
+function castWind(){
+ const n=Math.min(3,level('wind'));if(!n||S.wind.length)return;
+ const a=rand(0,TAU),r=205+level('radius')*8;
+ S.wind=Array.from({length:n},(_,i)=>({angle:a+i*TAU/n,radius:r,life:3,x:S.px+Math.cos(a+i*TAU/n)*r,y:S.py+Math.sin(a+i*TAU/n)*r,hits:new Map(),bladeCD:0}));
+ playNote(480,.24,'triangle',.035);
+}
+function castGravity(){
+ const n=Math.min(3,level('gravity'));if(!n||S.gravity.length)return;
+ const targets=S.enemies.filter(e=>e.hp>0).sort((a,b)=>Math.hypot(b.x-S.px,b.y-S.py)-Math.hypot(a.x-S.px,a.y-S.py)).slice(0,n);
+ S.gravity=targets.map((e,i)=>{let a=rand(0,TAU);return {x:e.x,y:e.y,radius:150+level('radius')*12,life:2.5,max:2.5,tick:0,vx:Math.cos(a)*210,vy:Math.sin(a)*210};});
+ if(targets.length)playNote(115,.4,'sine',.05);
+}
+function updateNewSkills(dt){
+ // 既存の属性と同じく自動発動。停止中・クイズ中は時間が進まない。
+ if(level('wind')){S.windCD-=dt;if(S.windCD<=0&&!S.wind.length){castWind();S.windCD=cooldown('wind')}}
+ if(level('gravity')){S.gravityCD-=dt;if(S.gravityCD<=0&&!S.gravity.length){castGravity();S.gravityCD=S.gravity.length?cooldown('gravity'):.3}}
+ for(const w of S.wind){const step=Math.min(dt,w.life);w.life-=step;w.angle+=step*TAU/1.2;w.x=S.px+Math.cos(w.angle)*w.radius;w.y=S.py+Math.sin(w.angle)*w.radius;
+  if(level('windblade')){w.bladeCD-=step;if(w.bladeCD<=0){w.bladeCD+=.5;let a=w.angle;shot(w.x,w.y,w.x+Math.cos(a)*100,w.y+Math.sin(a)*100,'windblade',(baseDamage()*.88+level('wind')*8)/5,630);}}
+  for(const e of S.enemies){if(e.hp<=0||Math.hypot(e.x-w.x,e.y-w.y)>55+e.rad)continue;if((w.hits.get(e)||0)>S.time)continue;w.hits.set(e,S.time+.4);hit(e,baseDamage()*.88+level('wind')*8,'#86ffcc');}}
+ S.wind=S.wind.filter(w=>w.life>1e-8);
+ for(const g of S.gravity){const step=Math.min(dt,g.life);g.life-=step;if(level('bounce')){g.x+=g.vx*step;g.y+=g.vy*step;let mx=Math.min(35,S.w*.2),my=Math.min(35,S.h*.2),l=S.camX-S.w/2+mx,r=S.camX+S.w/2-mx,t=S.camY-S.h/2+my,b=S.camY+S.h/2-my;if(g.x<l){g.x=l;g.vx=Math.abs(g.vx)}else if(g.x>r){g.x=r;g.vx=-Math.abs(g.vx)}if(g.y<t){g.y=t;g.vy=Math.abs(g.vy)}else if(g.y>b){g.y=b;g.vy=-Math.abs(g.vy)}}g.tick-=step;const strike=g.tick<=0;if(strike)g.tick+=.4;
+  for(const e of S.enemies){if(e.hp<=0)continue;let dx=g.x-e.x,dy=g.y-e.y,d=Math.hypot(dx,dy);if(d>g.radius+e.rad)continue;
+   if(d>5){let pull=Math.min(d,step*(e.type==='boss'?65:225));e.x+=dx/d*pull;e.y+=dy/d*pull;}if(strike)hit(e,baseDamage()*.72+level('gravity')*12,'#c8a4ff');}}
+ S.gravity=S.gravity.filter(g=>g.life>1e-8);
+}
+function updateBarrier(dt){S.barrierTime=Math.max(0,S.barrierTime-dt);if(!level('barrier'))return;S.barrierCD-=dt;if(S.barrierCD<=0){S.barrierTime=3;S.barrierCD=10;}}
+function iceBurst(e){let radius=105;S.effects.push({type:'iceburst',x:e.x,y:e.y,radius,life:.45,max:.45});for(const t of S.enemies){if(t!==e&&t.hp>0&&Math.hypot(t.x-e.x,t.y-e.y)<=radius+t.rad)t.frozenUntil=Math.max(t.frozenUntil||0,S.time+1);}particles(e.x,e.y,'#aaf4ff',22,1.2);}
+function laserPaths(strike){const dirs=[0,Math.PI,Math.PI/2,-Math.PI/2].slice(0,1+level('laserdirection')),n=1+level('laserbeam'),len=Math.hypot(S.w,S.h)+80,paths=[];
+ for(let j=0;j<n;j++){const dir=dirs[(S.laser.rotation+j)%dirs.length],spread=dirs.length===1?(j-(n-1)/2)*.17:j>=dirs.length?.17:0;const a=S.facing+dir+spread,dx=Math.cos(a),dy=Math.sin(a),x=S.px,y=S.py;let targets=[];for(const e of S.enemies){if(e.hp<=0)continue;let ex=e.x-x,ey=e.y-y,t=ex*dx+ey*dy;if(t>=0&&t<=len&&Math.abs(ex*dy-ey*dx)<=e.rad+9)targets.push({e,t});}targets.sort((a,b)=>a.t-b.t);let first=targets[0]?.e,points=[[x,y]];
+ if(first){let projection=targets[0].t;points.push([x+dx*projection,y+dy*projection]);let hits=[first];if(strike)hit(first,baseDamage()*.75,'#fff78a');let last=first;for(let k=0;k<level('laserchain');k++){let next=nearest(last.x,last.y,230,hits);if(!next)break;points.push([next.x,next.y]);hits.push(next);if(strike)hit(next,baseDamage()*.75,'#fff78a');last=next;}}
+ else points.push([x+dx*len,y+dy*len]);if(first&&points.length===2)points.push([x+dx*len,y+dy*len]);paths.push(points);
+ }return paths;
+}
+function updateLaser(dt){if(!level('laser'))return;if(!S.laser){S.laserCD-=dt;if(S.laserCD<=0){let rotation=S.laserRotation||0;S.laserRotation=(rotation+1)%(1+level('laserdirection'));S.laser={life:laserDuration(),tick:0,paths:[],rotation};}}if(!S.laser)return;let l=S.laser,step=Math.min(dt,l.life);l.life-=step;l.tick-=step;let strike=l.tick<=0;if(strike)l.tick+=.25;l.paths=laserPaths(strike);if(l.life<=1e-8){S.laser=null;S.laserCD=cooldown('laser');}}
+function move(dt){let dx=0,dy=0;for(let k of S.keys){if(k==='arrowleft'||k==='a')dx--;if(k==='arrowright'||k==='d')dx++;if(k==='arrowup'||k==='w')dy--;if(k==='arrowdown'||k==='s')dy++}if(S.touch.active){dx+=S.touch.x;dy+=S.touch.y}else if(S.mouse.active){let x=S.mouse.x-S.w/2,y=S.mouse.y-S.h/2;if(Math.hypot(x,y)>25){dx+=x/100;dy+=y/100}}let n=Math.hypot(dx,dy);if(n>.001){S.facing=Math.atan2(dy,dx);let sp=215;S.px+=dx/n*sp*dt;S.py+=dy/n*sp*dt;S.heroPhase+=dt*14}else S.heroPhase+=dt*3}
+function update(dt){S.time+=dt;S.hitFlash=Math.max(0,S.hitFlash-dt*2.7);$('damageFlash').style.opacity=S.hitFlash.toFixed(2);S.invuln=Math.max(0,S.invuln-dt);updateBarrier(dt);S.shake=Math.max(0,S.shake-dt*30);move(dt);let a=1-Math.exp(-dt*6);S.camX+=(S.px-S.camX)*a;S.camY+=(S.py-S.camY)*a;
+ if(mixedBoss()){S.spawnCD-=dt;if(S.spawnCD<=0){spawnEnemy();spawnEnemy();S.spawnCD=1.1}}else if(!S.bossStage){S.spawnCD-=dt;if(S.spawnCD<=0){spawnEnemy();let wave=S.enemies.length<40?4:(S.enemies.length<65?2:1);
+ // 2回ミスで敵の物量も増す（初期の爽快な大量撃破は維持）。
+ if(S.wrong>=2)wave+=5;else if(S.wrong===1)wave+=4;
+ for(let i=0;i<wave;i++)spawnEnemy();if(S.time>45&&Math.random()<.35)spawnEnemy();
+ S.spawnCD=Math.max(.27,.40-S.time*.00045)*rand(.84,1.17)/wavePressure()}}
+ for(let e of S.enemies){if(e.hp<=0)continue;if(e.burnTicks>0&&S.time>=e.burnNext){e.burnTicks--;e.burnNext+=1;hit(e,e.burnDamage,'#ff6934');}if(e.hp<=0)continue;if(e.frozenUntil>S.time){e.flash=Math.max(0,e.flash-dt);continue;}if(e.type==='boss'){moveBoss(e,dt);continue;}e.phase+=dt*6;e.flash=Math.max(0,e.flash-dt);e.slow=Math.max(0,e.slow-dt);if(e.type==='ranger'){e.fireCD-=dt;if(e.fireCD<=0){fireRangedEnemy(e);e.fireCD=rand(2.0,3.1)}continue;}let dx=S.px-e.x,dy=S.py-e.y,d=Math.hypot(dx,dy)||1;let v=e.speed*(e.slow>0?.33:1);e.x+=dx/d*v*dt;e.y+=dy/d*v*dt;if(d<e.rad+15&&S.invuln<=0&&S.barrierTime<=0){S.hp-=S.wrong>=1?14:8;S.invuln=S.wrong>=1?.65:.82;S.hitFlash=.75;S.shake=10;particles(S.px,S.py,'#ff627b',18,.9);playNote(95,.2,'sawtooth',.07);if(S.hp<=0){S.hp=0;over();return}}}
+ S.enemies=S.enemies.filter(e=>e.hp>0&&(e.type==='boss'||Math.hypot(e.x-S.px,e.y-S.py)<Math.max(S.w,S.h)*1.8));
+ if(S.bossStage){updateBossAttacks(dt);if(S.state!=='playing')return}
+ S.basicCD-=dt;if(S.basicCD<=0){shootBasic();S.basicCD=.26/speedFactor()}
+ if(level('fire')){S.fireCD-=dt;if(S.fireCD<=0){castFire();S.fireCD=cooldown('fire')}}
+ if(level('ice')){S.iceCD-=dt;if(S.iceCD<=0){castIce();S.iceCD=cooldown('ice')}}
+ if(level('lightning')){S.lightningCD-=dt;if(S.lightningCD<=0){castLightning();S.lightningCD=cooldown('lightning')}}
+ updateNewSkills(dt);updateLaser(dt);
+ for(let sp of S.scheduled){if(sp.t<=S.time){let e=nearest(S.px,S.py,500);if(e){let vx=rand(-10,10),vy=rand(-10,10);shot(S.px+vx,S.py+vy,e.x,e.y,'ice',baseDamage()*1.05+level('ice')*9,800)}sp.done=true}}S.scheduled=S.scheduled.filter(sp=>!sp.done);
+ for(let p of S.projectiles){p.life-=dt;p.trails.push({x:p.x,y:p.y});if(p.trails.length>7)p.trails.shift();if(p.type==='ice'){let t=nearest(p.x,p.y,190);if(t){let dx=t.x-p.x,dy=t.y-p.y,d=Math.hypot(dx,dy)||1;p.vx=p.vx*.90+dx/d*p.speed*.10;p.vy=p.vy*.90+dy/d*p.speed*.10;let n=Math.hypot(p.vx,p.vy)||1;p.vx=p.vx/n*p.speed;p.vy=p.vy/n*p.speed}}
+ p.x+=p.vx*dt;p.y+=p.vy*dt;for(let e of S.enemies){if(e.hp>0&&Math.hypot(p.x-e.x,p.y-e.y)<p.rad+e.rad){hit(e,p.damage,p.type==='ice'?'#9cefff':'#fff38a');if(p.type==='basic'){S.effects.push({type:'burst',x:p.x,y:p.y,radius:69,life:.22,max:.22});for(let neighbor of S.enemies){if(neighbor!==e&&neighbor.hp>0&&Math.hypot(neighbor.x-e.x,neighbor.y-e.y)<67)hit(neighbor,p.damage*.84,'#ffc165')}}if(p.type==='ice'){e.slow=.8+level('ice')*.14;if(level('iceburst'))iceBurst(e);particles(p.x,p.y,'#79eaff',12,.7)}else particles(p.x,p.y,'#ffcb5e',8,.6);p.life=0;break}}}
+ // 敵の赤紫色の球。プレイヤーへ向けて直進。追尾せず、歩いて回避可能。
+ for(let p of S.enemyShots){
+   p.life-=dt;
+   p.trail.push({x:p.x,y:p.y});if(p.trail.length>9)p.trail.shift();
+   p.x+=p.vx*dt;p.y+=p.vy*dt;p.phase+=dt*11;
+   if(p.life>0&&Math.hypot(p.x-S.px,p.y-S.py)<p.rad+15){
+     p.life=0;
+     if(S.invuln<=0&&S.barrierTime<=0){
+       S.hp-=S.wrong>=1?16:11;S.invuln=.76;S.hitFlash=.9;S.shake=9;
+       particles(S.px,S.py,'#ff318b',19,.95);playNote(135,.19,'sawtooth',.055);
+       if(S.hp<=0){S.hp=0;S.deathCause='遠距離攻撃を受けて力尽きた！';over();return}
+     }
+   }
+ }
+ S.enemyShots=S.enemyShots.filter(p=>p.life>0);
+ S.projectiles=S.projectiles.filter(p=>p.life>0);for(let p of S.particles){p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=Math.pow(.965,dt*60);p.vy*=Math.pow(.965,dt*60);p.life-=dt}S.particles=S.particles.filter(p=>p.life>0);for(let d of S.damageNumbers){d.y-=dt*45;d.life-=dt}S.damageNumbers=S.damageNumbers.filter(d=>d.life>0);for(let e of S.effects)e.life-=dt;S.effects=S.effects.filter(e=>e.life>0);for(let d of S.drops){d.life-=dt;d.phase+=dt*4;if(Math.hypot(d.x-S.px,d.y-S.py)<32){S.hp=Math.min(S.maxHp,S.hp+7);particles(d.x,d.y,'#6cffbb',12,1);d.life=0;toast('💚 体力を7回復！')}}S.drops=S.drops.filter(d=>d.life>0);
+ if(S.bossStage&&S.bosses.every(b=>b.hp<=0)){finishBoss()}if(!S.bossStage&&S.time>=S.next){showQuiz()}updateHud()}
+function over(){if(S.state!=='playing')return;clearQuizTimer();S.state='over';S.run++;if(S.time>S.best){S.best=S.time;try{localStorage.setItem(gradeKey(),String(S.best))}catch(e){}}let title=S.time<30?'見習いサバイバー':S.time<60?'はじめての冒険者':S.time<120?'クイズ戦士':S.time<180?'六属性の使い手':S.time<300?'魔物ハンター':S.time<480?'伝説の生還者':'永遠のサバイバル王';openPanel(`<div class="kicker">GAME OVER ｜ ${selectedGrade}年生</div>${S.deathCause?`<h2 style="color:#ff889d">${S.deathCause}</h2>`:''}<div style="font-size:42px;margin:4px">🏆</div><div class="subheads">生存タイム（これがスコア！）</div><div class="final-time">${fmt(S.time)}</div><h2 style="color:#ffe18b;font-size:25px;margin:4px 0">称号：${title}</h2><div class="subheads">敵のHP強化：×${enemyHpMultiplier()}以上（間違えた回数：${S.wrong}回）</div><div class="final-stats"><div class="stat"><strong>${S.correct}</strong><small>クイズ正解</small></div><div class="stat"><strong>${S.wrong}</strong><small>クイズ不正解</small></div><div class="stat"><strong>${S.kills}</strong><small>たおした敵</small></div><div class="stat"><strong>${S.bossClears}</strong><small>クリアしたボス戦</small></div><div class="stat"><strong>${fmt(S.best)}</strong><small>最高記録</small></div></div><button class="primary" id="restart">🔄 もう一度チャレンジ！</button><div style="height:12px"></div><button class="secondary" id="home">🏠 タイトルにもどる</button>`);$('restart').onclick=start;$('home').onclick=showMenu;playNote(150,.42,'triangle',.045)}
+function circle(x,y,r,fill,stroke,lw=1){ctx.beginPath();ctx.arc(x,y,r,0,TAU);if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.lineWidth=lw;ctx.strokeStyle=stroke;ctx.stroke()}}
+function ellipse(x,y,rx,ry,fill){ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,TAU);ctx.fillStyle=fill;ctx.fill()}
+function poly(points,fill,stroke,sw=1){ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);for(let p of points.slice(1))ctx.lineTo(...p);ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.lineWidth=sw;ctx.strokeStyle=stroke;ctx.stroke()}}
+// Boss attacks are telegraphed. Keep still and the target area / tracking orb will hit;
+// run away from the marked circle or sidestep the projectile and it can be dodged.
+function updateBossHud(){
+ const el=$('bossHud');if(!S.bossStage||!S.bosses.length){el.classList.add('hidden');return}
+ el.classList.remove('hidden');$('bossNumber').textContent=(S.bossClears+1)+'（残り '+S.bosses.filter(b=>b.hp>0).length+'/'+S.bosses.length+'体）';
+ $('bossHpText').textContent=Math.ceil(bossHp())+'/'+Math.ceil(bossMax());
+ $('bossHits').textContent=S.bossHits;
+ $('bossHpFill').style.width=clamp(bossHp()/bossMax(),0,1)*100+'%';
+}
+function beginBoss(){
+ S.bossStage=true;S.bossHits=0;S.bossDamageCD=0;S.bossClearPending=false;
+ S.enemies=[];S.projectiles=[];S.enemyShots=[];S.scheduled=[];S.effects=[];S.drops=[];S.bossAttacks=[];
+ if(!S.bossBaseHp)S.bossBaseHp=enemyHp()*20;
+ let hp=S.bossBaseHp*Math.pow(3,S.bossClears),a=rand(0,TAU),r=220,count=S.bossClears>=2?2:1;
+ S.bosses=Array.from({length:count},(_,i)=>({type:'boss',x:S.px+Math.cos(a+i*TAU/count)*r,y:S.py+Math.sin(a+i*TAU/count)*r,hp,max:hp,rad:39,speed:112,phase:0,slow:0,flash:0,shieldUntil:S.time+1.15,attackCD:.35+i*1.3,pattern:i,orbit:rand(0,TAU)}));
+ S.enemies=[...S.bosses];S.spawnCD=.25;S.invuln=Math.max(S.invuln,.3);
+ if(mixedBoss())for(let i=0;i<6;i++)spawnEnemy(true);
+ toast('👹 ボス'+count+'体出現！'+(mixedBoss()?' 雑魚敵にも注意！':' 動いて攻撃をよけろ！'));playNote(112,.45,'sawtooth',.05);updateBossHud();
+}
+
+function moveBoss(b,dt){
+ b.phase+=dt*3;b.flash=Math.max(0,b.flash-dt);b.slow=Math.max(0,b.slow-dt);
+ let dx=S.px-b.x,dy=S.py-b.y,d=Math.hypot(dx,dy)||1;
+ // Orbit while staying within projectile range. The boss can strafe and cast simultaneously.
+ let tangent=Math.cos(S.time*.8+b.orbit),radial=d>285?.83:d<165?-.82:.11;
+ let vx=dx/d*radial-dy/d*tangent*.65,vy=dy/d*radial+dx/d*tangent*.65;
+ let n=Math.hypot(vx,vy)||1,v=b.speed*(b.slow>0?.55:1);
+ b.x+=vx/n*v*dt;b.y+=vy/n*v*dt;
+ if(d>560){b.x=S.px-dx/d*320;b.y=S.py-dy/d*320}
+}
+function bossHit(kind){
+ if(!S.bossStage||S.state!=='playing'||S.bossDamageCD>0||S.barrierTime>0)return;
+ S.bossHits++;S.bossDamageCD=1.05;S.hitFlash=1;S.shake=14;
+ S.hp=Math.max(1,S.hp-34);
+ particles(S.px,S.py,kind==='zone'?'#ff804d':'#c39dff',28,1.3);
+ playNote(100,.4,'sawtooth',.085);
+ if(S.bossHits>=3){S.hp=0;S.deathCause='ボスの攻撃を３回受けた！';over();return}
+ toast('💥 ボスの攻撃を被弾！ '+S.bossHits+'/3');
+}
+function castBossAttack(b){
+ if(b.pattern%2===0){
+  S.bossAttacks.push({type:'zone',x:S.px,y:S.py,radius:72,age:0,warn:1.05,life:1.52,resolved:false});
+  toast('🔥 ボスの範囲攻撃！赤い円から逃げよう！');playNote(190,.2,'triangle',.035);
+ }else{
+  let dx=S.px-b.x,dy=S.py-b.y,n=Math.hypot(dx,dy)||1,speed=280;
+  S.bossAttacks.push({type:'orb',x:b.x,y:b.y,t:0,life:3.3,radius:17,vx:dx/n*speed,vy:dy/n*speed,speed,trail:[]});
+  toast('🔮 追尾弾！動いてかわそう！');playNote(380,.25,'sine',.036);
+ }
+ b.pattern++;
+}
+function updateBossAttacks(dt){
+ S.bossDamageCD=Math.max(0,S.bossDamageCD-dt);
+ for(const b of S.bosses){if(b.hp<=0||b.frozenUntil>S.time)continue;b.attackCD-=dt;if(b.attackCD<=0){castBossAttack(b);b.attackCD=b.pattern%2===1?2.6:2.8}}
+ for(let a of S.bossAttacks){
+  if(a.type==='zone'){
+   a.age+=dt;
+   if(!a.resolved&&a.age>=a.warn){
+    a.resolved=true;
+    S.effects.push({type:'bossBlast',x:a.x,y:a.y,radius:a.radius,life:.42,max:.42});
+    particles(a.x,a.y,'#ff774d',35,1.5);
+    if(Math.hypot(S.px-a.x,S.py-a.y)<a.radius+12)bossHit('zone');
+   }
+  }else{
+   a.t+=dt;a.life-=dt;
+   // The orb steers towards the player, then commits to its path: moving sideways can dodge it.
+   if(a.t<1.12){let dx=S.px-a.x,dy=S.py-a.y,n=Math.hypot(dx,dy)||1;
+    a.vx=a.vx*.89+dx/n*a.speed*.11;a.vy=a.vy*.89+dy/n*a.speed*.11;
+    let norm=Math.hypot(a.vx,a.vy)||1;a.vx=a.vx/norm*a.speed;a.vy=a.vy/norm*a.speed;
+   }
+   a.trail.push({x:a.x,y:a.y});if(a.trail.length>10)a.trail.shift();
+   let oldX=a.x,oldY=a.y;a.x+=a.vx*dt;a.y+=a.vy*dt;
+   // Segment collision prevents the fast orb from tunnelling through the hero.
+   let ux=a.x-oldX,uy=a.y-oldY,len2=ux*ux+uy*uy||1;
+   let t=clamp(((S.px-oldX)*ux+(S.py-oldY)*uy)/len2,0,1);
+   if(Math.hypot(S.px-(oldX+ux*t),S.py-(oldY+uy*t))<a.radius+13){a.life=0;bossHit('orb')}
+  }
+  if(S.state!=='playing')return;
+ }
+ S.bossAttacks=S.bossAttacks.filter(a=>a.type==='zone'?a.age<a.life:a.life>0);
+}
+function finishBoss(){
+ if(!S.bossStage)return;
+ if(S.bosses.some(b=>b.hp>0))return;
+ let defeated=[...S.bosses];
+ S.bossClears++;S.bossStage=false;S.bosses=[];S.bossClearPending=false;
+ S.enemies=[];S.bossAttacks=[];S.projectiles=[];S.enemyShots=[];S.scheduled=[];
+ S.next=S.time+10;S.spawnCD=.45;
+ 
+ for(const b of defeated){S.effects.push({type:'fire',x:b.x,y:b.y,radius:180,life:.67,max:.67});particles(b.x,b.y,'#ffe58e',60,2.0);}playNote(720,.45,'triangle',.08);
+ toast('🏆 ボス撃破！ '+S.bossClears+'戦目！　通常ステージへ！');
+ updateBossHud();
+}
+function drawBoss(b){
+ let x=b.x,y=b.y,s=Math.sin(b.phase)*2,tail=Math.sin(b.phase*.8)*8,jaw=Math.sin(S.time*8)*2;
+ ellipse(x,y+38,60,16,'#000a');
+ circle(x-8,y+4,68,'#5cff7a10','#89ff9d35',2);
+ // tail
+ poly([[x+40,y+6+s],[x+72,y-8+tail+s],[x+104,y-16+tail+s],[x+126,y-10+tail+s],[x+109,y+4+tail+s],[x+82,y+10+tail+s],[x+54,y+14+s]],'#6da338','#365c1b',3);
+ poly([[x+77,y+2+tail+s],[x+100,y-21+tail+s],[x+112,y-7+tail+s]],'#f0d7a4','#82683b',2);
+ // hind leg
+ poly([[x+22,y+19+s],[x+44,y+18+s],[x+39,y+46+s],[x+22,y+48+s],[x+16,y+34+s]],'#d8b37b','#8e6f43',2.4);
+ poly([[x+25,y+46+s],[x+35,y+46+s],[x+43,y+59+s],[x+28,y+58+s]],'#d8b37b','#8e6f43',2.2);
+ // rear claw
+ poly([[x+27,y+57+s],[x+23,y+66+s],[x+30,y+61+s]],'#efe8de','#96908b',1.5);
+ poly([[x+34,y+57+s],[x+33,y+67+s],[x+38,y+61+s]],'#efe8de','#96908b',1.5);
+ poly([[x+41,y+56+s],[x+43,y+65+s],[x+47,y+58+s]],'#efe8de','#96908b',1.5);
+ // wing behind
+ poly([[x-5,y-8+s],[x+18,y-42+s],[x+52,y-58+s],[x+39,y-16+s],[x+18,y+12+s]],'#f3f0eb','#b7b1aa',2.4);
+ poly([[x+18,y-42+s],[x+26,y-5+s],[x+39,y-16+s]],'#d8d2cb','#a8a29b',1.8);
+ // body
+ poly([[x-41,y+10+s],[x-24,y-16+s],[x+14,y-24+s],[x+44,y-10+s],[x+48,y+12+s],[x+24,y+26+s],[x-8,y+30+s],[x-35,y+26+s]],b.flash>0?'#dfffe0':'#76ad3b','#365f1c',3.2);
+ // belly
+ poly([[x-14,y+4+s],[x+10,y-3+s],[x+28,y+2+s],[x+22,y+24+s],[x-2,y+26+s],[x-18,y+17+s]],'#e8c690','#9c7f50',2.2);
+ // back spikes
+ poly([[x-8,y-15+s],[x+0,y-30+s],[x+9,y-15+s]],'#f5f6f7','#8d9298',2);
+ poly([[x+8,y-17+s],[x+18,y-34+s],[x+27,y-16+s]],'#f5f6f7','#8d9298',2);
+ poly([[x+26,y-14+s],[x+37,y-28+s],[x+42,y-11+s]],'#f5f6f7','#8d9298',2);
+ // front leg
+ poly([[x-20,y+16+s],[x-1,y+15+s],[-4+x,y+41+s],[x-22,y+42+s],[x-27,y+27+s]],'#d8b37b','#8e6f43',2.4);
+ poly([[x-17,y+40+s],[x-6,y+40+s],[x-1,y+54+s],[x-15,y+55+s]],'#d8b37b','#8e6f43',2.2);
+ poly([[x-16,y+54+s],[x-20,y+63+s],[x-13,y+58+s]],'#efe8de','#96908b',1.5);
+ poly([[x-9,y+54+s],[x-9,y+64+s],[x-4,y+58+s]],'#efe8de','#96908b',1.5);
+ poly([[x-2,y+53+s],[x+2,y+61+s],[x+5,y+54+s]],'#efe8de','#96908b',1.5);
+ // neck
+ poly([[x-34,y+3+s],[x-50,y-3+s],[x-63,y-18+s],[x-45,y-22+s],[x-26,y-12+s],[x-18,y+1+s]],'#76ad3b','#365f1c',3);
+ poly([[x-33,y+3+s],[x-44,y-4+s],[x-40,y+11+s],[x-24,y+12+s]],'#e8c690','#9c7f50',2);
+ // head
+ poly([[x-44,y-22+s],[x-72,y-18+s],[x-94,y-7+s],[x-101,y+4+s],[x-89,y+16+s],[x-63,y+18+s],[x-44,y+8+s],[x-35,y-7+s]],b.flash>0?'#dfffe0':'#6fa53b','#365f1c',3.2);
+ // jaw lower
+ poly([[x-80,y+4+s],[x-100,y+8+s+jaw],[x-88,y+23+s+jaw],[x-62,y+19+s],[x-55,y+11+s]],'#d9b27d','#8f6a43',2.4);
+ // snout top
+ poly([[x-92,y-8+s],[x-106,y-4+s],[x-111,y+5+s],[x-101,y+4+s],[x-92,y+0+s]],'#6fa53b','#365f1c',2.4);
+ // horn and frill
+ poly([[x-66,y-22+s],[x-74,y-40+s],[x-54,y-28+s]],'#f2f3f5','#8f9399',2);
+ poly([[x-56,y-20+s],[x-61,y-36+s],[x-45,y-24+s]],'#f2f3f5','#8f9399',2);
+ poly([[x-49,y-16+s],[x-41,y-34+s],[x-33,y-16+s]],'#f2f3f5','#8f9399',2);
+ // eyes
+ circle(x-69,y-6+s,5,'#fff','#27401a',1.5);circle(x-70,y-5+s,2.3,'#22321d');
+ // nostril
+ circle(x-102,y+2+s,2.5,'#233019');
+ // mouth and tongue
+ poly([[x-89,y+10+s],[x-74,y+8+s],[x-63,y+11+s],[x-76,y+17+s+jaw]],'#521214');
+ poly([[x-83,y+12+s],[x-69,y+18+s+jaw],[x-78,y+28+s+jaw],[x-91,y+20+s+jaw]],'#d83030','#8d1313',1.5);
+ // teeth
+ poly([[x-90,y+7+s],[x-86,y+15+s],[x-81,y+7+s]],'#fffefb','#b7b4af',1.2);
+ poly([[x-80,y+8+s],[x-76,y+16+s],[x-71,y+8+s]],'#fffefb','#b7b4af',1.2);
+ poly([[x-71,y+9+s],[x-67,y+16+s],[x-62,y+10+s]],'#fffefb','#b7b4af',1.2);
+ poly([[x-93,y+10+s+jaw],[x-88,y+4+s+jaw],[x-84,y+11+s+jaw]],'#fffefb','#b7b4af',1.2);
+ poly([[x-83,y+12+s+jaw],[x-78,y+5+s+jaw],[x-74,y+12+s+jaw]],'#fffefb','#b7b4af',1.2);
+ // wing front / small forewing feel
+ poly([[x-6,y-6+s],[x+15,y-29+s],[x+42,y-36+s],[x+28,y-6+s],[x+12,y+7+s]],'#f1eee9','#bdb7af',2.2);
+ poly([[x+15,y-29+s],[x+17,y-8+s],[x+28,y-6+s]],'#d8d2cb','#a8a29b',1.7);
+ // slight aura
+ circle(x-10,y+6+s,74,null,'#84ff9f35',1.6);
+}
+function drawBossAttacks(){
+ for(let a of S.bossAttacks){
+  if(a.type==='zone'){
+   let f=clamp(a.age/a.warn,0,1);
+   if(!a.resolved){
+    ctx.save();ctx.globalCompositeOperation='lighter';
+    circle(a.x,a.y,a.radius,`rgba(255,40,40,${.09+.14*f})`,`rgba(255,120,35,${.5+.4*f})`,4+f*4);
+    circle(a.x,a.y,12+f*(a.radius-12),null,`rgba(255,220,111,${.8-f*.2})`,2);
+    // an X indicates the locked target position
+    ctx.lineWidth=4;ctx.strokeStyle='#ffeaa9';ctx.beginPath();ctx.moveTo(a.x-10,a.y-10);ctx.lineTo(a.x+10,a.y+10);ctx.moveTo(a.x+10,a.y-10);ctx.lineTo(a.x-10,a.y+10);ctx.stroke();ctx.restore();
+   }
+  }else{
+   ctx.save();ctx.globalCompositeOperation='lighter';
+   for(let i=0;i<a.trail.length;i++){let p=a.trail[i],r=(i+1)/a.trail.length*14;circle(p.x,p.y,r,'#b778ff55')}
+   circle(a.x,a.y,27,'#8d4aff33','#b35aff88',4);
+   circle(a.x,a.y,17,'#c879ff','#fff1ff',3);
+   circle(a.x-5,a.y-5,5,'#fff');ctx.restore();
+  }
+ }
+ for(let ef of S.effects.filter(e=>e.type==='bossBlast')){
+  let f=1-ef.life/ef.max;
+  circle(ef.x,ef.y,ef.radius*(.25+f),`rgba(255,95,32,${(1-f)*.19})`,`rgba(255,212,70,${1-f})`,16*(1-f)+2);
+ }
+}
+function drawEnemy(e){let x=e.x,y=e.y,phase=Math.sin(e.phase),c=e.flash>0?'#fff':null;ellipse(x,y+e.rad*.82,e.rad*1.05,e.rad*.37,'#0008');if(e.type==='slime'){ellipse(x,y+4,e.rad,e.rad*.9,c||'#8b80dc');circle(x-e.rad*.4,y-1,4,'#1a153a');circle(x+e.rad*.4,y-1,4,'#1a153a');circle(x-e.rad*.3,y-2,1.5,'#fff');circle(x+e.rad*.5,y-2,1.5,'#fff');poly([[x-9,y-15],[x-4,y-24],[x+1,y-14]],c||'#8b80dc');poly([[x+3,y-14],[x+9,y-23],[x+13,y-9]],c||'#8b80dc')}
+ else if(e.type==='bat'){let fl=8+phase*4;poly([[x,y],[x-17,y-fl],[x-25,y-4],[x-34,y-14],[x-29,y+10],[x-15,y+10],[x-6,y+16]],c||'#aa59b6','#52296c',2);poly([[x,y],[x+17,y-fl],[x+25,y-4],[x+34,y-14],[x+29,y+10],[x+15,y+10],[x+6,y+16]],c||'#aa59b6','#52296c',2);circle(x,y,13,c||'#6d3e8e');circle(x-5,y,2.9,'#ff7d8d');circle(x+5,y,2.9,'#ff7d8d')}
+ else if(e.type==='ranger'){
+   // 紫の砲台型モンスター。足場は固定、発射口は点滅。
+   let pulse=.5+.5*Math.sin(S.time*7+e.phase);
+   ellipse(x,y+12,23,9,'#100517aa');
+   poly([[x-18,y+15],[x-23,y-1],[x-13,y-21],[x+13,y-21],[x+23,y-1],[x+18,y+15]],c||'#61307e','#ff83db',3);
+   poly([[x-13,y-20],[x-22,y-33],[x-3,y-24]],'#a34ac2','#ffd2fb',1.5);
+   poly([[x+13,y-20],[x+22,y-33],[x+3,y-24]],'#a34ac2','#ffd2fb',1.5);
+   circle(x,y-4,12,'#2b0b39','#f768c9',2.8);
+   circle(x,y-4,6+pulse*2,'#ff277d','#fff1ff',2);
+   circle(x,y-4,2.5,'#fff');
+   ctx.save();ctx.font='bold 12px sans-serif';ctx.textAlign='center';ctx.fillStyle='#fff5ff';ctx.fillText('●',x,y+12);ctx.restore();
+ }
+ else if(e.type==='specter'){ctx.save();ctx.globalAlpha=.86;circle(x,y-7,17,c||'#75d0d3');poly([[x-17,y-5],[x+17,y-5],[x+18,y+16],[x+7,y+10],[x,y+18],[x-9,y+10],[x-18,y+17]],c||'#75d0d3');circle(x-6,y-6,3,'#123048');circle(x+6,y-6,3,'#123048');ctx.restore()}
+ else{poly([[x,y-26],[x+22,y-16],[x+20,y+17],[x,y+24],[x-21,y+16],[x-22,y-17]],c||'#b97c6a','#663e52',3);poly([[x-13,y-7],[x+13,y-7],[x+9,y+11],[x-9,y+11]],'#342a4b','#231a30',2);circle(x-4,y+1,2.5,'#ff575b');circle(x+4,y+1,2.5,'#ff575b');poly([[x-21,y-12],[x,y-31],[x+21,y-12]],c||'#d9bc85','#7a4d4d',2)}
+}
+function drawHero(){
+ let x=S.px,y=S.py,b=Math.sin(S.heroPhase)*1.5,sway=Math.sin(S.heroPhase*.55)*2;
+ ellipse(x,y+24,22,8,'#0009');
+ if(S.invuln>0){ctx.save();ctx.globalAlpha=.2+.18*Math.sin(S.time*28);circle(x,y+2,38,null,'#fff2ba',5);ctx.restore()}
+ // cape (behind body)
+ poly([[x-12,y-4+b],[x-28+sway,y+18+b],[x-11,y+29+b],[x+8,y+18+b],[x+4,y-1+b]],'#f4c44f','#d48d19',2.4);
+ // sword behind/right arm
+ ctx.save();ctx.translate(x+6,y-1+b);ctx.rotate(-0.72);
+ ctx.lineCap='round';
+ ctx.strokeStyle='#cfe9ff';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(36,-26);ctx.stroke();
+ ctx.strokeStyle='#7da4cf';ctx.lineWidth=2.2;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(36,-26);ctx.stroke();
+ ctx.strokeStyle='#6b4324';ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(-7,6);ctx.lineTo(4,-4);ctx.stroke();
+ ctx.strokeStyle='#f2c15a';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(-8,-1);ctx.lineTo(8,9);ctx.stroke();
+ ctx.restore();
+ // boots
+ poly([[x-14,y+30+b],[x-5,y+30+b],[x-1,y+42+b],[x-13,y+42+b]],'#2b3447','#101827',2);
+ poly([[x+3,y+30+b],[x+13,y+30+b],[x+16,y+42+b],[x+3,y+42+b]],'#2b3447','#101827',2);
+ // legs
+ poly([[x-10,y+12+b],[x-1,y+12+b],[x-4,y+30+b],[x-15,y+30+b]],'#74b957','#456d32',2);
+ poly([[x+2,y+12+b],[x+11,y+12+b],[x+16,y+30+b],[x+5,y+30+b]],'#74b957','#456d32',2);
+ // tunic / torso
+ poly([[x-18,y-5+b],[x+13,y-5+b],[x+10,y+18+b],[x-15,y+20+b]],'#2f63af','#163b73',2.7);
+ // yellow overcoat panels
+ poly([[x-18,y-5+b],[x-3,y+2+b],[x-8,y+28+b],[x-21,y+24+b]],'#f0c347','#d28d15',2.2);
+ poly([[x+2,y+0+b],[x+17,y+6+b],[x+12,y+28+b],[x-1,y+22+b]],'#f0c347','#d28d15',2.2);
+ // belt
+ ctx.fillStyle='#6d4025';ctx.fillRect(x-13,y+11+b,24,5);
+ ctx.fillStyle='#d7bf73';ctx.fillRect(x-2,y+11+b,5,5);
+ // satchel
+ ellipse(x-20,y+12+b,8,11,'#5f8a3d');circle(x-16,y+3+b,3,'#50742f');
+ // arms
+ ctx.strokeStyle='#f6d2ab';ctx.lineWidth=7;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x-11,y+1+b);ctx.lineTo(x-21,y+16+b);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(x+4,y+1+b);ctx.lineTo(x+17,y+12+b);ctx.stroke();
+ // head
+ circle(x,y-18+b,12,'#f6d2ab','#9d6b4b',1.5);
+ // hair
+ poly([[x-10,y-20+b],[x-3,y-30+b],[x+7,y-28+b],[x+10,y-16+b],[x+2,y-11+b],[x-9,y-12+b]],'#5c3524','#3a2116',1.5);
+ // bandana
+ poly([[x-13,y-25+b],[x+8,y-27+b],[x+12,y-18+b],[x-12,y-17+b]],'#f18928','#b94f1b',2);
+ poly([[x+7,y-24+b],[x+18+sway,y-31+b],[x+13+sway,y-18+b]],'#f18928','#b94f1b',2);
+ poly([[x+7,y-18+b],[x+20+sway,y-16+b],[x+10+sway,y-10+b]],'#f2a22e','#b94f1b',2);
+ // face
+ circle(x-4,y-18+b,1.6,'#1d1b2d');circle(x+3,y-18+b,1.6,'#1d1b2d');
+ ctx.strokeStyle='#8e5b49';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(x-2,y-13+b);ctx.quadraticCurveTo(x+2,y-10+b,x+5,y-12+b);ctx.stroke();
+ // aura
+ circle(x,y+4+b,29,'#f8fbff08','#68d2ff44',1.3);
+}
+function drawBackground(){ctx.fillStyle='#080f20';ctx.fillRect(0,0,S.w,S.h);let spacing=75,ox=((S.camX%spacing)+spacing)%spacing,oy=((S.camY%spacing)+spacing)%spacing;ctx.strokeStyle='#1b2c40';ctx.lineWidth=1;for(let x=-ox-S.w%spacing-90;x<S.w+90;x+=spacing){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,S.h);ctx.stroke()}for(let y=-oy-S.h%spacing-90;y<S.h+90;y+=spacing){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(S.w,y);ctx.stroke()}let tile=300;let startX=Math.floor((S.camX-S.w/2)/tile)-1,endX=Math.floor((S.camX+S.w/2)/tile)+1,startY=Math.floor((S.camY-S.h/2)/tile)-1,endY=Math.floor((S.camY+S.h/2)/tile)+1;for(let ix=startX;ix<=endX;ix++)for(let iy=startY;iy<=endY;iy++){let seed=Math.abs((ix*371+iy*827)^0x5aa3);let sx=ix*tile+((seed%97)-40),sy=iy*tile+(((seed*7)%99)-33);ctx.save();ctx.translate(sx,sy);ctx.rotate(seed%7);ctx.fillStyle='#2b3f5e66';ctx.fillRect(-3,-9,6,18);ctx.fillRect(-9,-3,18,6);ctx.restore();if(seed%4===0){circle(sx+76,sy+68,2,'#1d506a')}}
+}
+function fireEffect(e){let k=1-e.life/e.max,r=e.radius*(.40+k*.75);ctx.save();ctx.globalCompositeOperation='lighter';circle(e.x,e.y,r,null,`rgba(255,143,45,${(1-k)*.9})`,16*(1-k)+2);circle(e.x,e.y,r*.78,`rgba(255,61,28,${(1-k)*.14})`,null);for(let i=0;i<18;i++){let a=i*TAU/18+S.time*1.4;let x=e.x+Math.cos(a)*r,y=e.y+Math.sin(a)*r;circle(x,y,Math.max(2,15*(1-k)),`rgba(255,${Math.floor(110+k*120)},49,${1-k})`)}ctx.restore()}
+function lightningEffect(e){let k=e.life/e.max;ctx.save();ctx.globalCompositeOperation='lighter';let dx=e.toX-e.x,dy=e.toY-e.y;const sections=8,points=[[e.x,e.y]];for(let i=1;i<sections;i++){let t=i/sections,off=Math.sin(i*22.3+e.seed*100+S.time*14)*18*k;let norm=Math.hypot(dx,dy)||1;points.push([e.x+dx*t-dy/norm*off,e.y+dy*t+dx/norm*off])}points.push([e.toX,e.toY]);ctx.beginPath();ctx.moveTo(...points[0]);for(let p of points.slice(1))ctx.lineTo(...p);ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle=`rgba(130,84,255,${k*.9})`;ctx.lineWidth=19*k+4;ctx.stroke();ctx.strokeStyle=`rgba(179,248,255,${k})`;ctx.lineWidth=7*k+2;ctx.stroke();ctx.strokeStyle=`rgba(255,255,255,${k})`;ctx.lineWidth=2*k+1;ctx.stroke();ctx.restore()}
+function drawNewSkills(){
+ if(S.laser){for(const path of S.laser.paths){ctx.save();ctx.lineCap='round';ctx.lineJoin='round';ctx.globalCompositeOperation='lighter';for(const [width,color] of [[22,'#ffc60040'],[10,'#ffdf63aa'],[4,'#fffce0']]){ctx.beginPath();path.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.lineWidth=width;ctx.strokeStyle=color;ctx.stroke();}ctx.restore();}}
+ for(const e of S.enemies){if(e.frozenUntil>S.time){circle(e.x,e.y,e.rad+5,'#85edff55','#a5f6ff',3);}if(e.burnTicks>0){circle(e.x,e.y,e.rad+5,null,'#ff762b99',3);}}
+ for(const ef of S.effects.filter(e=>e.type==='iceburst')){let k=1-ef.life/ef.max;ctx.save();ctx.globalAlpha=1-k;circle(ef.x,ef.y,ef.radius*k,'#a5faff38','#c5f8ff',4);for(let i=0;i<12;i++){let a=i*TAU/12,r=ef.radius*k,x=ef.x+Math.cos(a)*r,y=ef.y+Math.sin(a)*r;poly([[x,y-14],[x+6,y],[x,y+14],[x-6,y]],'#a4f4ff','#fff',1);}ctx.restore();}
+
+ for(const g of S.gravity){ctx.save();ctx.translate(g.x,g.y);ctx.globalAlpha=Math.min(1,g.life*3);let grad=ctx.createRadialGradient(0,0,12,0,0,g.radius);grad.addColorStop(0,'#08000e');grad.addColorStop(.38,'#361264d9');grad.addColorStop(.75,'#8752ed66');grad.addColorStop(1,'#8752ed00');circle(0,0,g.radius,grad);circle(0,0,g.radius,null,'#ad88ff88',2);
+  for(let j=0;j<5;j++){ctx.beginPath();for(let k=0;k<40;k++){let r=12+k/39*g.radius*.85,a=j*TAU/5+k*.13-S.time*4;let x=Math.cos(a)*r,y=Math.sin(a)*r;if(k===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}ctx.strokeStyle=j%2?'#8c5cff':'#dbbaff';ctx.lineWidth=2;ctx.stroke();}circle(0,0,25,'#05000c','#e0aaff',3);ctx.restore();}
+ for(const w of S.wind){ctx.save();ctx.translate(w.x,w.y);ctx.globalAlpha=Math.min(1,w.life*4);circle(0,0,48,'#64ffbd24','#8fffd04d',2);for(let j=0;j<6;j++){let y=36-j*14,r=12+j*7;ctx.beginPath();ctx.ellipse(0,y,r,7+j*.8,0,S.time*12+j*.9,S.time*12+j*.9+TAU*.77);ctx.strokeStyle=j%2?'#65f7b9':'#e5fff2';ctx.lineWidth=3.5;ctx.stroke();}ctx.restore();}
+}
+function draw(){ctx.setTransform(S.dpr,0,0,S.dpr,0,0);ctx.clearRect(0,0,S.w,S.h);drawBackground();if(S.state==='menu'){let tt=performance.now()/1000;ctx.save();ctx.translate(S.w/2,S.h/2);for(let i=0;i<5;i++){let a=tt*.55+i*TAU/5;circle(Math.cos(a)*240,Math.sin(a)*145,19,`hsla(${170+i*34},90%,65%,.36)`)}ctx.restore();return}
+ ctx.save();ctx.translate(Math.round(S.w/2-S.camX)+rand(-S.shake,S.shake),Math.round(S.h/2-S.camY)+rand(-S.shake,S.shake));
+ for(let d of S.drops){circle(d.x,d.y+Math.sin(d.phase)*3,9,'#31ff9b','#dcffe6',2);circle(d.x-2,d.y-3,3,'#fff')}
+ for(let e of S.enemies){if(e.type==='boss')drawBoss(e);else drawEnemy(e);let w=e.type==='boss'?150:e.rad*1.7,y=e.type==='boss'?e.y-e.rad-39:e.y-e.rad-13,h=e.type==='boss'?10:4;ctx.fillStyle='#081322bb';ctx.fillRect(e.x-w/2,y,w,h);ctx.fillStyle=e.type==='boss'?'#ff8a5a':'#75f4ad';ctx.fillRect(e.x-w/2,y,Math.max(0,w*e.hp/e.max),h)}
+ drawBossAttacks();
+ drawNewSkills();
+ for(let ef of S.effects.filter(e=>e.type==='fire'))fireEffect(ef);
+ for(let p of S.projectiles){let color=p.type==='ice'?'#80e9ff':p.type==='windblade'?'#7dffc1':'#ffd45e';ctx.save();ctx.globalCompositeOperation='lighter';for(let i=0;i<p.trails.length;i++){let j=p.trails[i];circle(j.x,j.y,(i+1)/p.trails.length*(p.type==='ice'?7:5),color+'55')}circle(p.x,p.y,p.rad*2,color+'77');circle(p.x,p.y,p.rad,color);ctx.restore()}
+ // Enemy shots glow magenta/red, with a thick neon ring and long trail.
+ for(let p of S.enemyShots){
+   ctx.save();ctx.globalCompositeOperation='lighter';
+   for(let i=0;i<p.trail.length;i++){
+     let t=(i+1)/p.trail.length,q=p.trail[i];
+     circle(q.x,q.y,2+4*t,`rgba(255,28,119,${.13+.32*t})`);
+   }
+   circle(p.x,p.y,11.5,'#ff006038','#ff3a94aa',1.5);
+   circle(p.x,p.y,7.5,'#f70076a0','#ffa3e4',1.75);
+   circle(p.x,p.y,4.5,'#ff237c','#ffffff',1.35);
+   circle(p.x-1.5,p.y-1.5,1.9,'#ffffff');
+   ctx.restore();
+ }
+ for(let ef of S.effects.filter(e=>e.type==='arc'))lightningEffect(ef);
+ for(let ef of S.effects.filter(e=>e.type==='burst')){let k=1-ef.life/ef.max;circle(ef.x,ef.y,ef.radius*(.28+k),null,`rgba(255,212,94,${1-k})`,7*(1-k)+1)}
+ drawHero();if(S.barrierTime>0){circle(S.px,S.py,39,'#52ceff26','#81efff',4);circle(S.px,S.py,44,null,'#b8faff88',2);}for(let d of S.damageNumbers){ctx.save();ctx.globalAlpha=clamp(d.life/d.max,0,1);ctx.textAlign='center';ctx.font='1000 17px sans-serif';ctx.lineWidth=3;ctx.strokeStyle='#29172b';ctx.strokeText(d.text,d.x,d.y);ctx.fillStyle=d.color;ctx.fillText(d.text,d.x,d.y);ctx.restore()}for(let p of S.particles){ctx.save();ctx.globalAlpha=clamp(p.life,0,1);ctx.globalCompositeOperation='lighter';circle(p.x,p.y,p.rad,p.color);ctx.restore()}
+ for(let ef of S.effects.filter(e=>e.type==='kill')){let t=1-ef.life/ef.max;circle(ef.x,ef.y,t*28,null,`rgba(255,255,255,${1-t})`,2)}
+ ctx.restore();if(S.state==='playing'){ctx.save();ctx.fillStyle='#81ecff';ctx.font='900 12px sans-serif';ctx.textAlign='center';ctx.fillText((S.bossStage?'👹 ボス全体を撃破！ 攻撃は動いて回避！   •   ':'')+'クイズ正解 '+S.correct+'回  •  敵撃破 '+S.kills+'体',S.w/2,Math.max(99,S.h-25));ctx.restore()}}
+function frame(now){let dt=Math.min((now-S.last)/1000,.045);S.last=now;if(S.state==='playing')update(Math.max(0,dt));draw();requestAnimationFrame(frame)}
+requestAnimationFrame(frame);showMenu();
+// 動作確認用（プレイ時には表示されません）
+window.__survivorDebug={grade:()=>selectedGrade,gradeStats:()=>({grade:selectedGrade,kanji:GRADE_DATA[selectedGrade].kanji.length,bank:bank.length,types:Object.fromEntries(["on","kun","pair","compound"].map(t=>[t,bank.filter(q=>q.type===t).length]))}),bank:()=>bank.map(q=>({...q})),snapshot:()=>({state:S.state,time:S.time,hp:S.hp,kills:S.kills,correct:S.correct,wrong:S.wrong,completedQuizzes:S.completedQuizzes,rangerChance:rangerSpawnChance(),bossStage:S.bossStage,bossHits:S.bossHits,bossClears:S.bossClears,bossHp:bossHp(),bossMax:bossMax(),bossCount:S.bosses.filter(b=>b.hp>0).length,bossTotal:S.bosses.length,windCount:S.wind.length,gravityCount:S.gravity.length,elementCount:elementCount(),laserLife:S.laser?.life||0,laserPaths:S.laser?.paths.length||0,barrierTime:S.barrierTime,cooldowns:Object.fromEntries(Object.keys(BASE_CD).map(k=>[k,S[k+'CD']])),bossAttackCount:S.bossAttacks.length,enemyCount:S.enemies.length,rangerCount:S.enemies.filter(e=>e.type==='ranger').length,enemyShotCount:S.enemyShots.length,hpMultiplier:enemyHpMultiplier(),wavePressure:wavePressure(),levels:{...S.levels},enemyHp:enemyHp(),baseDamage:baseDamage()}),question:()=>S.quiz,quizTimer:()=>({limit:S.quizLimit,deadline:S.quizDeadline,remaining:Math.max(0,(S.quizDeadline-performance.now())/1000)}),forceQuizTimeout:()=>{if(S.state==='quiz'){S.quizDeadline=performance.now()-1;tickQuizTimer();}},quizSamples:(n=100)=>Array.from({length:n},()=>makeQuiz()),enemyCount:()=>S.enemies.length,enemySamples:()=>S.enemies.slice(0,5).map(e=>({hp:e.hp,max:e.max,type:e.type,x:e.x,y:e.y})),rangerSamples:()=>S.enemies.filter(e=>e.type==='ranger').slice(0,10).map(e=>({x:e.x,y:e.y,fireCD:e.fireCD})),enemyShotSamples:()=>S.enemyShots.slice(0,8).map(p=>({x:p.x,y:p.y,vx:p.vx,vy:p.vy})),forceRanger:()=>{if(S.state==='playing'&&!S.bossStage){let e={x:S.px+230,y:S.py-75,hp:enemyHp(),max:enemyHp(),speed:0,rad:22,type:'ranger',phase:0,slow:0,flash:0,contact:0,hitsTaken:0,fireCD:.1};S.enemies.push(e);return {x:e.x,y:e.y}}},triggerFire:()=>{if(S.state==='playing'){if(level('fire')||learn('fire'))castFire()}},triggerIce:()=>{if(S.state==='playing'){if(level('ice')||learn('ice'))castIce()}},triggerLightning:()=>{if(S.state==='playing'){if(level('lightning')||learn('lightning'))castLightning()}},advanceTime:(sec=1)=>{if(S.state==='playing'){S.time=Math.min(S.next-.05,S.time+sec)}},giveSkill:(id)=>{if(S.state==='playing'){return learn(id)}},skipToQuiz:()=>{if(S.state==='playing'){S.time=S.next;showQuiz()}},setHp:v=>{S.hp=v},forceOver:()=>{if(S.state==='playing'){S.hp=0;over()}},spawnTest:(n=10)=>{for(let i=0;i<n;i++)spawnEnemy(true)},forceBoss:()=>{if(S.state==='playing'&&!S.bossStage)beginBoss()},setBossHp:(v,i=0)=>{if(S.bosses[i])S.bosses[i].hp=v},bossAttack:(type,i=0)=>{const b=S.bosses[i];if(b&&b.hp>0){b.pattern=type==='orb'?1:0;castBossAttack(b)}},setPosition:(x,y)=>{S.px=x;S.py=y},skipBoss:()=>{if(S.bossStage){for(const b of S.bosses)b.hp=0;S.bossClearPending=true;finishBoss()}},simulateTime:(seconds)=>{let steps=Math.ceil(seconds/.04);for(let i=0;i<steps;i++){if(S.state!=='playing')break;update(.04)}},correctNextQuiz:()=>{if(S.state==='playing'&&!S.bossStage){showQuiz();answer(S.quiz.answer);showSkills();let first=panel.querySelector('[data-skill]');if(first)first.click()}}};
+})();
+</script></body></html>

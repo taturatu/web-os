@@ -1,0 +1,96 @@
+# Web OS proxy origin — Cloudflare Pages headers.
+# Deployed as _headers on the web-os-proxy project ONLY (the deploy
+# script copies this file over the shell's _headers in dist-proxy).
+#
+# COOP: same-origin on /linux-host(.html) ONLY (2026-12-05): the
+# shells are already cross-origin isolated (COOP same-origin + COEP
+# credentialless, kept for v86). With its own COOP + COEP the linux
+# host document can be cross-origin isolated, which is what lets
+# the unkernel SDK start SMP CPU workers (SharedArrayBuffer) for
+# the Linux app's multicore mode. Measured 2026-12-05: COOP + COEP
+# alone are NOT enough for an embedded document — the embedding
+# shell must also delegate via the iframe's
+# allow="cross-origin-isolated" (LinuxApp.tsx does); without it
+# the host's crossOriginIsolated stays false and the host falls
+# back to the single-core inline boot. The host page uses no
+# opener and opens no popups, so COOP costs it nothing.
+# proxy-host deliberately gets NO COOP (see its note below).
+#
+# Security headers (2026-12-15, encryption full audit): nosniff /
+# Referrer-Policy / CSP now match the shells'. The CSP differs in
+# exactly one directive: frame-ancestors names the shells' origin
+# family (https://*.pages.dev) instead of 'self' — this origin
+# exists precisely to be iframed BY the shells cross-origin, so the
+# shells' 'self' would break the proxy host outright. object-src /
+# base-uri are the shells' values unchanged. Proxied documents are
+# served by the service worker with their own headers and are not
+# affected by these rules.
+#
+# CORP: cross-origin on everything, plus COEP: credentialless on
+# the host document itself — together these let the shell (COEP:
+# credentialless) embed this origin's host page WITHOUT the
+# credentialless iframe attribute (measured 2026-11-27: CORP alone
+# fails with ERR_BLOCKED_BY_RESPONSE /
+# coep-frame-resource-needs-coep-header). The attribute would make
+# the frame's storage ephemeral and break service-worker
+# registration, which the proxy depends on. No COOP here: the host
+# page needs no opener isolation, and proxied documents are served
+# by the service worker, not by these rules.
+/*
+  Cross-Origin-Resource-Policy: cross-origin
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: object-src 'none'; base-uri 'none'; frame-ancestors https://*.pages.dev
+
+/
+  Cache-Control: no-cache
+  Cross-Origin-Embedder-Policy: credentialless
+
+/index.html
+  Cache-Control: no-cache
+  Cross-Origin-Embedder-Policy: credentialless
+
+/proxy-host.html
+  Cache-Control: no-cache
+  Cross-Origin-Embedder-Policy: credentialless
+
+/linux-host.html
+  Cache-Control: no-cache
+  Cross-Origin-Embedder-Policy: credentialless
+  Cross-Origin-Opener-Policy: same-origin
+
+/linux-host
+  Cache-Control: no-cache
+  Cross-Origin-Embedder-Policy: credentialless
+  Cross-Origin-Opener-Policy: same-origin
+
+# unkernel runtime assets (Linux host page only): the kernel Wasm,
+# the distro manifest and the split distro image parts. Day-long
+# caching like /images/* on the shells — the parts are content from
+# a pinned SDK release, replaced wholesale on a version bump, and
+# the host page always fetches distros.json with no-store.
+/linux/*
+  Cache-Control: public, max-age=86400
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/sw.js
+  Service-Worker-Allowed: /
+  Cache-Control: no-cache
+
+/uv/*
+  Service-Worker-Allowed: /
+  Cache-Control: no-cache
+
+/epoxy/*
+  Cache-Control: no-cache
+
+/libcurl/*
+  Cache-Control: no-cache
+
+/baremux/*
+  Cache-Control: no-cache
+
+/relay/*
+  Cache-Control: no-cache
