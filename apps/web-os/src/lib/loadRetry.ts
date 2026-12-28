@@ -120,9 +120,15 @@ function pokeServiceWorkerUpdate(): void {
  * Run `fn` until it resolves with a value `isValid` accepts, up to
  * MAX_ATTEMPTS times with backoff. Rejects with the last error (or
  * a synthetic one when every attempt resolved-but-invalid).
+ *
+ * `attempt` (1-based) is handed to `fn` so loaders whose URL is
+ * under their own control can cache-bust retries (app-load-retry2,
+ * 2026-12-28: the browser's module map remembers a failed import URL
+ * for the life of the document, so re-importing the same URL is an
+ * instant failure with no network).
  */
 export async function retryLoad<T>(
-  fn: () => Promise<T>,
+  fn: (attempt: number) => Promise<T>,
   isValid: (value: T) => boolean,
 ): Promise<T> {
   beginManagedChunkLoad();
@@ -130,7 +136,7 @@ export async function retryLoad<T>(
   try {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
-        const value = await fn();
+        const value = await fn(attempt);
         if (isValid(value)) return value;
         // Resolved but unusable — the swallowed chunk-error shape
         // (module undefined / export missing). Counts as a failure.

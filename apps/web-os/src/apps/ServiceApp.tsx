@@ -13,17 +13,25 @@
  *    which app is on its way.
  *  - If the implementation chunk has not arrived after 15 s, the
  *    fallback additionally shows a slow-load note and a working
- *    reload button (a full page reload picks up fresh assets —
- *    the same recovery the per-app error boundary offers when a
- *    lazy chunk fails outright). Previously the spinner could sit
+ *    reload button (a full page reload picks up fresh assets — the
+ *    same recovery the per-app error boundary offers when a lazy
+ *    chunk fails outright). Previously the spinner could sit
  *    forever with no way out short of closing the window.
+ *
+ * The load goes through LazyRetryApp (app-load-retry2, 2026-12-28)
+ * instead of React.lazy: a failed chunk load used to be cached on
+ * the module-level lazy object forever, so reopening the service
+ * kept failing until a full page reload. The failure panel offers
+ * 再試行 (a fresh managed load, no page reload needed) as well as
+ * ページを再読み込み.
  */
-import { Suspense, lazy, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import LazyRetryApp from "../components/LazyRetryApp";
 import { t } from "../lib/i18n";
 import AppIcon from "../components/AppIcon";
 import type { ServiceDef } from "./services";
 
-const ServiceMain = lazy(() => import("./ServiceMain"));
+const loadServiceMain = () => import("./ServiceMain");
 
 /** Seconds without the ServiceMain chunk before the slow-load help appears. */
 const SLOW_LOAD_MS = 15_000;
@@ -72,8 +80,13 @@ function ServiceLoadingFallback({ service }: { service: ServiceDef }) {
 
 export default function ServiceApp({ service }: { service: ServiceDef }) {
   return (
-    <Suspense fallback={<ServiceLoadingFallback service={service} />}>
-      <ServiceMain service={service} />
-    </Suspense>
+    <LazyRetryApp
+      load={loadServiceMain}
+      exportName="default"
+      componentProps={{ service }}
+      label="service-app-load"
+      errorClassName="bg-slate-900 text-slate-200"
+      fallback={<ServiceLoadingFallback service={service} />}
+    />
   );
 }

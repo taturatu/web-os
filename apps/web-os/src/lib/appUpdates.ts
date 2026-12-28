@@ -244,6 +244,34 @@ function manifestForAppVersion(appId: string, version: string): AppManifest | nu
  * every open. A pin whose file still loads is untouched — the
  * fallback only fires on failure.
  */
+/* Cache-busted pack imports (app-load-retry2, 2026-12-28).
+ *
+ * The browser's ES module map remembers a failed dynamic import
+ * URL for the life of the document: once `import("/assets/pack-x.js")`
+ * rejects (404, transient network error, a bad body parsed once, a
+ * 503 while the chunk key was missing), every later import of that
+ * SAME URL rejects instantly without touching the network — so both
+ * retryLoad's re-attempts and closing/reopening the app could never
+ * heal it. After a pack file has failed once, every later import of
+ * it appends a unique `?retry=<n>` query: a URL the module map has
+ * never seen, which reaches the network (or the SW cache — its
+ * shell-cache match uses ignoreSearch, so a copy cached under the
+ * plain URL still answers, and a copy cached under a retry query is
+ * found by the plain request too).
+ *
+ * The first attempt of a healthy file stays the plain URL, so the
+ * happy path is unchanged (same request, same cache entry). */
+const failedPackFiles = new Set<string>();
+let packImportSeq = 0;
+
+function packImportUrl(file: string, attempt: number): string {
+  const base = `/${file}`;
+  if (attempt <= 1 && !failedPackFiles.has(base)) return base;
+  const sep = base.includes("?") ? "&" : "?";
+  packImportSeq += 1;
+  return `${base}${sep}retry=${packImportSeq}`;
+}
+
 export function loadDynamicComponent(appId: string, version: string): Promise<ComponentType> {
   const key = `${appId}@${version}`;
   const cached = componentCache.get(key);
@@ -254,7 +282,7 @@ export function loadDynamicComponent(appId: string, version: string): Promise<Co
   // (uncached chunk + network flap) retries in place with backoff
   // instead of failing the open outright. The inner body already
   // throws on a missing export, so any resolution is a success.
-  const promise = retryLoad(async () => {
+  const promise = retryLoad(async (attempt) => {
     if (!dyn) throw new Error(`not a dynamic app: ${appId}`);
     const candidates: { file: string; version: string }[] = [];
     const manifest = manifestForAppVersion(appId, version);
@@ -268,8 +296,10 @@ export function loadDynamicComponent(appId: string, version: string): Promise<Co
     }
     let lastErr: unknown = null;
     for (const cand of candidates) {
+      const base = `/${cand.file}`;
+      const url = packImportUrl(cand.file, attempt);
       try {
-        const mod = (await import(/* @vite-ignore */ `/${cand.file}`)) as Record<string, unknown>;
+        const mod = (await import(/* @vite-ignore */ url)) as Record<string, unknown>;
         const comp = mod[dyn.exportName] as ComponentType | undefined;
         if (comp) {
           if (cand.version !== version) {
@@ -283,6 +313,10 @@ export function loadDynamicComponent(appId: string, version: string): Promise<Co
         }
         lastErr = new Error(`export ${dyn.exportName} missing in ${cand.file}`);
       } catch (err) {
+        // This URL's failure is now cached in the module map: all
+        // later attempts in this session go through a fresh
+        // cache-busted URL (packImportUrl above).
+        failedPackFiles.add(base);
         lastErr = err;
       }
     }
