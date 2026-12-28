@@ -3,6 +3,7 @@ import {
   getSettings,
   isShellTheme,
   setShellTheme,
+  shareWallpaperById,
   updateSettings,
   WALLPAPERS,
   type OsSettings,
@@ -72,6 +73,7 @@ export function parseThemePack(text: string): ThemePack | null {
       typeof raw.wallpaperId === "string" &&
       (WALLPAPERS.some((w) => w.id === raw.wallpaperId) ||
         exclusiveWallpaperById(raw.wallpaperId) !== null ||
+        shareWallpaperById(raw.wallpaperId) !== null ||
         isLiveWallpaperId(raw.wallpaperId))
         ? raw.wallpaperId
         : WALLPAPERS[0].id;

@@ -1,5 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import qrcode from "qrcode-generator";
+import { markShareIssued } from "../lib/shareRewards";
+import { t } from "../lib/i18n";
 
 /**
  * Minimal QR renderer (Wave 12): draws `text` as a QR code on a
@@ -8,9 +10,24 @@ import qrcode from "qrcode-generator";
  * lib/fileLink's fileLinkQrInfo) and explain + offer the
  * alternative when the text cannot fit; if encoding still
  * fails here, the canvas simply stays blank.
+ *
+ * 2026-12-28: optional `invite` mode — renders a small
+ * "リンクをコピー（共有特典つき）" button under the QR. Copying an
+ * invite link from here issues a share and unlocks the limited
+ * share-reward wallpapers (lib/shareRewards).
  */
-export default function QrView({ text, size = 176 }: { text: string; size?: number }) {
+export default function QrView({
+  text,
+  size = 176,
+  invite = false,
+}: {
+  text: string;
+  size?: number;
+  invite?: boolean;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [copied, setCopied] = useState(false);
+
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
@@ -41,7 +58,8 @@ export default function QrView({ text, size = 176 }: { text: string; size?: numb
       /* overflow: leave the canvas blank; the caller explains */
     }
   }, [text, size]);
-  return (
+
+  const canvas = (
     <canvas
       ref={ref}
       style={{ width: size, height: size }}
@@ -49,5 +67,31 @@ export default function QrView({ text, size = 176 }: { text: string; size?: numb
       aria-label="QRコード"
       className="rounded-lg bg-white p-1 ring-1 ring-black/10"
     />
+  );
+
+  if (!invite) return canvas;
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      /* clipboard unavailable: the QR still works */
+    }
+    markShareIssued();
+  };
+
+  return (
+    <div className="flex flex-col items-center gap-1.5">
+      {canvas}
+      <button
+        type="button"
+        onClick={() => void copy()}
+        className="rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-sky-500"
+      >
+        {copied ? t("コピーしました") : t("リンクをコピー（共有特典つき）")}
+      </button>
+    </div>
   );
 }

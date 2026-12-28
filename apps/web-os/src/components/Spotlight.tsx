@@ -7,7 +7,17 @@ import { setPendingStoreQuery } from "../lib/storeIntent";
 import { requestBrowserOpen } from "../lib/browserIntent";
 import { applyMode, useModes, type ModeAppLaunch } from "../lib/modes";
 import { openModesPanel } from "./ModesPanel";
-import { SHELL_THEMES, getSettings, setShellTheme, updateSettings } from "../lib/settings";
+import {
+  SHELL_THEMES,
+  SHARE_WALLPAPERS,
+  WALLPAPERS,
+  getSettings,
+  setShellTheme,
+  updateSettings,
+} from "../lib/settings";
+import { LIVE_WALLPAPERS } from "../lib/liveWallpaper";
+import { OS_SKINS, applyOsSkin, findOsSkin } from "../lib/osSkins";
+import { getShareRewardState } from "../lib/shareRewards";
 import { lockNow } from "../lib/users";
 import { addScheduled, startNotificationScheduler } from "../lib/notifySchedule";
 import { postNotification } from "../lib/notify";
@@ -247,7 +257,7 @@ export default function Spotlight({ onClose }: { onClose: () => void }) {
       const lower = body.toLowerCase();
       const word = lower.split(/\s+/)[0] ?? "";
       const arg = body.slice(word.length).trim();
-      const COMMANDS = ["theme", "timer", "lock", "translate", "open"] as const;
+      const COMMANDS = ["theme", "skin", "wallpaper", "timer", "lock", "translate", "open"] as const;
 
       if (!COMMANDS.some((c) => word === c)) {
         // Still typing the command name (or an unknown one): offer
@@ -281,6 +291,49 @@ export default function Spotlight({ onClose }: { onClose: () => void }) {
         for (const th of matches) {
           pushCmd(`cmd:theme:${th.id}`, `> theme ${th.name}`, t("テーマを「{name}」に切り替える", { name: th.name }), () => {
             setShellTheme(th.id);
+            onClose();
+          });
+        }
+      } else if (word === "skin") {
+        const needle = arg.toLowerCase();
+        const matches = OS_SKINS.filter(
+          (s) =>
+            !needle ||
+            s.id.toLowerCase().includes(needle) ||
+            s.name.toLowerCase().includes(needle) ||
+            s.tagline.toLowerCase().includes(needle),
+        );
+        if (matches.length === 0) {
+          pushCmd("cmd:skin:none", "> skin", t("OSスキン一覧を表示"), () => setQuery("> skin "));
+        }
+        for (const skin of matches) {
+          pushCmd(`cmd:skin:${skin.id}`, `> skin ${skin.name}`, t("OSスキンを「{name}」に切り替える", { name: skin.name }), () => {
+            applyOsSkin(skin.id);
+            onClose();
+          });
+        }
+      } else if (word === "wallpaper") {
+        const needle = arg.toLowerCase();
+        const shareUnlocked = (() => {
+          const st = getShareRewardState();
+          return st.creator || st.visitor;
+        })();
+        const pool = [
+          ...WALLPAPERS.map((w) => ({ id: w.id, name: w.name, live: false })),
+          ...LIVE_WALLPAPERS.map((w) => ({ id: w.id, name: t(w.name), live: true })),
+          ...(shareUnlocked
+            ? SHARE_WALLPAPERS.map((w) => ({ id: w.id, name: w.name, live: false }))
+            : []),
+        ];
+        const matches = pool.filter(
+          (w) => !needle || w.id.toLowerCase().includes(needle) || w.name.toLowerCase().includes(needle),
+        );
+        if (matches.length === 0) {
+          pushCmd("cmd:wallpaper:none", "> wallpaper", t("壁紙一覧を表示"), () => setQuery("> wallpaper "));
+        }
+        for (const w of matches) {
+          pushCmd(`cmd:wallpaper:${w.id}`, `> wallpaper ${w.name}`, w.live ? t("ライブ壁紙に切り替える") : t("壁紙を「{name}」に切り替える", { name: w.name }), () => {
+            updateSettings({ wallpaperId: w.id });
             onClose();
           });
         }
@@ -499,6 +552,67 @@ export default function Spotlight({ onClose }: { onClose: () => void }) {
             run: () => {
               requestSelectVFile(entry.id);
               openAppById("vfiles");
+            },
+          });
+        }
+      }
+      // 4.7) Theme / OS skin / wallpaper quick actions (2026-12-28).
+      const themeAsk = "テーマ".includes(q) || "theme".startsWith(ql) || ql === "theme";
+      for (const th of SHELL_THEMES) {
+        if (themeAsk || th.id.toLowerCase().includes(ql) || th.name.toLowerCase().includes(ql)) {
+          out.push({
+            kind: "action",
+            key: `theme:${th.id}`,
+            label: `${t("テーマ")}：${th.name}`,
+            detail: t("テーマを「{name}」に切り替える", { name: th.name }),
+            run: () => {
+              setShellTheme(th.id);
+              onClose();
+            },
+          });
+        }
+      }
+      const skinAsk = "スキン".includes(q) || "skin".startsWith(ql) || ql === "skin";
+      for (const skin of OS_SKINS) {
+        if (
+          skinAsk ||
+          skin.id.toLowerCase().includes(ql) ||
+          skin.name.toLowerCase().includes(ql) ||
+          findOsSkin(q)?.id === skin.id
+        ) {
+          out.push({
+            kind: "action",
+            key: `skin:${skin.id}`,
+            label: `${t("OSスキン")}：${t(skin.name)}`,
+            detail: t(skin.description),
+            run: () => {
+              applyOsSkin(skin.id);
+              onClose();
+            },
+          });
+        }
+      }
+      const wpAsk =
+        "壁紙".includes(q) || "背景".includes(q) || "wallpaper".startsWith(ql) || ql === "wp";
+      const shareState = getShareRewardState();
+      const shareUnlocked = shareState.creator || shareState.visitor;
+      const wpPool = [
+        ...WALLPAPERS.map((w) => ({ id: w.id, name: w.name, live: false })),
+        ...LIVE_WALLPAPERS.map((w) => ({ id: w.id, name: t(w.name), live: true })),
+        ...(shareUnlocked
+          ? SHARE_WALLPAPERS.map((w) => ({ id: w.id, name: w.name, live: false }))
+          : []),
+      ];
+      for (const w of wpPool) {
+        if (wpAsk || w.name.toLowerCase().includes(ql) || w.id.toLowerCase() === ql) {
+          out.push({
+            kind: "action",
+            key: `wallpaper:${w.id}`,
+            label: `${t("壁紙")}：${w.name}`,
+            detail: w.live ? t("ライブ壁紙に切り替える") : t("壁紙を「{name}」に切り替える", { name: w.name }),
+            run: () => {
+              updateSettings({ wallpaperId: w.id });
+              onClose();
             },
           });
         }
@@ -765,7 +879,7 @@ export default function Spotlight({ onClose }: { onClose: () => void }) {
         </div>
         <div className="border-t border-white/10 px-4 py-2 text-[11px] text-slate-400">
           {query.trim().startsWith(">")
-            ? t("コマンドモード：theme / timer / lock / translate / open")
+            ? t("コマンドモード：theme / skin / wallpaper / timer / lock / translate / open")
             : t("↑↓で選択、Enterで実行、Escで閉じる")}
         </div>
       </div>

@@ -7,6 +7,9 @@ import {
 } from "../lib/share";
 import { t } from "../lib/i18n";
 import { LucideGlyph, NamedIcon } from "./AppIcon";
+import QrView from "./QrView";
+import { getSettings, shellThemeOf } from "../lib/settings";
+import { issueInviteLink, markShareIssued } from "../lib/shareRewards";
 import "../lib/i18n/wave8";
 
 /**
@@ -27,6 +30,8 @@ export default function ShareSheet({
 }) {
   const [busy, setBusy] = useState<ShareTargetId | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [inviteLink, setInviteLink] = useState<string | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
   const targets = shareTargets(content);
   const closeRef = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -68,6 +73,9 @@ export default function ShareSheet({
     setStatus(null);
     try {
       await runShareTarget(id, content);
+      // Sharing content counts as issuing a share (2026-12-28): grants
+      // the share reward (limited wallpapers, lib/shareRewards).
+      markShareIssued();
       onClose();
     } catch (e) {
       // A dismissed native share sheet is a cancel, not an error.
@@ -147,6 +155,46 @@ export default function ShareSheet({
             {status}
           </p>
         )}
+        {/* Invite link & share reward (2026-12-28): issuing the link
+            unlocks the limited share-reward wallpapers everywhere. */}
+        <div className="mt-3 border-t border-slate-200 pt-3 dark:border-slate-700">
+          <button
+            type="button"
+            className="flex w-full items-center gap-2 rounded-xl bg-emerald-600 px-3 py-2.5 text-left text-sm font-semibold text-white transition hover:bg-emerald-500"
+            onClick={async () => {
+              const link = inviteLink ?? issueInviteLink({ theme: shellThemeOf(getSettings()) });
+              setInviteLink(link);
+              try {
+                await navigator.clipboard.writeText(link);
+                setInviteCopied(true);
+                window.setTimeout(() => setInviteCopied(false), 1800);
+              } catch {
+                /* clipboard unavailable: the link field stays selectable */
+              }
+            }}
+          >
+            <LucideGlyph name="share-2" size={16} />
+            <span className="flex-1">
+              {inviteCopied
+                ? t("招待リンクをコピーしました（限定壁紙を解放！）")
+                : inviteLink
+                  ? t("招待リンクをもう一度コピー")
+                  : t("招待リンクを共有（限定壁紙が解放されます）")}
+            </span>
+          </button>
+          {inviteLink && (
+            <div className="mt-2 flex items-center gap-2">
+              <QrView text={inviteLink} size={112} invite />
+              <input
+                readOnly
+                value={inviteLink}
+                onFocus={(e) => e.currentTarget.select()}
+                aria-label={t("招待リンク")}
+                className="min-w-0 flex-1 rounded-lg bg-slate-100 px-2 py-1.5 font-mono text-[10px] text-slate-600 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700"
+              />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

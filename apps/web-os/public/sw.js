@@ -1845,6 +1845,21 @@ self.addEventListener("install", (event) => {
       } catch {
         /* offline install — runtime caching will fill in later */
       }
+      // PWA shell extras (2026-12-28): pre-cache the manifest and
+      // icons so the installed app still has its identity offline.
+      // Best-effort and limited to same-origin static paths — the
+      // /service/ proxy traffic is untouched.
+      try {
+        const cache = await caches.open(SHELL_CACHE);
+        for (const p of ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"]) {
+          const req = new Request(self.location.origin + p);
+          if (await cache.match(req, { ignoreSearch: true })) continue;
+          const r = await fetch(req);
+          if (r && r.status === 200) await cache.put(req, r.clone());
+        }
+      } catch {
+        /* offline install or quota — runtime caching fills in later */
+      }
     })(),
   );
 });

@@ -17,6 +17,8 @@ import { initAppUpdates } from "./lib/appUpdates";
 import { initUpdatePrompt } from "./lib/updatePrompt";
 import { runSafeModeCleanupIfRequested } from "./lib/safeMode";
 import { captureDeepLink } from "./lib/deepLink";
+import { captureShareRef } from "./lib/shareRewards";
+import { captureRoomFromUrl } from "./lib/roomSync";
 
 // Build marker (also forces a fresh bundle hash when a Pages asset-store
 // entry has to be superseded): 2026-11-26 whatsnew-window-offline1
@@ -43,6 +45,9 @@ void (async () => {
   // acted on even earlier — lib/users reads it at module init to
   // start the guest session.)
   captureDeepLink();
+  // Share-reward invite (?ref=...) and room code (?room=...) capture.
+  captureShareRef();
+  captureRoomFromUrl();
 
   initCloudSync();
   initSwUpdates();

@@ -4,6 +4,16 @@ import { StatsLine, beep, useGameStats, useLocal } from "./packs/shared";
 import { t as tr } from "../lib/i18n";
 import "./i18n/OthelloApp";
 import { I18nText } from "../components/I18nText";
+import {
+  buildRoomSnapshotUrl,
+  buildRoomUrl,
+  getRoomCode,
+  randomRoomCode,
+  setRoomCode,
+  takeRoomSnapshotFromHash,
+  useRoomChannel,
+} from "../lib/roomSync";
+import { markShareIssued } from "../lib/shareRewards";
 // 0 empty, 1 black, 2 white
 type Cell = 0 | 1 | 2;
 const DIRS = [-9, -8, -7, -1, 1, 7, 8, 9];
@@ -133,10 +143,22 @@ const CPU_LEVELS = [
   { id: "hard", label: tr("つよい") },
 ] as const;
 
+interface RoomMsg {
+  type: "move" | "reset" | "state" | "sync";
+  idx?: number;
+  player?: Cell;
+  board?: Cell[];
+  turn?: Cell;
+  log?: string[];
+  lastIdx?: number | null;
+}
+
 export default function OthelloApp() {
   const [cpuLevel, setCpuLevel] = useLocal<string>("webos.othello.cpu.v1", "normal");
   const [sound, setSound] = useLocal<boolean>("webos.othello.sound.v1", true);
   const [playerColor, setPlayerColor] = useState<Cell>(1);
+  const [room, setRoom] = useState<string | null>(() => getRoomCode());
+  const [roomCopied, setRoomCopied] = useState(false);
   const cpuColor: Cell = playerColor === 1 ? 2 : 1;
   const [board, setBoard] = useState<Cell[]>(initialBoard);
   const [turn, setTurn] = useState<Cell>(1);
@@ -169,8 +191,137 @@ export default function OthelloApp() {
 
   const yourTurnMsg = () => (playerColor === 1 ? tr("あなたの番（黒）") : tr("あなたの番（白）"));
 
+  // ---- Realtime room battle (2026-12-28) ---------------------------
+  // Same-browser tabs talk over BroadcastChannel; another device can
+  // carry the board across through the shared room URL's #rstate=
+  // snapshot (lib/roomSync). In room mode the opponent is the other
+  // player, so the CPU effect below is skipped.
+  const boardRef = useRef(board);
+  boardRef.current = board;
+  const turnRef = useRef(turn);
+  turnRef.current = turn;
+  const logRef = useRef(log);
+  logRef.current = log;
+  const lastIdxRef = useRef(lastIdx);
+  lastIdxRef.current = lastIdx;
+  const sendRef = useRef<(msg: RoomMsg) => void>(() => {});
+  const roomRef = useRef<string | null>(room);
+  roomRef.current = room;
+
+  const { send, peers } = useRoomChannel<RoomMsg>(room, (msg) => {
+    if (!room || !msg || typeof msg !== "object") return;
+    if (msg.type === "sync") {
+      sendRef.current({
+        type: "state",
+        board: boardRef.current,
+        turn: turnRef.current,
+        log: logRef.current,
+        lastIdx: lastIdxRef.current,
+      });
+      return;
+    }
+    if (msg.type === "reset") {
+      setBoard(initialBoard());
+      setTurn(1);
+      setLog([]);
+      setHistory([]);
+      setLastIdx(null);
+      setHintIdx(null);
+      setHoverIdx(null);
+      setMessage(playerColor === 1 ? tr("あなたの番（黒）") : tr("相手の番…"));
+      return;
+    }
+    if (msg.type === "state") {
+      if (Array.isArray(msg.board) && msg.board.length === 64) {
+        setBoard(msg.board as Cell[]);
+        setTurn(msg.turn === 2 ? 2 : 1);
+        setLog(Array.isArray(msg.log) ? msg.log : []);
+        setLastIdx(typeof msg.lastIdx === "number" ? msg.lastIdx : null);
+        setHistory([]);
+      }
+      return;
+    }
+    if (msg.type === "move" && typeof msg.idx === "number" && (msg.player === 1 || msg.player === 2)) {
+      const prev = boardRef.current;
+      if (prev[msg.idx] !== 0 || flipsFor(prev, msg.idx, msg.player).length === 0) return;
+      const next = placeOn(prev, msg.idx, msg.player);
+      setBoard(next);
+      setLastIdx(msg.idx);
+      setLog((l) => [...l, `${msg.player === 1 ? "⚫" : "⚪"} ${posName(msg.idx!)}`]);
+      setHintIdx(null);
+      if (sound) beep(420, 0.06, "sine", 0.07);
+      const opp: Cell = msg.player === 1 ? 2 : 1;
+      if (!legalMoves(next, playerColor).length && legalMoves(next, opp).length) {
+        setMessage(tr("パス: あなたは置けるマスがありません。相手の番"));
+        setTurn(opp);
+      } else {
+        setMessage(playerColor === 1 ? tr("あなたの番（黒）") : tr("あなたの番（白）"));
+        setTurn(playerColor);
+      }
+    }
+  });
+  sendRef.current = send;
+
+  // Cross-device snapshot: opened via a shared room URL carrying
+  // #rstate=... → restore the board once on mount.
+  useEffect(() => {
+    const snap = takeRoomSnapshotFromHash<{ board?: Cell[]; turn?: Cell; log?: string[]; lastIdx?: number | null }>();
+    if (snap && Array.isArray(snap.board) && snap.board.length === 64) {
+      setBoard(snap.board as Cell[]);
+      setTurn(snap.turn === 2 ? 2 : 1);
+      setLog(Array.isArray(snap.log) ? snap.log : []);
+      setLastIdx(typeof snap.lastIdx === "number" ? snap.lastIdx : null);
+    }
+    // Joined through a ?room=... URL: ask any peer for its current board.
+    if (roomRef.current) {
+      window.setTimeout(() => sendRef.current({ type: "sync" }), 650);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const enterRoom = () => {
+    const code = room ?? randomRoomCode("oth");
+    setRoom(code);
+    setRoomCode(code);
+    setPlayerColor(1);
+    setBoard(initialBoard());
+    setTurn(1);
+    setLog([]);
+    setHistory([]);
+    setLastIdx(null);
+    setHintIdx(null);
+    setHoverIdx(null);
+    setMessage(tr("あなたの番（黒）"));
+    setRoomCopied(false);
+    window.setTimeout(() => sendRef.current({ type: "sync" }), 450);
+  };
+
+  const leaveRoom = () => {
+    setRoom(null);
+    setRoomCode(null);
+    setPlayerColor(1);
+    restart(1, false);
+  };
+
+  const copyRoomLink = () => {
+    if (!room) return;
+    const snap = buildRoomSnapshotUrl(room, {
+      board,
+      turn,
+      log,
+      lastIdx,
+    });
+    const url = snap ?? buildRoomUrl(room);
+    markShareIssued();
+    void navigator.clipboard?.writeText(url).then(() => {
+      setRoomCopied(true);
+      window.setTimeout(() => setRoomCopied(false), 1800);
+    }).catch(() => {});
+  };
+
   useEffect(() => {
     if (turn !== cpuColor || finished) return;
+    if (room) return;
     const id = setTimeout(() => {
       const moves = legalMoves(board, cpuColor);
       if (!moves.length) {
@@ -216,13 +367,14 @@ export default function OthelloApp() {
     setHintIdx(null);
     setHoverIdx(null);
     if (sound) beep(560, 0.06, "sine", 0.08);
+    if (room) send({ type: "move", idx: i, player: playerColor });
     if (!legalMoves(next, cpuColor).length && legalMoves(next, playerColor).length) {
-      setMessage(tr("パス: CPUは置けるマスがありません。続けてあなたの番"));
+      setMessage(room ? tr("パス: 相手は置けるマスがありません。続けてあなたの番") : tr("パス: CPUは置けるマスがありません。続けてあなたの番"));
       setTurn(playerColor);
     } else if (!legalMoves(next, cpuColor).length && !legalMoves(next, playerColor).length) {
       setTurn(cpuColor);
     } else {
-      setMessage(tr("CPUの番…"));
+      setMessage(room ? tr("相手の番…") : tr("CPUの番…"));
       setTurn(cpuColor);
     }
   };
@@ -230,6 +382,7 @@ export default function OthelloApp() {
   const undo = () => {
     // 待った: revert to the last snapshot where it was the player's turn
     // (each player move pushes one snapshot, so one pop undoes a full round)
+    if (room) return;
     const prev = history[history.length - 1];
     if (!prev) return;
     setHistory((h) => h.slice(0, -1));
@@ -243,13 +396,14 @@ export default function OthelloApp() {
   };
 
   const showHint = () => {
+    if (room) return;
     if (turn !== playerColor || finished || !myMoves.length) return;
     const m = bestMoveFor(board, playerColor);
     setHintIdx(m);
     if (sound) beep(980, 0.1, "sine", 0.09);
   };
 
-  const restart = (color: Cell = playerColor) => {
+  const restart = (color: Cell = playerColor, broadcast = true) => {
     setBoard(initialBoard());
     setTurn(1);
     setLog([]);
@@ -259,7 +413,8 @@ export default function OthelloApp() {
     setLastIdx(null);
     setCopied(false);
     recordedRef.current = false;
-    setMessage(color === 1 ? tr("あなたの番（黒）") : tr("CPUの番…"));
+    if (room && broadcast) send({ type: "reset" });
+    setMessage(color === 1 ? tr("あなたの番（黒）") : room ? tr("相手の番…") : tr("CPUの番…"));
   };
 
   const copyLog = () => {
@@ -283,7 +438,7 @@ export default function OthelloApp() {
         <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/20 text-lg ring-1 ring-emerald-400/40">⚫</span>
         <h1 className="text-base font-bold">{tr("オセロ")}</h1>
         <span className={`ml-auto rounded-full px-2.5 py-0.5 text-xs font-medium ${finished ? "bg-violet-600" : turn === playerColor ? "bg-emerald-600" : "bg-white/10"}`}>
-          {finished ? tr("終局") : turn === playerColor ? tr("あなたの番") : tr("CPUの番…")}
+          {finished ? tr("終局") : turn === playerColor ? tr("あなたの番") : room ? tr("相手の番…") : tr("CPUの番…")}
         </span>
       </div>
       {/* Score chips */}
@@ -304,23 +459,48 @@ export default function OthelloApp() {
       </p>
       {/* Control bar */}
       <div className="mb-2 flex w-full max-w-sm flex-wrap items-center gap-1.5">
+        {!room && (
+          <div className="flex overflow-hidden rounded-lg ring-1 ring-white/15">
+            {CPU_LEVELS.map((lv) => (
+              <button key={lv.id} className={`px-2 py-1.5 text-xs ${lv.id === cpuLevel ? "bg-sky-600 font-bold" : "bg-white/5 hover:bg-white/10"}`} onClick={() => setCpuLevel(lv.id)}>
+                {tr(lv.label)}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex overflow-hidden rounded-lg ring-1 ring-white/15">
-          {CPU_LEVELS.map((lv) => (
-            <button key={lv.id} className={`px-2 py-1.5 text-xs ${lv.id === cpuLevel ? "bg-sky-600 font-bold" : "bg-white/5 hover:bg-white/10"}`} onClick={() => setCpuLevel(lv.id)}>
-              {tr(lv.label)}
-            </button>
-          ))}
+          <button className={`px-2 py-1.5 text-xs ${playerColor === 1 ? "bg-sky-600 font-bold" : "bg-white/5"}`} onClick={() => { setPlayerColor(1); if (!room) restart(1); else { setMessage(tr("あなたの番（黒）")); window.setTimeout(() => sendRef.current({ type: "sync" }), 250); } }}>{tr("先手（黒）")}</button>
+          <button className={`px-2 py-1.5 text-xs ${playerColor === 2 ? "bg-sky-600 font-bold" : "bg-white/5"}`} onClick={() => { setPlayerColor(2); if (!room) restart(2); else { setMessage(tr("相手の番…")); window.setTimeout(() => sendRef.current({ type: "sync" }), 250); } }}>{tr("後手（白）")}</button>
         </div>
-        <div className="flex overflow-hidden rounded-lg ring-1 ring-white/15">
-          <button className={`px-2 py-1.5 text-xs ${playerColor === 1 ? "bg-sky-600 font-bold" : "bg-white/5"}`} onClick={() => { setPlayerColor(1); restart(1); }}>{tr("先手（黒）")}</button>
-          <button className={`px-2 py-1.5 text-xs ${playerColor === 2 ? "bg-sky-600 font-bold" : "bg-white/5"}`} onClick={() => { setPlayerColor(2); restart(2); }}>{tr("後手（白）")}</button>
-        </div>
-        <button className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs hover:bg-white/20" onClick={showHint} disabled={turn !== playerColor || finished}>{tr("ヒント")}</button>
-        <button className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs hover:bg-white/20" onClick={undo} disabled={!history.length || finished}>{tr("待った")}</button>
+        <button className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs hover:bg-white/20" onClick={showHint} disabled={!!room || turn !== playerColor || finished}>{tr("ヒント")}</button>
+        <button className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs hover:bg-white/20" onClick={undo} disabled={!!room || !history.length || finished}>{tr("待った")}</button>
         <button className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs hover:bg-white/20" onClick={() => setSound(!sound)}>{tr("効果音")}: {sound ? tr("オン") : tr("オフ")}</button>
         <button className="ml-auto rounded-lg bg-sky-600 px-3 py-1.5 text-sm font-medium hover:bg-sky-500" onClick={() => restart()}>
           {tr("リスタート")}
         </button>
+      </div>
+      {/* Room battle bar (2026-12-28): same-browser tabs sync live;
+          other devices import the board through the shared room URL. */}
+      <div className="mb-2 flex w-full max-w-sm flex-wrap items-center gap-1.5 rounded-xl bg-white/5 px-2.5 py-2 text-xs ring-1 ring-white/10">
+        {!room ? (
+          <>
+            <span className="text-slate-300">{tr("対人戦（ルーム対戦）")}</span>
+            <button className="ml-auto rounded-lg bg-violet-600 px-3 py-1.5 font-semibold text-white hover:bg-violet-500" onClick={enterRoom}>
+              {tr("ルームを作成して対戦")}</button>
+          </>
+        ) : (
+          <>
+            <span className="text-slate-300">{tr("ルーム")}:</span>
+            <span className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[11px]">{room}</span>
+            <span className="text-slate-400">{tr("接続")}: {peers > 0 ? tr("{n}人", { n: peers + 1 }) : tr("1人（相手の参加待ち）")}</span>
+            <button className="ml-auto rounded-lg bg-white/10 px-2.5 py-1.5 hover:bg-white/20" onClick={copyRoomLink}>
+              {roomCopied ? tr("コピーしました") : tr("共有リンクをコピー")}</button>
+            <button className="rounded-lg bg-white/10 px-2.5 py-1.5 hover:bg-white/20" onClick={() => send({ type: "sync" })}>
+              {tr("同期")}</button>
+            <button className="rounded-lg bg-white/10 px-2.5 py-1.5 hover:bg-white/20" onClick={leaveRoom}>
+              {tr("退出")}</button>
+          </>
+        )}
       </div>
       <p className="mb-1 min-h-5 text-sm text-slate-300">
         {finished
@@ -335,7 +515,7 @@ export default function OthelloApp() {
         <p className="mb-2 text-sm font-bold text-amber-300">
           {tr("最終結果: 黒 {black} - 白 {white}（差 {diff}）", { black, white, diff })}
           {" — "}
-          {playerStones > cpuStones ? tr("あなたの勝ち！") : playerStones < cpuStones ? tr("CPUの勝ち") : tr("引き分け")}
+          {playerStones > cpuStones ? tr("あなたの勝ち！") : playerStones < cpuStones ? (room ? tr("相手の勝ち") : tr("CPUの勝ち")) : tr("引き分け")}
         </p>
       )}
       {/* Board container */}

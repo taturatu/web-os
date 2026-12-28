@@ -1,1 +1,53 @@
-{"background_color":"#0f172a","description":"ブラウザで動くデスクトップ環境。ブラウザ・Linux・100以上のアプリを搭載。","display":"fullscreen","display_override":["fullscreen","standalone"],"icons":[{"purpose":"any","sizes":"192x192","src":"/icons/icon-192.png","type":"image/png"},{"purpose":"any","sizes":"512x512","src":"/icons/icon-512.png","type":"image/png"},{"purpose":"maskable","sizes":"512x512","src":"/icons/icon-maskable-512.png","type":"image/png"}],"lang":"ja","name":"Web OS","orientation":"any","scope":"/","short_name":"Web OS","start_url":"/","theme_color":"#0f172a"}
+{
+  "id": "/",
+  "name": "Web OS",
+  "short_name": "Web OS",
+  "description": "ブラウザで動くデスクトップ環境。ブラウザ・Linux・100以上のアプリを搭載。",
+  "lang": "ja",
+  "dir": "auto",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "categories": ["productivity", "utilities", "games"],
+  "prefer_related_applications": false,
+  "launch_handler": { "client_mode": ["navigate-existing", "auto"] },
+  "icons": [
+    { "purpose": "any", "sizes": "192x192", "src": "/icons/icon-192.png", "type": "image/png" },
+    { "purpose": "any", "sizes": "512x512", "src": "/icons/icon-512.png", "type": "image/png" },
+    { "purpose": "maskable", "sizes": "512x512", "src": "/icons/icon-maskable-512.png", "type": "image/png" }
+  ],
+  "shortcuts": [
+    {
+      "name": "ブラウザ",
+      "short_name": "ブラウザ",
+      "description": "Web OS内蔵ブラウザを開く",
+      "url": "/?app=browser",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "メモ帳",
+      "short_name": "メモ帳",
+      "description": "メモ帳を開く",
+      "url": "/?app=notepad",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "ターミナル",
+      "short_name": "ターミナル",
+      "description": "ターミナルを開く",
+      "url": "/?app=terminal",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "設定",
+      "short_name": "設定",
+      "description": "設定を開く",
+      "url": "/?app=settings",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

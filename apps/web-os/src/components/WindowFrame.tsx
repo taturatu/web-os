@@ -10,6 +10,7 @@ import {
   minimizeAnimOf,
   shellThemeOf,
   useOsSettings,
+  windowGlassOf,
   windowRadiusOf,
   windowShadowOf,
   windowShakeOf,
@@ -504,7 +505,11 @@ export default function WindowFrame({ win, children }: Props) {
               ? "shell-window-in-ios"
               : theme === "androidtab"
                 ? "shell-window-in-androidtab"
-                : "shell-window-in";
+                : theme === "win95"
+                  ? "shell-window-in-win95"
+                  : theme === "cyber"
+                    ? "shell-window-in-cyber"
+                    : "shell-window-in";
 
   /** Non-macOS drag feedback: once the pointer is really moving,
    *  deepen the window's shadow (written straight to the DOM like
@@ -928,13 +933,19 @@ export default function WindowFrame({ win, children }: Props) {
    *  instead of Win10's flush full-height cells. */
   const roundCap = (theme === "win11" || theme === "chromeos") && !isMobile;
   const radiusClass =
-    theme === "win10"
-      ? "rounded-sm"
-      : theme === "chromeos" || theme === "ios" || theme === "androidtab"
-        ? "rounded-2xl"
-        : theme === "ubuntu"
-          ? "rounded-lg"
-          : "rounded-xl";
+    theme === "win95"
+      ? "rounded-none"
+      : theme === "win10"
+        ? "rounded-sm"
+        : theme === "chromeos" || theme === "ios" || theme === "androidtab"
+          ? "rounded-2xl"
+          : theme === "ubuntu"
+            ? "rounded-lg"
+            : "rounded-xl";
+  /** 2026-12-28 glass windows: translucent blurred surface (backdrop
+   *  filter) when OsSettings.windowGlass is on and transparency is not
+   *  reduced by accessibility settings. */
+  const glassOn = windowGlassOf(settings) && !settings.reduceTransparency;
   const shadowClass =
     theme === "win11" || theme === "macos" || theme === "ios"
       ? "shadow-[0_24px_70px_rgba(0,0,0,0.5)]"
@@ -1059,8 +1070,10 @@ export default function WindowFrame({ win, children }: Props) {
       <section
       ref={sectionRef}
       data-win-id={win.id}
+      data-window-frame={theme}
+      data-window-theme={theme}
       aria-label={displayTitle}
-      className={`absolute flex-col overflow-hidden bg-slate-900/95 text-slate-100 ring-1 ring-white/20 backdrop-blur ${radiusClass} ${shadowClass} ${windowAnimClass} ${geometryClass}`}
+      className={`absolute flex-col overflow-hidden bg-slate-900/95 text-slate-100 ring-1 ring-white/20 backdrop-blur ${glassOn ? "os-window-glass" : ""} ${radiusClass} ${shadowClass} ${windowAnimClass} ${geometryClass}`}
       style={{
         display: win.minimized || onOtherWorkspace ? "none" : "flex",
         left: isMobile ? 0 : win.x,

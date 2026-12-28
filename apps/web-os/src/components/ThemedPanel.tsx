@@ -16,6 +16,8 @@ import {
 } from "../lib/settings";
 import { useIsMobile } from "../lib/useIsMobile";
 import { updateCcPrefs, useCcPrefs } from "../lib/ccPrefs";
+import { OS_SKINS, applyOsSkin, osSkinOf } from "../lib/osSkins";
+import { setSfxEnabled, useSfxEnabled } from "../lib/sfx";
 import { useBattery } from "./BatteryIndicator";
 import { useWindowManager } from "../wm/WindowManager";
 import { lockNow } from "../lib/users";
@@ -410,6 +412,13 @@ function useTiles(close: () => void): TileDef[] {
   // offers (SettingsApp ACCENTS) — cycling applies the real
   // setting, so tile highlights and accents across the OS move.
   const battery = useBattery();
+  const sfxOn = useSfxEnabled();
+  const cycleSkin = useCallback(() => {
+    const cur = settings.osSkin ?? OS_SKINS.find((s) => s.theme === shellThemeOf(settings))?.id;
+    const idx = OS_SKINS.findIndex((s) => s.id === cur);
+    const next = OS_SKINS[(idx + 1 + OS_SKINS.length) % OS_SKINS.length];
+    applyOsSkin(next.id);
+  }, [settings]);
   const cycleAccent = useCallback(() => {
     const palette = ["#0284c7", "#7c3aed", "#db2777", "#059669", "#d97706", "#dc2626", "#475569"];
     const idx = palette.indexOf(settings.accent);
@@ -554,6 +563,24 @@ function useTiles(close: () => void): TileDef[] {
       on: false,
       kind: "action",
       run: cycleAccent,
+    },
+    {
+      id: "oskin",
+      icon: "palette",
+      label: t("OSスキン"),
+      detail: settings.osSkin ? t(osSkinOf(settings.osSkin).name) : shellThemeOf(settings),
+      on: false,
+      kind: "action",
+      run: cycleSkin,
+    },
+    {
+      id: "sfx",
+      icon: "volume-2",
+      label: t("効果音"),
+      detail: sfxOn ? t("オン") : t("オフ"),
+      on: sfxOn,
+      kind: "toggle",
+      run: () => setSfxEnabled(!sfxOn),
     },
     ...(battery
       ? [

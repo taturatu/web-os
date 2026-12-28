@@ -1282,3 +1282,175 @@ body {
     padding-bottom: 10px;
   }
 }
+
+/* ============================================================
+   2026-12-28 additions: OS skins (win95 / cyber), glass windows,
+   extra window animations, phone landscape tuning.
+   ============================================================ */
+
+/* ---- Window glass (backdrop blur) ---- */
+:root {
+  --os-window-bg: color-mix(in srgb, var(--os-surface) 82%, transparent);
+}
+.os-window-glass {
+  background-color: var(--os-window-bg) !important;
+  backdrop-filter: blur(18px) saturate(1.35);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+}
+
+/* ---- Retro Windows 95 skin tokens ---- */
+:root[data-os-theme="win95"] {
+  --os-bg: #008080;
+  --os-surface: #c0c0c0;
+  --os-text: #000000;
+  --os-muted: #3f3f3f;
+  --os-border: #808080;
+  --os-accent: #000080;
+  --os-window-bg: #c0c0c0;
+  --wos-radius: 0px;
+  --wos-radius-lg: 0px;
+}
+:root[data-os-theme="win95"] [data-window-frame] {
+  background-color: #c0c0c0 !important;
+  color: #000000 !important;
+  border: 2px solid #000000;
+  box-shadow:
+    inset -1px -1px 0 #000000,
+    inset 1px 1px 0 #ffffff,
+    4px 4px 0 rgba(0, 0, 0, 0.45) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  font-family: Tahoma, "MS Sans Serif", "Hiragino Kaku Gothic ProN", sans-serif;
+}
+:root[data-os-theme="win95"] [data-window-frame] > header {
+  background: linear-gradient(90deg, #000080, #1084d0) !important;
+  color: #ffffff !important;
+}
+:root[data-os-theme="win95"] [data-window-frame] > header span {
+  color: #ffffff;
+}
+:root[data-os-theme="win95"] [data-window-frame] > header button {
+  border-radius: 0 !important;
+  background: #c0c0c0 !important;
+  color: #000000 !important;
+  border: 1px solid #ffffff;
+  box-shadow: inset -1px -1px 0 #0a0a0a, inset 1px 1px 0 #ffffff;
+  min-height: 22px;
+  height: 24px !important;
+  width: 28px !important;
+  align-self: center;
+  margin: 0 1px;
+}
+:root[data-os-theme="win95"] [data-shell-bar] {
+  background-color: #c0c0c0 !important;
+  color: #000000 !important;
+  border-top: 2px solid #ffffff;
+  box-shadow: inset 0 1px 0 #808080 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+:root[data-os-theme="win95"] [data-shell-bar] * {
+  color: #000000 !important;
+}
+:root[data-os-theme="win95"] [data-shell-bar] button {
+  border-radius: 0 !important;
+  background-color: #c0c0c0;
+  box-shadow: inset -1px -1px 0 #0a0a0a, inset 1px 1px 0 #ffffff;
+}
+:root[data-os-theme="win95"] .os-panel {
+  border-radius: 0 !important;
+  border: 2px solid #000000 !important;
+  background-color: #c0c0c0 !important;
+  color: #000000 !important;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.5) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ---- Cyberpunk skin tokens ---- */
+:root[data-os-theme="cyber"] {
+  --os-bg: #08020f;
+  --os-surface: rgba(10, 4, 24, 0.78);
+  --os-text: #e8f7ff;
+  --os-muted: #93a4c3;
+  --os-border: rgba(34, 211, 238, 0.35);
+  --os-accent: #d946ef;
+  --os-window-bg: rgba(8, 4, 20, 0.72);
+}
+:root[data-os-theme="cyber"] [data-window-frame] {
+  border: 1px solid rgba(34, 211, 238, 0.55);
+  box-shadow:
+    0 0 0 1px rgba(217, 70, 239, 0.35),
+    0 0 26px rgba(34, 211, 238, 0.25),
+    0 22px 60px rgba(0, 0, 0, 0.65) !important;
+}
+:root[data-os-theme="cyber"] [data-window-frame] > header {
+  background: linear-gradient(90deg, rgba(217, 70, 239, 0.28), rgba(34, 211, 238, 0.16)) !important;
+  border-bottom: 1px solid rgba(34, 211, 238, 0.3);
+}
+:root[data-os-theme="cyber"] [data-shell-bar] {
+  background-color: rgba(6, 2, 18, 0.82) !important;
+  border-top: 1px solid rgba(217, 70, 239, 0.55);
+  box-shadow: 0 -1px 20px rgba(217, 70, 239, 0.35) !important;
+}
+:root[data-os-theme="cyber"] .os-panel {
+  border: 1px solid rgba(217, 70, 239, 0.45) !important;
+  box-shadow: 0 0 20px rgba(34, 211, 238, 0.22), 0 18px 48px rgba(0, 0, 0, 0.55) !important;
+}
+/* Subtle CRT scanlines over the whole shell (pointer-transparent). */
+:root[data-os-theme="cyber"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, 0.04) 0px,
+    rgba(255, 255, 255, 0.04) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  mix-blend-mode: overlay;
+}
+
+/* ---- New per-theme window-open animations ---- */
+@keyframes shell-window-in-win95 {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+.shell-window-in-win95 {
+  animation: shell-window-in-win95 90ms steps(2, end) both;
+}
+@keyframes shell-window-in-cyber {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+    filter: blur(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+.shell-window-in-cyber {
+  animation: shell-window-in-cyber 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ---- Phone auto-layout: landscape phones keep apps usable ---- */
+@media (max-height: 500px) and (pointer: coarse) {
+  .phone-app button {
+    min-height: 36px;
+  }
+  .phone-app input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  .phone-app select {
+    min-height: 38px;
+  }
+}

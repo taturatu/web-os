@@ -107,7 +107,58 @@ export const WALLPAPERS: WallpaperPreset[] = [
     glowA: "bg-rose-300/50",
     glowB: "bg-sky-300/50",
   },
+  {
+    // Retro Windows 95 desktop teal (2026-12-28 OS skins).
+    id: "win95teal",
+    name: "Win95 Teal",
+    className: "bg-[#008080]",
+    glowA: "bg-transparent",
+    glowB: "bg-transparent",
+  },
+  {
+    // Cyberpunk neon night (2026-12-28 OS skins).
+    id: "cyberneon",
+    name: "Cyber Neon",
+    className: "bg-gradient-to-br from-[#0b0014] via-[#2a0b3d] to-[#04263a]",
+    glowA: "bg-fuchsia-500/25",
+    glowB: "bg-cyan-400/20",
+  },
 ];
+
+/**
+ * Share-reward wallpapers (2026-12-28): unlocked when the user shares
+ * an invite link from ShareSheet / the QR view (lib/shareRewards), or
+ * when the OS is opened through a ?ref=... invite parameter. They are
+ * kept separate from EXCLUSIVE_WALLPAPERS so the ad-gate support
+ * unlock and the share reward never entangle.
+ */
+export const SHARE_WALLPAPERS: WallpaperPreset[] = [
+  {
+    id: "x-shareneon",
+    name: "シェア特典ネオン（限定）",
+    className: "bg-gradient-to-br from-[#12002b] via-[#7c1d6f] to-[#00d4ff]",
+    glowA: "bg-fuchsia-400/25",
+    glowB: "bg-cyan-300/20",
+  },
+  {
+    id: "x-shareaurora",
+    name: "シェア特典オーロラ（限定）",
+    className: "bg-gradient-to-br from-[#03130f] via-[#0b4f6c] to-[#7c3aed]",
+    glowA: "bg-emerald-300/25",
+    glowB: "bg-violet-400/20",
+  },
+  {
+    id: "x-sharegold",
+    name: "シェア特典ゴールド（限定）",
+    className: "bg-gradient-to-br from-[#1a1203] via-[#92400e] to-[#fbbf24]",
+    glowA: "bg-amber-300/30",
+    glowB: "bg-orange-400/20",
+  },
+];
+
+export function shareWallpaperById(id: string): WallpaperPreset | null {
+  return SHARE_WALLPAPERS.find((w) => w.id === id) ?? null;
+}
 
 /**
  * Supporter-exclusive wallpapers (2026-12-13): gradient art minted
@@ -212,7 +263,10 @@ export function colorSchemeOf(s: OsSettings): ColorScheme {
  * viewport always gets a mobile shell, skinned by the active
  * mobile theme when there is one.
  */
-export type ShellTheme = "win10" | "win11" | "macos" | "ubuntu" | "chromeos" | "ios" | "iphone" | "android" | "androidtab";
+export type ShellTheme = "win10" | "win11" | "macos" | "ubuntu" | "chromeos" | "ios" | "iphone" | "android" | "androidtab" | "win95" | "cyber";
+
+/** OS skin shortcut ids (lib/osSkins): one-click look bundles. */
+export type OsSkinId = "macos" | "win11" | "win95" | "cyber";
 
 export interface ShellThemeDef {
   id: ShellTheme;
@@ -238,6 +292,8 @@ export const SHELL_THEMES: ShellThemeDef[] = [
   { id: "iphone", name: "iOS", description: "iPhoneのホーム画面とドック、ジェスチャバーのスマホ表示", wallpaperId: "macwave" },
   { id: "android", name: "Android", description: "ホーム画面と検索ピル、アプリドロワー", wallpaperId: "forest" },
   { id: "androidtab", name: "Android Tablet", description: "下タスクバーと広いホーム画面、タブレット型の通知シェード", wallpaperId: "forest" },
+  { id: "win95", name: "Windows 95", description: "レトロなWin95風。角なしグレーのウィンドウと青いタイトルバー", wallpaperId: "win95teal" },
+  { id: "cyber", name: "Cyberpunk", description: "ネオンと走査線のサイバーパンク風。暗いガラス窓と発光する枠", wallpaperId: "cyberneon" },
 ];
 
 export function isShellTheme(v: unknown): v is ShellTheme {
@@ -355,6 +411,13 @@ export interface OsSettings {
   /** Wallpaper dimming in percent, 0–60 (Wave 12): same layer
    *  rule as the blur. */
   wallpaperDim?: number;
+  /** Window glass effect (2026-12-28): translucent blurred window
+   *  surfaces (backdrop-filter). Default ON; off restores the fully
+   *  opaque pre-glass look. Optional for older blobs. */
+  windowGlass?: boolean;
+  /** Last OS skin bundle applied in one click (lib/osSkins). Optional:
+   *  only remembers the selection for the UI highlight. */
+  osSkin?: OsSkinId;
 }
 
 export type WindowShadow = "none" | "soft" | "standard" | "strong";
@@ -430,6 +493,11 @@ export function restoreWindowsOf(s: OsSettings): boolean {
   return s.restoreWindows !== false;
 }
 
+/** Window glass (backdrop blur) is on unless the user turned it off. */
+export function windowGlassOf(s: OsSettings): boolean {
+  return s.windowGlass !== false;
+}
+
 export function autoLockMinutesOf(s: OsSettings): number {
   return typeof s.autoLockMinutes === "number" && s.autoLockMinutes > 0
     ? s.autoLockMinutes
@@ -499,6 +567,7 @@ export const DEFAULT_SETTINGS: OsSettings = {
   hidePopups: false,
   autoLockMinutes: 0,
   restoreWindows: true,
+  windowGlass: true,
 };
 
 export const SETTINGS_KEY = "webos.settings.v1";
@@ -629,6 +698,7 @@ export function wallpaperOf(s: OsSettings): WallpaperPreset {
   return (
     WALLPAPERS.find((w) => w.id === s.wallpaperId) ??
     exclusiveWallpaperById(s.wallpaperId) ??
+    shareWallpaperById(s.wallpaperId) ??
     WALLPAPERS[0]
   );
 }
@@ -659,6 +729,8 @@ const LEGACY_THEME_WALLPAPER: Record<ShellTheme, string> = {
   iphone: "ocean",
   android: "forest",
   androidtab: "forest",
+  win95: "midnight",
+  cyber: "midnight",
 };
 
 export function themeDefaultWallpaperId(theme: ShellTheme): string {

@@ -1,5 +1,6 @@
 /**
- * Live wallpapers (Wave 8): lightweight Canvas-animated wallpapers.
+ * Live wallpapers (Wave 8, expanded 2026-12-28): lightweight
+ * Canvas-animated wallpapers.
  *
  * A live wallpaper is selected exactly like a static preset — its id
  * lives in OsSettings.wallpaperId — so every existing flow keeps
@@ -15,9 +16,20 @@
  * Rendering lives in components/LiveWallpaper; this module is the
  * dependency-free catalogue so settings-adjacent code (themePack
  * validation) can import it without cycles.
+ *
+ * 2026-12-28 additions (interactive wallpapers):
+ *  - "cursor"     — particles that follow the mouse / finger.
+ *  - "daynight"   — a sky whose colours follow the current time of day.
+ *  - "visualizer" — an audio-waveform-style equalizer animation.
  */
 
-export type LiveWallpaperKind = "flow" | "particles" | "waves";
+export type LiveWallpaperKind =
+  | "flow"
+  | "particles"
+  | "waves"
+  | "cursor"
+  | "daynight"
+  | "visualizer";
 
 export interface LiveWallpaperDef {
   /** Stored in OsSettings.wallpaperId. The "live-" prefix keeps the
@@ -48,6 +60,24 @@ export const LIVE_WALLPAPERS: LiveWallpaperDef[] = [
     name: "ゆらぐ波",
     kind: "waves",
     colors: ["#04202e", "#0e7490", "#22d3ee"],
+  },
+  {
+    id: "live-cursor",
+    name: "追従パーティクル",
+    kind: "cursor",
+    colors: ["#060b1a", "#2563eb", "#a5f3fc"],
+  },
+  {
+    id: "live-daynight",
+    name: "時間で変わる空",
+    kind: "daynight",
+    colors: ["#0b1a33", "#f59e0b", "#7dd3fc"],
+  },
+  {
+    id: "live-visualizer",
+    name: "波形ビジュアライザー",
+    kind: "visualizer",
+    colors: ["#070312", "#7c3aed", "#22d3ee"],
   },
 ];
 

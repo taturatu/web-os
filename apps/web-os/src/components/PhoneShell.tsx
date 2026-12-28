@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PhoneLayoutProvider } from "../lib/phoneLayout";
-import { useIsMobile } from "../lib/useIsMobile";
+import { useIsMobile, useIsNarrowPhone } from "../lib/useIsMobile";
 import { usePhoneAutoFullscreen } from "../lib/phoneFullscreen";
 import { APPS, HIDDEN_APPS, appMatchesQuery, appTitle } from "../apps/registry";
 import { useWindowManager } from "../wm/WindowManager";
@@ -99,7 +99,7 @@ export default function PhoneShell({ renderApp, onExitToDesktop, variant = "gene
   // Phone-width only: go full-screen from the start (first tap). The
   // shell can also be mounted on wide screens via the persisted phone
   // mode, where fullscreen must never engage.
-  const isMobileWidth = useIsMobile();
+  const isMobileWidth = useIsMobile() || useIsNarrowPhone();
   usePhoneAutoFullscreen(isMobileWidth);
   const settings = useOsSettings();
   const wallpaper = wallpaperOf(settings);
@@ -116,6 +116,7 @@ export default function PhoneShell({ renderApp, onExitToDesktop, variant = "gene
     [userDefs, supporterUnlocked],
   );
   const [showHome, setShowHome] = useState(true);
+  const bottomSwipeRef = useRef<{ x: number; y: number } | null>(null);
   /** App drawer (Android) / Spotlight (iOS) overlay state. */
   const [drawerOpen, setDrawerOpen] = useState(false);
   /** Android Recents (app switcher) overlay state. */
@@ -435,7 +436,28 @@ export default function PhoneShell({ renderApp, onExitToDesktop, variant = "gene
   };
 
   return (
-    <div className="relative h-full w-full overflow-hidden">
+    <div
+      data-tour="desktop"
+      data-phone-shell={variant}
+      className="relative h-full w-full overflow-hidden"
+      onTouchStart={(e) => {
+        const tch = e.touches[0];
+        // Swipe up from the bottom edge → back to home (2026-12-28).
+        bottomSwipeRef.current =
+          tch && window.innerHeight - tch.clientY < 36
+            ? { x: tch.clientX, y: tch.clientY }
+            : null;
+      }}
+      onTouchEnd={(e) => {
+        const s = bottomSwipeRef.current;
+        bottomSwipeRef.current = null;
+        if (!s || !inApp) return;
+        const tch = e.changedTouches[0];
+        if (tch && Math.abs(tch.clientX - s.x) < 60 && s.y - tch.clientY > 50) {
+          setShowHome(true);
+        }
+      }}
+    >
       {/* Wave 12 wallpaper layer (same rule as the desktop): the
           blur / dim filter applies here only — home icons and
           full-screen apps above it stay sharp. Oversized by 32px
@@ -741,7 +763,7 @@ export default function PhoneShell({ renderApp, onExitToDesktop, variant = "gene
           {/* dock: pinned apps + the always-present way back to desktop mode.
               Android drops the frosted tray (Pixel pins sit directly
               on the wallpaper) and gets its search pill below instead. */}
-          <div className="mx-auto mb-2 flex w-full max-w-[30rem] items-center justify-around gap-1 px-3">
+          <div data-tour="phone-dock" className="mx-auto mb-2 flex w-full max-w-[30rem] items-center justify-around gap-1 px-3">
             <div
               className={`flex flex-1 items-center justify-around px-2 ${
                 variant === "android"

@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { LucideGlyph } from "../components/AppIcon";
+import QrView from "../components/QrView";
+import { buildMiniAppShareUrl, takePendingMiniApp } from "../lib/miniAppShare";
+import { markShareIssued } from "../lib/shareRewards";
 
 import { t } from "../lib/i18n";
 import "./i18n/AppStudioApp";
@@ -935,7 +938,50 @@ export default function AppStudioApp() {
   const [importText, setImportText] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [sortMode, setSortMode] = useState<"updated" | "created" | "title">("updated");
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareErr, setShareErr] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  // Shared mini app arriving via #wosmini=... (Desktop stashes the
+  // decoded payload and opens this app): import it once.
+  useEffect(() => {
+    const payload = takePendingMiniApp() as { app?: unknown } | null;
+    if (!payload) return;
+    const app = normalizeMiniApp(payload.app ?? payload);
+    if (!app) {
+      setNotice(t("共有リンクのアプリを読み込めませんでした"));
+      return;
+    }
+    const cur = loadApps();
+    const next = [app, ...cur.filter((a) => a.id !== app.id)];
+    setApps(next);
+    saveApps(next);
+    setSelectedId(app.id);
+    setTab("create");
+    setNotice(t("共有リンクからアプリ「{name}」を追加しました", { name: app.title }));
+  }, []);
+
+  const shareMiniApp = async (app: MiniApp) => {
+    const res = buildMiniAppShareUrl(app);
+    if (!res.ok) {
+      setShareUrl(null);
+      setShareErr(
+        res.reason === "too-large"
+          ? t("アプリが大きすぎて共有URLにできません。JSONで渡してください。")
+          : t("共有URLを作れませんでした"),
+      );
+      return;
+    }
+    setShareErr(null);
+    setShareUrl(res.url);
+    markShareIssued();
+    try {
+      await navigator.clipboard.writeText(res.url);
+      setNotice(t("共有URLをコピーしました（リンクを開くと相手のWebOSですぐ使えます）"));
+    } catch {
+      setNotice(t("共有URLを作りました。下のQRかURLをコピーして渡せます"));
+    }
+  };
 
   const visibleApps = (() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1289,6 +1335,33 @@ export default function AppStudioApp() {
                   >
                     {t("JSONをコピー")}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void shareMiniApp(selected)}
+                    className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white hover:bg-emerald-500"
+                  >
+                    {t("共有URLをコピー")}
+                  </button>
+                  {shareErr && (
+                    <span className="w-full text-xs text-rose-500 dark:text-rose-300">{shareErr}</span>
+                  )}
+                  {shareUrl && (
+                    <div className="flex w-full flex-col items-start gap-2 rounded-xl bg-slate-100 p-2.5 sm:flex-row sm:items-center dark:bg-slate-800">
+                      <QrView text={shareUrl} size={112} invite />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          {t("このURLを開いた人のWebOSに、このアプリがすぐ追加されます")}
+                        </p>
+                        <input
+                          readOnly
+                          value={shareUrl}
+                          onFocus={(e) => e.currentTarget.select()}
+                          className="mt-1 w-full rounded-lg bg-white px-2 py-1.5 font-mono text-[10px] text-slate-600 ring-1 ring-slate-300 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-600"
+                          aria-label={t("共有URL")}
+                        />
+                      </div>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => {

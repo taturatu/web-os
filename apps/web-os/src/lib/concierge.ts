@@ -417,6 +417,16 @@ const THEME_ALIASES: Record<string, string> = {
   windows10: "win10",
   win10: "win10",
   ウィンドウズ10: "win10",
+  windows95: "win95",
+  win95: "win95",
+  ウィンドウズ95: "win95",
+  レトロ: "win95",
+  れとろ: "win95",
+  cyber: "cyber",
+  cyberpunk: "cyber",
+  サイバー: "cyber",
+  サイバーパンク: "cyber",
+  さいばー: "cyber",
   windows: "win11",
   ウィンドウズ: "win11",
   うぃんどうず: "win11",
@@ -449,6 +459,8 @@ export const THEME_NAMES: Record<string, string> = {
   iphone: "iOS",
   android: "Android",
   androidtab: "Android Tablet",
+  win95: "Windows 95",
+  cyber: "Cyberpunk",
 };
 
 /** Strong names work on their own; weak ones need the word 壁紙. */

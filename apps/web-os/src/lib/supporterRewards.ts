@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { rawGetItem, rawSetItem, rawRemoveItem } from "./users";
-import { EXCLUSIVE_WALLPAPERS, WALLPAPERS, type WallpaperPreset } from "./settings";
+import { EXCLUSIVE_WALLPAPERS, SHARE_WALLPAPERS, WALLPAPERS, type WallpaperPreset } from "./settings";
+import { useShareReward } from "./shareRewards";
 import { installApp } from "./installedApps";
 import { isDevMode, useDevMode } from "./devMode";
 
@@ -909,12 +910,21 @@ export interface WallpaperChoice {
 export function useWallpaperChoices(includeLocked: boolean): WallpaperChoice[] {
   const supporter = useSupporterState();
   const dev = useDevMode();
+  const share = useShareReward();
+  const shareUnlocked = share.creator || share.visitor;
   const choices: WallpaperChoice[] = WALLPAPERS.map((preset) => ({
     preset,
     locked: false,
   }));
   for (const preset of EXCLUSIVE_WALLPAPERS) {
     const unlocked = supporter.wallpapers.includes(preset.id) || dev;
+    if (unlocked) choices.push({ preset, locked: false });
+    else if (includeLocked) choices.push({ preset, locked: true });
+  }
+  // Share-reward wallpapers (2026-12-28): unlocked by sharing an
+  // invite link or opening the OS through ?ref=... (lib/shareRewards).
+  for (const preset of SHARE_WALLPAPERS) {
+    const unlocked = shareUnlocked || dev;
     if (unlocked) choices.push({ preset, locked: false });
     else if (includeLocked) choices.push({ preset, locked: true });
   }

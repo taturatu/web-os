@@ -22,6 +22,29 @@ export function useIsMobile(): boolean {
 export const SHORT_QUERY = "(max-height: 560px)";
 
 /**
+ * Auto phone-shell detection (2026-12-28): narrow windows up to
+ * 640px, plus landscape phones (short viewport with a touch pointer)
+ * still get the smartphone home screen + full-screen app switching
+ * automatically, instead of a cramped windowed desktop.
+ */
+export const NARROW_PHONE_QUERY =
+  "(max-width: 640px), ((max-height: 500px) and (pointer: coarse))";
+
+export function useIsNarrowPhone(): boolean {
+  const [narrow, setNarrow] = useState<boolean>(
+    () => typeof window !== "undefined" && window.matchMedia(NARROW_PHONE_QUERY).matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia(NARROW_PHONE_QUERY);
+    const onChange = () => setNarrow(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return narrow;
+}
+
+/**
  * True while the viewport is short. The column-flow desktop icon grid
  * (Win/macOS/Ubuntu shells) derives its row count from the available
  * height; on a short landscape screen that collapses to 1–2 rows and

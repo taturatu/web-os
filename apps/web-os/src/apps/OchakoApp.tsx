@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LucideGlyph } from "../components/AppIcon";
 
 import { t } from "../lib/i18n";
+import { dispatchOsAction, parseOsCommand } from "../lib/osActions";
 import "./i18n/OchakoApp";
 import { I18nText } from "../components/I18nText";
 /**
@@ -103,6 +104,18 @@ export default function OchakoApp() {
     }
   });
   const [copied, setCopied] = useState("");
+  const [cmd, setCmd] = useState("");
+  const [cmdMsg, setCmdMsg] = useState("");
+  const submitOsCommand = () => {
+    const parsed = parseOsCommand(cmd);
+    if (!parsed) {
+      setCmdMsg(t("OSコマンドとして認識できませんでした（例: メモ帳に書いて: 買い物 / ブラウザで example.com / テーマ macOS）"));
+      return;
+    }
+    dispatchOsAction(parsed.action);
+    setCmdMsg(parsed.reply);
+    setCmd("");
+  };
   const [elapsed, setElapsed] = useState(0);
   const startedRef = useRef(Date.now());
   const [usage, setUsage] = useState<{ count: number; last: number }>(() => {
@@ -261,6 +274,45 @@ export default function OchakoApp() {
             title={t("公開サイトを新しいタブで開く（モデルの保存はこちらが確実です）")}
           >
             {<I18nText jp={"公開サイト"} />}</button>
+        </div>
+      )}
+      {!focus && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-300 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-950/40 px-3 py-1.5 text-xs">
+          <span className="font-semibold text-slate-600 dark:text-slate-300">{t("OSコマンド")}</span>
+          <input
+            value={cmd}
+            onChange={(e) => setCmd(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") submitOsCommand();
+            }}
+            placeholder={t("例: メモ帳に書いて: 買い物 / ブラウザで example.com / テーマ macOS")}
+            aria-label={t("OSコマンド")}
+            className="min-w-0 flex-1 rounded-full bg-white px-3 py-1 text-slate-800 placeholder:text-slate-400 outline-none ring-sky-600 focus:ring-2 dark:bg-slate-800 dark:text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={submitOsCommand}
+            className="rounded-full bg-sky-600 px-3 py-1 font-semibold text-white hover:bg-sky-500"
+          >
+            {t("実行")}</button>
+          {([
+            ["メモ", "メモ帳に書いて: "],
+            ["URL", "ブラウザで "],
+            ["テーマ", "テーマ "],
+            ["アプリ", "アプリ: "],
+          ] as const).map(([label, prefix]) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => setCmd(prefix)}
+              className="rounded-full bg-slate-200 px-2 py-0.5 text-[11px] text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+            >
+              {label}
+            </button>
+          ))}
+          {cmdMsg && (
+            <span className="w-full text-[11px] text-emerald-600 dark:text-emerald-300">{cmdMsg}</span>
+          )}
         </div>
       )}
       {focus && (

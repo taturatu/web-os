@@ -4,9 +4,16 @@ import { isPowerSave, subscribeBattery } from "../lib/power";
 import { useOsSettings } from "../lib/settings";
 
 /**
- * Live wallpaper renderer (Wave 8): one Canvas, three lightweight
- * scenes (flowing gradient blobs / drifting particles / layered
- * waves), drawn with plain 2D canvas — no libraries, no images.
+ * Live wallpaper renderer (Wave 8, expanded 2026-12-28): one Canvas,
+ * lightweight scenes drawn with plain 2D canvas — no libraries, no
+ * images.
+ *
+ *  - flow       — flowing gradient blobs
+ *  - particles  — drifting particles
+ *  - waves      — layered sine waves
+ *  - cursor     — particles that follow the mouse / finger
+ *  - daynight   — a sky whose colours follow the time of day
+ *  - visualizer — an audio-waveform-style equalizer
  *
  * Power & motion care (all automatic):
  *  - reduceMotion ON (or the OS prefers-reduced-motion): a single
@@ -33,6 +40,16 @@ function rgba(hex: string, a: number): string {
   return `rgba(${r},${g},${b},${a})`;
 }
 
+function mixHex(a: string, b: string, k: number): string {
+  const [r1, g1, b1] = hexRgb(a);
+  const [r2, g2, b2] = hexRgb(b);
+  const t = Math.min(1, Math.max(0, k));
+  const r = Math.round(r1 + (r2 - r1) * t);
+  const g = Math.round(g1 + (g2 - g1) * t);
+  const bl = Math.round(b1 + (b2 - b1) * t);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`;
+}
+
 interface Particle {
   x: number;
   y: number;
@@ -40,6 +57,12 @@ interface Particle {
   vy: number;
   r: number;
   tw: number;
+}
+
+interface PointerState {
+  x: number;
+  y: number;
+  active: boolean;
 }
 
 function makeParticles(w: number, h: number, count: number): Particle[] {
@@ -53,6 +76,218 @@ function makeParticles(w: number, h: number, count: number): Particle[] {
   }));
 }
 
+/* ---- day / night sky ------------------------------------------------ */
+
+const SKY_KEYS: { h: number; top: string; bottom: string }[] = [
+  { h: 0, top: "#020617", bottom: "#0f172a" },
+  { h: 5, top: "#1e1b4b", bottom: "#7c3aed" },
+  { h: 7, top: "#f97316", bottom: "#fde68a" },
+  { h: 12, top: "#0ea5e9", bottom: "#bae6fd" },
+  { h: 17, top: "#f59e0b", bottom: "#fb923c" },
+  { h: 19, top: "#4c1d95", bottom: "#1e1b4b" },
+  { h: 21, top: "#020617", bottom: "#0f172a" },
+  { h: 24, top: "#020617", bottom: "#0f172a" },
+];
+
+function skyAt(hour: number): { top: string; bottom: string } {
+  const h = ((hour % 24) + 24) % 24;
+  for (let i = 0; i < SKY_KEYS.length - 1; i++) {
+    const a = SKY_KEYS[i];
+    const b = SKY_KEYS[i + 1];
+    if (h >= a.h && h <= b.h) {
+      const k = b.h === a.h ? 0 : (h - a.h) / (b.h - a.h);
+      return { top: mixHex(a.top, b.top, k), bottom: mixHex(a.bottom, b.bottom, k) };
+    }
+  }
+  return SKY_KEYS[0];
+}
+
+function drawDayNight(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  timeMs: number,
+  particles: Particle[],
+): void {
+  const now = new Date();
+  const hour = now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600;
+  const sky = skyAt(hour);
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, sky.top);
+  grad.addColorStop(1, sky.bottom);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Stars: visible in the dark hours, twinkling.
+  const nightness = hour < 5.5 || hour > 19 ? 1 : hour < 7 ? (7 - hour) / 1.5 : hour < 21 ? (hour - 19) / 2 : 1;
+  const starAlpha = Math.max(0, Math.min(1, nightness));
+  if (starAlpha > 0.05) {
+    const t = timeMs / 1000;
+    for (let i = 0; i < Math.min(particles.length, 90); i++) {
+      const p = particles[i];
+      const x = (p.tw * 137.5) % 1 < 0 ? 0 : ((p.x / Math.max(1, w)) * w + 0.5) % w;
+      const y = ((p.y / Math.max(1, h)) * h * 0.62) % Math.max(1, h * 0.62);
+      const tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 1.3 + p.tw * 5));
+      ctx.beginPath();
+      ctx.arc(x, y, p.r * 0.55 + 0.4, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255,255,255,${0.75 * starAlpha * tw})`;
+      ctx.fill();
+    }
+  }
+
+  // Sun (6–18) / moon (18–6) arc.
+  const isDay = hour >= 6 && hour <= 18;
+  const p = isDay ? (hour - 6) / 12 : ((hour < 6 ? hour + 6 : hour - 18) / 12);
+  const cx = w * (0.08 + 0.84 * p);
+  const cy = h * (0.82 - Math.sin(p * Math.PI) * 0.62);
+  const rad = Math.max(10, Math.min(w, h) * 0.075);
+  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad * 4.5);
+  if (isDay) {
+    glow.addColorStop(0, "rgba(255,236,170,0.9)");
+    glow.addColorStop(0.35, "rgba(253,186,116,0.35)");
+    glow.addColorStop(1, "rgba(253,186,116,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(cx - rad * 4.5, cy - rad * 4.5, rad * 9, rad * 9);
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.fillStyle = "#fde68a";
+    ctx.fill();
+  } else {
+    glow.addColorStop(0, "rgba(224,242,254,0.55)");
+    glow.addColorStop(1, "rgba(224,242,254,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(cx - rad * 4.5, cy - rad * 4.5, rad * 9, rad * 9);
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad * 0.8, 0, Math.PI * 2);
+    ctx.fillStyle = "#f1f5f9";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx + rad * 0.32, cy - rad * 0.22, rad * 0.72, 0, Math.PI * 2);
+    ctx.fillStyle = sky.top;
+    ctx.fill();
+  }
+}
+
+/* ---- audio-waveform-style visualizer -------------------------------- */
+
+function drawVisualizer(
+  ctx: CanvasRenderingContext2D,
+  def: LiveWallpaperDef,
+  w: number,
+  h: number,
+  t: number,
+): void {
+  const [base, mid, bright] = def.colors;
+  const bg = ctx.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, base);
+  bg.addColorStop(1, "#05010d");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const bars = 48;
+  const gap = Math.max(1, w / bars / 4);
+  const barW = Math.max(1.5, w / bars - gap);
+  const midY = h * 0.58;
+  const maxH = h * 0.42;
+
+  ctx.save();
+  for (let i = 0; i < bars; i++) {
+    const x = (i / bars) * w;
+    const n1 = Math.sin(i * 0.37 + t * 1.7);
+    const n2 = Math.sin(i * 0.91 - t * 2.4);
+    const n3 = Math.sin(i * 0.17 + t * 0.9 + Math.sin(t * 0.4) * 2);
+    const energy = 0.18 + 0.32 * Math.abs(n1) + 0.2 * Math.abs(n2) + 0.18 * Math.abs(n3);
+    const centerBoost = 1 - Math.abs(i / (bars - 1) - 0.5) * 0.7;
+    const bh = Math.max(2, maxH * energy * centerBoost);
+    const g = ctx.createLinearGradient(0, midY - bh, 0, midY + bh);
+    g.addColorStop(0, rgba(bright, 0.95));
+    g.addColorStop(0.5, rgba(mid, 0.75));
+    g.addColorStop(1, rgba(bright, 0.25));
+    ctx.fillStyle = g;
+    ctx.shadowColor = rgba(bright, 0.6);
+    ctx.shadowBlur = 12;
+    ctx.fillRect(x, midY - bh, barW, bh * 2);
+    // reflection
+    ctx.shadowBlur = 0;
+    const rg = ctx.createLinearGradient(0, midY, 0, midY + bh * 1.6);
+    rg.addColorStop(0, rgba(mid, 0.22));
+    rg.addColorStop(1, rgba(mid, 0));
+    ctx.fillStyle = rg;
+    ctx.fillRect(x, midY, barW, bh * 1.6);
+  }
+  ctx.restore();
+
+  // smooth waveform line across the middle
+  ctx.beginPath();
+  for (let x = 0; x <= w; x += Math.max(2, w / 240)) {
+    const u = x / Math.max(1, w);
+    const y =
+      midY +
+      Math.sin(u * Math.PI * 10 + t * 3.1) * h * 0.035 * (0.6 + 0.4 * Math.sin(t * 1.2)) +
+      Math.sin(u * Math.PI * 23 - t * 4.2) * h * 0.016;
+    if (x === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = rgba(bright, 0.55);
+  ctx.lineWidth = Math.max(1, h / 280);
+  ctx.stroke();
+}
+
+/* ---- pointer-following particles ----------------------------------- */
+
+function drawCursorParticles(
+  ctx: CanvasRenderingContext2D,
+  def: LiveWallpaperDef,
+  w: number,
+  h: number,
+  t: number,
+  particles: Particle[],
+  pointer: PointerState,
+): void {
+  const [base, mid, bright] = def.colors;
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, w, h);
+
+  // Auto-drift when the pointer has not moved yet (e.g. previews).
+  const px = pointer.active ? pointer.x : w * (0.5 + 0.22 * Math.sin(t * 0.35));
+  const py = pointer.active ? pointer.y : h * (0.5 + 0.18 * Math.cos(t * 0.27));
+  const scale = Math.max(w, h) / 1000;
+
+  const glow = ctx.createRadialGradient(px, py, 0, px, py, 220 * scale + 60);
+  glow.addColorStop(0, rgba(bright, 0.32));
+  glow.addColorStop(0.4, rgba(mid, 0.2));
+  glow.addColorStop(1, rgba(mid, 0));
+  ctx.fillStyle = glow;
+  ctx.fillRect(px - 300 * scale, py - 300 * scale, 600 * scale, 600 * scale);
+
+  ctx.globalCompositeOperation = "lighter";
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    const orbit = (36 + (i % 9) * 26) * scale;
+    const ang = t * (0.3 + (i % 5) * 0.08) + p.tw;
+    const x = px + Math.cos(ang) * orbit + Math.sin(t * 0.7 + p.tw * 2) * 14 * scale;
+    const y = py + Math.sin(ang * 1.13) * orbit * 0.7 + Math.cos(t * 0.5 + p.tw) * 14 * scale;
+    const tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 2 + p.tw * 3));
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(x, y);
+    ctx.strokeStyle = rgba(bright, 0.1 * tw);
+    ctx.lineWidth = Math.max(0.5, 0.8 * scale);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y, (p.r * 0.9 + 0.4) * scale, 0, Math.PI * 2);
+    ctx.fillStyle = rgba(bright, 0.65 * tw);
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = "source-over";
+
+  // pointer core
+  ctx.beginPath();
+  ctx.arc(px, py, Math.max(2, 4.5 * scale), 0, Math.PI * 2);
+  ctx.fillStyle = rgba(bright, 0.9);
+  ctx.fill();
+}
+
 function drawScene(
   ctx: CanvasRenderingContext2D,
   def: LiveWallpaperDef,
@@ -60,9 +295,24 @@ function drawScene(
   h: number,
   timeMs: number,
   particles: Particle[],
+  pointer: PointerState,
 ): void {
   const t = timeMs / 1000;
   const [base, mid, bright] = def.colors;
+
+  if (def.kind === "daynight") {
+    drawDayNight(ctx, w, h, timeMs, particles);
+    return;
+  }
+  if (def.kind === "visualizer") {
+    drawVisualizer(ctx, def, w, h, t);
+    return;
+  }
+  if (def.kind === "cursor") {
+    drawCursorParticles(ctx, def, w, h, t, particles, pointer);
+    return;
+  }
+
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, w, h);
 
@@ -77,7 +327,7 @@ function drawScene(
     ];
     for (const b of blobs) {
       const x = w * (0.5 + 0.34 * Math.sin(t * b.fx * Math.PI * 2 + b.px));
-      const y = h * (0.5 + 0.34 * Math.cos(t * b.fy * Math.PI * 2 + b.py) * (h > 0 ? 1 : 1));
+      const y = h * (0.5 + 0.34 * Math.cos(t * b.fy * Math.PI * 2 + b.py));
       const r = Math.max(w, h) * b.r;
       const g = ctx.createRadialGradient(x, y, 0, x, y, r);
       g.addColorStop(0, rgba(b.c, 0.55));
@@ -140,6 +390,7 @@ export default function LiveWallpaper({
 }) {
   const settings = useOsSettings();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pointerRef = useRef<PointerState>({ x: 0, y: 0, active: false });
   const def = liveWallpaperOf(wallpaperId);
   const reduceMotion = settings.reduceMotion;
 
@@ -162,13 +413,39 @@ export default function LiveWallpaper({
       h = Math.max(2, Math.round(rect.height * dpr * scale));
       canvas.width = w;
       canvas.height = h;
-      particles = makeParticles(w, h, preview ? 36 : Math.min(90, Math.round((w * h) / 16000)));
-      drawScene(ctx, def, w, h, performance.now(), particles);
+      particles = makeParticles(w, h, preview ? 36 : Math.min(120, Math.round((w * h) / 14000)));
+      pointerRef.current = preview
+        ? { x: w * 0.5, y: h * 0.55, active: true }
+        : { x: w * 0.5, y: h * 0.5, active: false };
+      drawScene(ctx, def, w, h, performance.now(), particles, pointerRef.current);
     };
     resize();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     ro?.observe(canvas);
     window.addEventListener("resize", resize);
+
+    // Interactive wallpapers: track the pointer in backing-store coords.
+    const setPointer = (clientX: number, clientY: number) => {
+      if (preview) return;
+      const rect = canvas.getBoundingClientRect();
+      const sx = w / Math.max(1, rect.width);
+      const sy = h / Math.max(1, rect.height);
+      pointerRef.current = {
+        x: (clientX - rect.left) * sx,
+        y: (clientY - rect.top) * sy,
+        active: true,
+      };
+    };
+    const onPointerMove = (e: PointerEvent) => setPointer(e.clientX, e.clientY);
+    const onTouchMove = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (touch) setPointer(touch.clientX, touch.clientY);
+    };
+    const interactive = !preview && def.kind === "cursor";
+    if (interactive) {
+      window.addEventListener("pointermove", onPointerMove, { passive: true });
+      window.addEventListener("touchmove", onTouchMove, { passive: true });
+    }
 
     const prefersReduced =
       typeof window.matchMedia === "function" &&
@@ -178,6 +455,10 @@ export default function LiveWallpaper({
       return () => {
         ro?.disconnect();
         window.removeEventListener("resize", resize);
+        if (interactive) {
+          window.removeEventListener("pointermove", onPointerMove);
+          window.removeEventListener("touchmove", onTouchMove);
+        }
       };
     }
 
@@ -202,7 +483,7 @@ export default function LiveWallpaper({
           if (p.x > w + 4) p.x = -4;
         }
       }
-      drawScene(ctx, def, w, h, now, particles);
+      drawScene(ctx, def, w, h, now, particles, pointerRef.current);
     };
     const start = () => {
       if (stopped || raf) return;
@@ -234,6 +515,10 @@ export default function LiveWallpaper({
       window.removeEventListener("resize", resize);
       document.removeEventListener("visibilitychange", onVis);
       unsubBattery();
+      if (interactive) {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("touchmove", onTouchMove);
+      }
     };
   }, [def, preview, reduceMotion]);
 

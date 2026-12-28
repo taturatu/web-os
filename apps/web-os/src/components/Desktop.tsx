@@ -9,14 +9,20 @@ import {
 import { useDevMode } from "../lib/devMode";
 import { useInstallFlow } from "../lib/installFlow";
 import AppIcon, { LucideGlyph } from "./AppIcon";
-import { useIsMobile, useIsShortScreen } from "../lib/useIsMobile";
+import { useIsMobile, useIsNarrowPhone, useIsShortScreen } from "../lib/useIsMobile";
 import {
+  EXCLUSIVE_WALLPAPERS,
+  SHARE_WALLPAPERS,
+  SHELL_THEMES,
+  WALLPAPERS,
   desktopIconSizeOf,
   desktopStyleOf,
+  getSettings,
   loadWallpaperLinkState,
   restoreWindowsOf,
   resolveInitialDesktopIcons,
   saveWallpaperLinkState,
+  setShellTheme,
   shellThemeOf,
   themeDefaultWallpaperId,
   updateSettings,
@@ -27,6 +33,18 @@ import {
   wallpaperSignature,
   type ShellTheme,
 } from "../lib/settings";
+import { LIVE_WALLPAPERS } from "../lib/liveWallpaper";
+import { applyOsSkin, findOsSkin } from "../lib/osSkins";
+import { OS_ACTION_EVENT, type OsAction } from "../lib/osActions";
+import { shareToNotepad } from "../lib/share";
+import { setSfxEnabled } from "../lib/sfx";
+import {
+  clearMiniAppHash,
+  hashHasMiniAppPayload,
+  miniAppPayloadFromHash,
+  stashPendingMiniApp,
+} from "../lib/miniAppShare";
+import { GuidedTourHost } from "./GuidedTour";
 import { toggleWindowOverview } from "./WindowOverview";
 import "../lib/i18n/wave6";
 import WindowFrame from "./WindowFrame";
@@ -875,7 +893,8 @@ function DesktopInner() {
   const wpFx = wallpaperFxFilter(settings);
   const { installed } = useInstalledApps();
   const { justInstalled } = useInstallFlow();
-  const isMobile = useIsMobile();
+  const narrowPhone = useIsNarrowPhone();
+  const isMobile = useIsMobile() || narrowPhone;
   const isShort = useIsShortScreen();
   const userDefs = useUserAppDefs();
   const supporterUnlocked = useSupporterAppUnlocked();
@@ -1198,6 +1217,104 @@ function DesktopInner() {
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Shared mini app URL (#wosmini=...): stash the decoded payload and
+  // open ミニアプリ工房, which imports and selects it (AppStudioApp).
+  useEffect(() => {
+    if (!hashHasMiniAppPayload(window.location.hash)) return;
+    const payload = miniAppPayloadFromHash(window.location.hash);
+    clearMiniAppHash();
+    if (!payload) return;
+    stashPendingMiniApp(payload);
+    const studio = appById("appstudio");
+    if (!studio) return;
+    const timer = window.setTimeout(() => {
+      wm.openWindow(studio.id, appTitle(studio), studio.icon);
+    }, 500);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // OS action bus host (2026-12-28, lib/osActions): AI apps and quick
+  // commands send typed actions; the shell resolves and executes them.
+  useEffect(() => {
+    const openById = (id: string): boolean => {
+      const def: AppDef | undefined =
+        APPS.find((a) => a.id === id) ??
+        userDefs.find((a) => a.id === id) ??
+        (devMode ? HIDDEN_APPS.find((a) => a.id === id) : undefined);
+      if (!def) return false;
+      const existing = wm.windows.find((w) => w.appId === def.id);
+      if (existing) wm.taskbarActivate(existing.id);
+      else wm.openWindow(def.id, appTitle(def), def.icon);
+      return true;
+    };
+    const onAction = (e: Event) => {
+      const a = (e as CustomEvent<OsAction>).detail;
+      if (!a || typeof a !== "object") return;
+      if (a.type === "open-app") {
+        openById(a.appId);
+      } else if (a.type === "open-app-name") {
+        const q = a.name.trim().toLowerCase().replace(/\s+/g, "");
+        if (!q) return;
+        const pool = [...APPS, ...userDefs, ...(devMode ? HIDDEN_APPS : [])];
+        const hit =
+          pool.find((x) => x.id.toLowerCase() === q) ??
+          pool.find((x) => appTitle(x).toLowerCase().replace(/\s+/g, "") === q) ??
+          pool.find((x) => appTitle(x).toLowerCase().replace(/\s+/g, "").includes(q)) ??
+          pool.find((x) => q.includes(appTitle(x).toLowerCase().replace(/\s+/g, "")));
+        if (hit) openById(hit.id);
+        else
+          postNotification(
+            "Web OS",
+            t("アプリが見つかりません"),
+            t("「{name}」というアプリは見つかりませんでした", { name: a.name }),
+          );
+      } else if (a.type === "open-url") {
+        if (/^https?:\/\//i.test(a.url)) {
+          requestBrowserOpen(a.url);
+          ensureBrowserWindow();
+        }
+      } else if (a.type === "skin") {
+        const skin = findOsSkin(a.skin);
+        if (skin) applyOsSkin(skin.id);
+      } else if (a.type === "theme") {
+        const q = a.theme.trim().toLowerCase();
+        const hit = SHELL_THEMES.find(
+          (th) =>
+            th.id === q ||
+            th.name.toLowerCase() === q ||
+            th.name.toLowerCase().replace(/\s+/g, "") === q.replace(/\s+/g, "") ||
+            th.name.toLowerCase().includes(q),
+        );
+        if (hit) setShellTheme(hit.id);
+        else {
+          const skin = findOsSkin(a.theme);
+          if (skin) applyOsSkin(skin.id);
+        }
+      } else if (a.type === "wallpaper") {
+        const q = a.wallpaperId.trim().toLowerCase();
+        const all = [...WALLPAPERS, ...EXCLUSIVE_WALLPAPERS, ...SHARE_WALLPAPERS];
+        const hit =
+          all.find((w) => w.id.toLowerCase() === q) ??
+          all.find((w) => w.name.toLowerCase().includes(q));
+        if (hit) {
+          updateSettings({ wallpaperId: hit.id });
+          saveWallpaperLinkState({ sig: wallpaperSignature(getSettings()), customized: true });
+        } else {
+          const live = LIVE_WALLPAPERS.find((w) => w.id === q || w.name.toLowerCase().includes(q));
+          if (live) updateSettings({ wallpaperId: live.id });
+        }
+      } else if (a.type === "sound") {
+        setSfxEnabled(a.on);
+      } else if (a.type === "note") {
+        shareToNotepad({ title: a.title || t("AIメモ"), text: a.text });
+      }
+    };
+    window.addEventListener(OS_ACTION_EVENT, onAction);
+    return () => window.removeEventListener(OS_ACTION_EVENT, onAction);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wm, userDefs, devMode]);
 
   // 復元ポイント (Wave 11): the desktop mounts only after
   // OOBE / unlock, which is exactly "once the user is in" — the
@@ -2439,6 +2556,7 @@ function DesktopInner() {
   return (
     <div
       ref={rootRef}
+      data-tour="desktop"
       className="relative h-full w-full overflow-hidden"
       onDragOver={(e) => {
         if (!dragHasHostFiles(e)) return;
@@ -3147,7 +3265,7 @@ function DesktopInner() {
                 role="menuitem"
               >
                 <span className="w-4" />
-                {t("アイコン配置をリセット")}
+                {t("グリッドに自動整列（配置リセット）")}
               </button>
             )}
             <div
@@ -3510,6 +3628,9 @@ export default function Desktop() {
           dialog behind every app context menu. Mounted with the
           other shell-wide hosts so the phone shell reaches it too. */}
       <CustomIconPickerHost />
+      {/* First-visit guided tour (2026-12-28): 3 steps, skippable;
+          re-openable from Settings → デザイン. */}
+      <GuidedTourHost />
     </>
   );
 }

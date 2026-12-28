@@ -93,6 +93,7 @@ export const DESKTOP_WIDGET_DEFS = [
   { id: "weather", label: "天気" },
   { id: "note", label: "付箋" },
   { id: "system", label: "システム" },
+  { id: "perf", label: "FPS・メモリ" },
   { id: "hint", label: "使い方の種" },
   { id: "calendar", label: "カレンダー" },
   { id: "todo", label: "やること" },
@@ -130,6 +131,7 @@ export const DEFAULT_OFF_WIDGETS: readonly string[] = [
   "weather",
   "note",
   "system",
+  "perf",
   "hint",
   "worldclock",
   "countdown",
@@ -731,6 +733,116 @@ function SystemWidget() {
 }
 
 /** Wave 10 B10: today's 使い方の種 card in widget form. */
+interface JsHeap {
+  usedJSHeapSize: number;
+  totalJSHeapSize: number;
+  jsHeapSizeLimit: number;
+}
+
+/** Realtime FPS + JS heap usage (2026-12-28). FPS is measured from
+ *  requestAnimationFrame; the heap comes from the Chromium-only
+ *  performance.memory and is shown as "not available" elsewhere —
+ *  never invented. */
+function PerfWidget() {
+  const [fps, setFps] = useState<number | null>(null);
+  const [heap, setHeap] = useState<JsHeap | null>(null);
+  const [supported, setSupported] = useState(false);
+  const [cores] = useState<number | null>(
+    typeof navigator !== "undefined" && typeof navigator.hardwareConcurrency === "number"
+      ? navigator.hardwareConcurrency
+      : null,
+  );
+  const [online, setOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
+
+  useEffect(() => {
+    let frames = 0;
+    let last = performance.now();
+    let raf = 0;
+    let stopped = false;
+    const loop = (now: number) => {
+      if (stopped) return;
+      frames += 1;
+      const dt = now - last;
+      if (dt >= 500) {
+        setFps(Math.round((frames * 1000) / dt));
+        frames = 0;
+        last = now;
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    const perf = performance as Performance & { memory?: JsHeap };
+    const memTimer = window.setInterval(() => {
+      if (perf.memory) {
+        setSupported(true);
+        setHeap({
+          usedJSHeapSize: perf.memory.usedJSHeapSize,
+          totalJSHeapSize: perf.memory.totalJSHeapSize,
+          jsHeapSizeLimit: perf.memory.jsHeapSizeLimit,
+        });
+      } else {
+        setSupported(false);
+      }
+    }, 800);
+    const onNet = () => setOnline(navigator.onLine);
+    window.addEventListener("online", onNet);
+    window.addEventListener("offline", onNet);
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(raf);
+      window.clearInterval(memTimer);
+      window.removeEventListener("online", onNet);
+      window.removeEventListener("offline", onNet);
+    };
+  }, []);
+
+  const heapPct = heap && heap.jsHeapSizeLimit > 0 ? Math.min(100, Math.round((heap.usedJSHeapSize / heap.jsHeapSizeLimit) * 100)) : 0;
+  return (
+    <div className="text-[13px]">
+      <div className="flex items-baseline gap-2">
+        <span className="font-mono text-3xl font-bold tabular-nums leading-none">
+          {fps === null ? "—" : fps}
+        </span>
+        <span className="text-xs text-slate-300">FPS</span>
+        <span className="ml-auto rounded-full bg-white/10 px-2 py-0.5 text-[10px] text-slate-300">
+          {online ? t("オンライン") : t("オフライン")}
+        </span>
+      </div>
+      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+        <div
+          className="h-full rounded-full bg-emerald-400 transition-all"
+          style={{ width: `${Math.min(100, Math.round(((fps ?? 0) / 60) * 100))}%` }}
+        />
+      </div>
+      <div className="mt-2.5 space-y-1 text-[11px] text-slate-300">
+        {supported && heap ? (
+          <>
+            <div className="flex justify-between gap-2">
+              <span>{t("JSメモリ使用量")}</span>
+              <span className="font-mono tabular-nums">
+                {formatBytes(heap.usedJSHeapSize)} / {formatBytes(heap.jsHeapSizeLimit)}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              <div className="h-full rounded-full bg-sky-400 transition-all" style={{ width: `${heapPct}%` }} />
+            </div>
+          </>
+        ) : (
+          <p className="text-slate-400">
+            {t("JSメモリ使用量はこのブラウザでは取得できません（FPSは実測値です）")}
+          </p>
+        )}
+        {cores !== null && (
+          <div className="flex justify-between gap-2 text-slate-400">
+            <span>{t("CPUスレッド")}</span>
+            <span className="font-mono">{cores}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function HintWidget() {
   const read = useReadHints();
   const wm = useWindowManager();
@@ -2784,6 +2896,7 @@ const WIDGET_VIEWS: Record<string, () => ReactNode> = {
   weather: WeatherWidget,
   note: NoteWidget,
   system: SystemWidget,
+  perf: PerfWidget,
   hint: HintWidget,
   calendar: CalendarWidget,
   todo: TodoWidget,
@@ -2951,7 +3064,7 @@ function WidgetLayer() {
   };
   const shown = (id: string) => !hidden.includes(id);
   return (
-    <div ref={layerRef} className="pointer-events-none absolute inset-0 z-[5]">
+    <div ref={layerRef} data-tour="widgets" className="pointer-events-none absolute inset-0 z-[5]">
       {DESKTOP_WIDGET_DEFS.filter((def) => shown(def.id)).map((def) => {
         const View = WIDGET_VIEWS[def.id];
         if (!View) return null;

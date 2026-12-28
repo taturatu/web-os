@@ -5,6 +5,7 @@ import { clearSavedWindows } from "../lib/sessionRestore";
 import { takeSettingsPageFor } from "../lib/storeIntent";
 import { setChromebookMode, useChromebookMode } from "../lib/chromebookMode";
 import ThemePreview from "../components/ThemePreview";
+import { EnvironmentPanel, OsSkinBlock, ShareCenterPanel } from "../components/SettingsExtras";
 import { useWindowManager } from "../wm/WindowManager";
 import { APPS, appById, appTitle } from "./registry";
 import { loadStartupApps, saveStartupApps } from "../lib/startupApps";
@@ -1267,6 +1268,9 @@ function SettingsPlusPanel() {
             {shownShortcuts.length === 0 && <li className="text-slate-500">{t("見つかりませんでした")}</li>}
           </ul>
         </div>
+
+        <ShareCenterPanel />
+        <EnvironmentPanel />
       </div>
     </section>
   );
@@ -1590,6 +1594,7 @@ function DesignPanel() {
   return (
     <section className="mb-6">
       <h2 className="mb-2 text-sm font-semibold text-slate-600 dark:text-slate-300">{t("デザイン（レイアウト）")}</h2>
+      <OsSkinBlock />
       <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
         {SHELL_THEMES.map((th) => (
           <button
@@ -3357,24 +3362,24 @@ interface SettingsPageDef {
  * panel.
  */
 const PAGE_KEYWORDS: Record<string, string> = {
-  system: "ストレージ 暗号化 通知 バックアップ 診断 起動 設定ツール ポップアップ Chromebook インポート エクスポート",
-  personal: "壁紙 テーマ色 アクセント デザイン レイアウト ウィジェット ライト ダーク カラースキーム 外観 アイコン カスタムアイコン 表示形式 デスクトップの表示形式 タイル アイコンサイズ 外観モード ウィジェットごとの表示 窓の見た目 影 角丸 最小化 シェルモード",
+  system: "ストレージ 暗号化 通知 バックアップ 診断 起動 設定ツール ポップアップ Chromebook インポート エクスポート 環境 共有 招待 シェア 特典",
+  personal: "壁紙 テーマ色 アクセント デザイン レイアウト ウィジェット ライト ダーク カラースキーム 外観 アイコン カスタムアイコン 表示形式 デスクトップの表示形式 タイル アイコンサイズ 外観モード ウィジェットごとの表示 窓の見た目 影 角丸 最小化 シェルモード スキン ガラス 半透明 効果音 サウンド ツアー ガイド",
   apps: "インストール オフライン 保存 アプリ",
   accounts: "ユーザー パスワード パターン 生体認証 アカウント ロック",
   timelang: "言語 時計 24時間 24時間表示 秒 秒を表示 日本語 英語",
   accessibility: "文字サイズ 動き コントラスト 透明度 軽量化 アニメーション ぼかし",
   privacy: "暗号化 データ暗号化 パスフレーズ 画面ロック 自動ロック PIN パターン 履歴 消去 開発者 プライバシー セキュリティ",
-  general: "言語 時計 ストレージ 起動 インストール 設定ツール 通知 診断 ポップアップ 24時間表示 秒を表示",
-  appearance: "デザイン テーマ色 アクセント ライト ダーク カラースキーム ウィジェット 外観 アイコン カスタムアイコン 表示形式 デスクトップの表示形式 タイル アイコンサイズ 外観モード ウィジェットごとの表示 窓の見た目 影 角丸 最小化",
+  general: "言語 時計 ストレージ 起動 インストール 設定ツール 通知 診断 ポップアップ 24時間表示 秒を表示 環境 共有 招待 シェア 特典",
+  appearance: "デザイン テーマ色 アクセント ライト ダーク カラースキーム ウィジェット 外観 アイコン カスタムアイコン 表示形式 デスクトップの表示形式 タイル アイコンサイズ 外観モード ウィジェットごとの表示 窓の見た目 影 角丸 最小化 スキン ガラス 半透明 効果音 サウンド ツアー ガイド",
   wallpaper: "壁紙 画像 背景",
-  display: "夜間ライト 表示 明るさ ライト ダーク ウィジェット アイコン カスタムアイコン 表示形式 デスクトップの表示形式 タイル アイコンサイズ 外観モード ウィジェットごとの表示 窓の見た目 影 角丸 最小化",
+  display: "夜間ライト 表示 明るさ ライト ダーク ウィジェット アイコン カスタムアイコン 表示形式 デスクトップの表示形式 タイル アイコンサイズ 外観モード ウィジェットごとの表示 窓の見た目 影 角丸 最小化 スキン ガラス 半透明 効果音 サウンド", 
   desktopdock: "シェルモード デスクトップ スマホモード ドック",
   account: "ユーザー パスワード パターン 生体認証 アカウント ロック",
   storage: "ストレージ 使用量 オフライン 保存 キャッシュ",
   cbmode: "Chromebookモード プロファイル",
   developer: "開発者モード 診断 エラー",
   security: "ユーザー パスワード パターン 生体認証 暗号化 データ暗号化 画面ロック 自動ロック 履歴 セキュリティ",
-  wallpaperstyle: "壁紙 テーマ色 アクセント デザイン ライト ダーク ウィジェット スタイル アイコン カスタムアイコン 表示形式 デスクトップの表示形式 タイル アイコンサイズ 外観モード ウィジェットごとの表示 窓の見た目 影 角丸 最小化",
+  wallpaperstyle: "壁紙 テーマ色 アクセント デザイン ライト ダーク ウィジェット スタイル アイコン カスタムアイコン 表示形式 デスクトップの表示形式 タイル アイコンサイズ 外観モード ウィジェットごとの表示 窓の見た目 影 角丸 最小化 スキン ガラス 半透明 効果音 サウンド",
   region: "言語 地域 日本語 英語",
   datetime: "時計 日付 時刻 24時間 24時間表示 秒 秒を表示",
   users: "ユーザー パスワード パターン 生体認証 アカウント",

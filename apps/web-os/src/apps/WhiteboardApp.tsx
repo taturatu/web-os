@@ -3,6 +3,16 @@ import { LucideGlyph } from "../components/AppIcon";
 
 import { t } from "../lib/i18n";
 import "./i18n/WhiteboardApp";
+import {
+  buildRoomSnapshotUrl,
+  buildRoomUrl,
+  getRoomCode,
+  randomRoomCode,
+  setRoomCode,
+  takeRoomSnapshotFromHash,
+  useRoomChannel,
+} from "../lib/roomSync";
+import { markShareIssued } from "../lib/shareRewards";
 
 /**
  * Infinite Whiteboard — Wave 4 (2026-12-13).
@@ -197,6 +207,8 @@ export default function WhiteboardApp() {
   const [spaceDown, setSpaceDown] = useState(false);
   const [notice, setNotice] = useState("");
   const [sizePx, setSizePx] = useState({ w: 300, h: 200 });
+  const [room, setRoom] = useState<string | null>(() => getRoomCode());
+  const [roomCopied, setRoomCopied] = useState(false);
 
   const undoRef = useRef<WbElement[][]>([]);
   const redoRef = useRef<WbElement[][]>([]);
@@ -211,6 +223,69 @@ export default function WhiteboardApp() {
   elementsRef.current = elements;
   const viewRef = useRef(view);
   viewRef.current = view;
+
+  // Realtime collaborative room (2026-12-28, lib/roomSync): same-
+  // browser tabs sync live over BroadcastChannel; another device can
+  // import the drawing from the shared room URL's #rstate= snapshot.
+  type WbRoomMsg = { type: "state" | "sync"; elements?: WbElement[] };
+  const sendRef = useRef<(msg: WbRoomMsg) => void>(() => {});
+  const roomRef = useRef<string | null>(room);
+  roomRef.current = room;
+  const { send: sendRoom, peers } = useRoomChannel<WbRoomMsg>(room, (msg) => {
+    if (!room || !msg || typeof msg !== "object") return;
+    if (msg.type === "sync") {
+      sendRef.current({ type: "state", elements: elementsRef.current });
+      return;
+    }
+    if (msg.type === "state" && Array.isArray(msg.elements)) {
+      const seen = new Set<string>();
+      const remote = msg.elements.filter((el) => {
+        if (!el || typeof el.id !== "string" || seen.has(el.id)) return false;
+        seen.add(el.id);
+        return true;
+      });
+      setElements(remote);
+    }
+  });
+  sendRef.current = sendRoom;
+
+  const enterRoom = () => {
+    const code = room ?? randomRoomCode("wb");
+    setRoom(code);
+    setRoomCode(code);
+    setRoomCopied(false);
+    setNotice(t("ルームに参加しました（同じブラウザの別タブとライブ同期します）"));
+    window.setTimeout(() => sendRef.current({ type: "sync" }), 450);
+  };
+  const leaveRoom = () => {
+    setRoom(null);
+    setRoomCode(null);
+    setNotice(t("ルームを退出しました"));
+  };
+  const copyRoomLink = () => {
+    if (!room) return;
+    const url = buildRoomSnapshotUrl(room, elements) ?? buildRoomUrl(room);
+    markShareIssued();
+    void navigator.clipboard?.writeText(url).then(() => {
+      setRoomCopied(true);
+      window.setTimeout(() => setRoomCopied(false), 1800);
+    }).catch(() => {});
+  };
+
+  useEffect(() => {
+    const snap = takeRoomSnapshotFromHash<WbElement[]>();
+    if (Array.isArray(snap)) {
+      const clean = snap.filter((el) => el && typeof el.id === "string" && typeof el.kind === "string");
+      if (clean.length > 0) {
+        setElements(clean);
+        setNotice(t("共有リンクからボードを取り込みました"));
+      }
+    }
+    if (roomRef.current) {
+      window.setTimeout(() => sendRef.current({ type: "sync" }), 650);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* ---------- persistence ---------- */
   useEffect(() => {
@@ -321,6 +396,7 @@ export default function WhiteboardApp() {
     setCanUndo(true);
     setCanRedo(false);
     setElements(next);
+    if (room) sendRef.current({ type: "state", elements: next });
   };
   const undo = () => {
     const prev = undoRef.current.pop();
@@ -610,6 +686,19 @@ export default function WhiteboardApp() {
         <button type="button" onClick={() => setView(DEFAULT_VIEW)} className="rounded-full bg-black/5 px-3 py-1.5 text-xs hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/20">{t("表示をリセット")}</button>
         <button type="button" onClick={clearAll} className="rounded-full bg-black/5 px-3 py-1.5 text-xs hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/20">{t("すべて消す")}</button>
         <button type="button" onClick={exportPng} className="rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500">{t("PNGで書き出す")}</button>
+        {!room ? (
+          <button type="button" onClick={enterRoom} className="rounded-full bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500">{t("ルーム共同編集")}</button>
+        ) : (
+          <span className="flex flex-wrap items-center gap-1.5 rounded-full bg-violet-500/15 px-2.5 py-1 text-xs ring-1 ring-violet-400/40">
+            <span className="text-slate-500 dark:text-slate-300">{t("ルーム")}:</span>
+            <span className="font-mono text-[11px]">{room}</span>
+            <span className="text-slate-500 dark:text-slate-400">{peers > 0 ? t("{n}人", { n: peers + 1 }) : t("1人")}</span>
+            <button type="button" onClick={copyRoomLink} className="rounded-full bg-black/5 px-2 py-0.5 hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/20">
+              {roomCopied ? t("コピーしました") : t("共有リンク")}</button>
+            <button type="button" onClick={() => sendRoom({ type: "sync" })} className="rounded-full bg-black/5 px-2 py-0.5 hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/20">{t("同期")}</button>
+            <button type="button" onClick={leaveRoom} className="rounded-full bg-black/5 px-2 py-0.5 hover:bg-black/10 dark:bg-white/10 dark:hover:bg-white/20">{t("退出")}</button>
+          </span>
+        )}
       </div>
       <div ref={wrapRef} className="relative min-h-0 flex-1">
         <canvas

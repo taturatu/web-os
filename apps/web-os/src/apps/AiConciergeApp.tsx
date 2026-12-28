@@ -30,6 +30,7 @@ import {
 import { shareToNotepad } from "../lib/share";
 import { WHATS_NEW } from "./whatsnew";
 import { lockNow } from "../lib/users";
+import { dispatchOsAction, parseOsCommand } from "../lib/osActions";
 import { t } from "../lib/i18n";
 import { I18nText } from "../components/I18nText";
 
@@ -132,7 +133,7 @@ interface Msg {
 }
 
 const GREETING_KEY =
-  "こんにちは！ OSのことなら何でもお聞きください。アプリを開いたり閉じたり、テーマや壁紙を変えたり、設定を切り替えたり、計算したりできます（オフラインで動きます）。";
+  "こんにちは！ OSのことなら何でもお聞きください。アプリを開いたり閉じたり、テーマや壁紙を変えたり、設定を切り替えたり、計算したりできます（オフラインで動きます）。「メモ帳に書いて: 〇〇」「ブラウザで example.com」「テーマ macOS」「スキン サイバー」のような頼み方もできます。";
 
 export default function AiConciergeApp() {
   const wm = useWindowManager();
@@ -267,6 +268,15 @@ export default function AiConciergeApp() {
     const text = raw.trim();
     if (!text) return;
     setMsgs((m) => [...m, { role: "user", text }]);
+
+    // OS action bus (2026-12-28): note / URL / theme / skin / app
+    // commands go through lib/osActions, executed by the Desktop host.
+    const osCmd = parseOsCommand(text);
+    if (osCmd) {
+      dispatchOsAction(osCmd.action);
+      reply(osCmd.reply);
+      return;
+    }
 
     const settings = getSettings();
     const themeId = shellThemeOf(settings);
