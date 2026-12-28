@@ -464,13 +464,6 @@ const dict: Dict = {
   "it": "Estrattore self-hosted",
   "ru": "Собственный экстрактор"
  },
- "自前抽出器": {
-  "en": "Self-hosted extractor",
-  "zh": "自托管提取器",
-  "ar": "المستخرج المستضاف ذاتيًا",
-  "it": "Estrattore self-hosted",
-  "ru": "Собственный экстрактор"
- },
  "取得先：": {
   "en": "Source:",
   "zh": "获取来源：",

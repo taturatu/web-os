@@ -512,7 +512,7 @@ export interface RxConfig {
  *  tasks. */
 export const RX_CONFIG_FALLBACK: RxConfig = {
   taskUrl: "https://x.com/your-x-account/status/0000000000000000000",
-  scratchId: 0000000000,
+  scratchId: 0,
   scratchAuthor: "YourOwnerName",
   caps: { youtube: RX_CAPS.youtube, tiktok: RX_CAPS.tiktok },
 };
