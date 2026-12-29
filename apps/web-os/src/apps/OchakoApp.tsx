@@ -5,6 +5,7 @@ import { t } from "../lib/i18n";
 import { dispatchOsAction, parseOsCommand } from "../lib/osActions";
 import "./i18n/OchakoApp";
 import { I18nText } from "../components/I18nText";
+import { trackAiPrompt } from "../lib/activityAnalytics";
 /**
  * おちゃこAI — the user's own self-built chat AI ("おちゃこ"), whose
  * canonical home is the public site https://taturatu.github.io/ochako-web/
@@ -447,7 +448,11 @@ export default function OchakoApp() {
             ref={iframeRef}
             title={t("おちゃこAI（ブラウザ版）")}
             className="h-full w-full border-0"
-            onLoad={() => setLoaded(true)}
+            onLoad={() => {
+              setLoaded(true);
+              // Activity analytics: おちゃこAI opened (the chat itself lives in the cross-origin iframe).
+              trackAiPrompt("ochako");
+            }}
             allow="clipboard-write"
           />
         </div>

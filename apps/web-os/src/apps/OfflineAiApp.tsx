@@ -4,6 +4,7 @@ import type { MLCEngine } from "@mlc-ai/web-llm";
 import { t } from "../lib/i18n";
 import "./i18n/OfflineAiApp";
 import { I18nText } from "../components/I18nText";
+import { trackAiPrompt } from "../lib/activityAnalytics";
 
 /**
  * Offline AI chat — Wave 4 (2026-12-13).
@@ -192,6 +193,8 @@ export default function OfflineAiApp() {
   const runGeneration = async (history: Msg[]) => {
     const engine = engineRef.current;
     if (!engine || generating) return;
+    // Activity analytics: count the request only (never the prompt text).
+    trackAiPrompt("offline");
     setMessages([...history, { role: "assistant", content: "" }]);
     setGenerating(true);
     try {

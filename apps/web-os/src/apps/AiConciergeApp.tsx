@@ -33,6 +33,7 @@ import { lockNow } from "../lib/users";
 import { dispatchOsAction, parseOsCommand } from "../lib/osActions";
 import { t } from "../lib/i18n";
 import { I18nText } from "../components/I18nText";
+import { trackAiPrompt } from "../lib/activityAnalytics";
 
 /* ---- live data readers for the parser's question intents ----
  * Each reader goes straight to the owning app's store (the same
@@ -267,6 +268,8 @@ export default function AiConciergeApp() {
   const run = (raw: string) => {
     const text = raw.trim();
     if (!text) return;
+    // Activity analytics: count the request only (never the prompt text).
+    trackAiPrompt("concierge");
     setMsgs((m) => [...m, { role: "user", text }]);
 
     // OS action bus (2026-12-28): note / URL / theme / skin / app

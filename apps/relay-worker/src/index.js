@@ -4007,8 +4007,83 @@ const ACTIVITY_EVENT_TYPES = [
   "app_download",
   "video_view",
   "share_click",
+  "app_close",
+  "app_minimize",
+  "window_focus",
+  "spotlight_search",
+  "theme_change",
+  "skin_change",
+  "wallpaper_change",
+  "settings_change",
+  "file_action",
+  "ai_prompt",
+  "game_play",
+  "support_view",
+  "ad_gate_open",
+  "feedback_open",
+  "feedback_submit",
+  "oobe_step",
+  "oobe_complete",
+  "tour_step",
+  "tour_complete",
+  "entry_gate",
 ];
 const MAX_ACTIVITY_EVENTS = 200;
+const ACT_RETURN_INTERVALS = ["first", "lt1h", "same_day", "1to3d", "4to7d", "8to30d", "31d_plus"];
+const ACT_VISIT_BUCKETS = ["v1", "v2_3", "v4_10", "v11_30", "v31_100", "v100_plus"];
+
+function actAppKey(v) {
+  return typeof v === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(v) ? v : "";
+}
+
+function actPhaseKey(v) {
+  return typeof v === "string" && /^[A-Za-z0-9_.:-]{1,48}$/.test(v) ? v : "";
+}
+
+/** Sanitize the optional "ret" (return-interval) block of an activity record. */
+export function actSanitizeRet(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const interval = typeof raw.interval === "string" && ACT_RETURN_INTERVALS.includes(raw.interval) ? raw.interval : "";
+  if (!interval) return null;
+  const out = { interval };
+  if (typeof raw.bucket === "string" && ACT_VISIT_BUCKETS.includes(raw.bucket)) out.bucket = raw.bucket;
+  out.visitCount = actNum(raw.visitCount, 100000) || 1;
+  return out;
+}
+
+/** Sanitize the optional "exit" (drop-off context) block of an activity record. */
+export function actSanitizeExit(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const phase = actPhaseKey(raw.phase);
+  if (!phase) return null;
+  const out = { phase };
+  const app = actAppKey(raw.app);
+  if (app) out.app = app;
+  out.booted = raw.booted === true;
+  out.bootMs = actNum(raw.bootMs, 3600000);
+  if (typeof raw.oobeStep === "number" && Number.isFinite(raw.oobeStep)) {
+    out.oobeStep = Math.max(0, Math.min(99, Math.round(raw.oobeStep)));
+  }
+  if (raw.entryGate === "locked" || raw.entryGate === "passed") out.entryGate = raw.entryGate;
+  return out;
+}
+
+/** Sanitize the optional "appDwellMs" (per-app dwell delta) block. */
+export function actSanitizeDwell(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  let cnt = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (cnt >= 32) break;
+    const app = actAppKey(k);
+    const ms = actNum(v, 6 * 3600000);
+    if (app && ms > 0) {
+      out[app] = ms;
+      cnt += 1;
+    }
+  }
+  return out;
+}
 
 function actNum(v, max) {
   return typeof v === "number" && Number.isFinite(v) && v >= 0
@@ -4033,7 +4108,7 @@ function topEntries(rec, limit, valueFn) {
   return out;
 }
 
-async function readActivityStats(kv) {
+export async function readActivityStats(kv) {
   const list = await kv.list({ prefix: "act/", limit: 1000 });
   const records = [];
   for (const k of list.keys) {
@@ -4057,6 +4132,18 @@ async function readActivityStats(kv) {
   let totalActiveMs = 0;
   let totalWallMs = 0;
 
+  // 2026-12-29 「解析全部入り」aggregation state
+  const sessionReturn = new Map(); // sid -> { interval, bucket }
+  const sessionExit = new Map(); // sid -> latest exit context
+  const bootMsValues = [];
+  const appDwellTotals = {}; // app -> ms
+  const appDwellSessionSets = new Map(); // app -> Set(sid)
+  const oobeStepSets = new Map(); // step key -> Set(sid)
+  const tourStepSets = new Map(); // step key -> Set(sid)
+  const oobeComplete = {}; // kind -> count
+  const entryGateShow = new Set();
+  const entryGatePass = new Set();
+
   for (const r of records) {
     const sid = typeof r.sid === "string" && r.sid ? r.sid : "unknown";
     const active = actNum(r.activeMs, 86400000);
@@ -4076,6 +4163,30 @@ async function readActivityStats(kv) {
     daySet.add(sid);
     day.activeMs += active;
 
+    // Return interval: first non-empty one per session.
+    const ret = actSanitizeRet(r.ret);
+    if (ret && !sessionReturn.has(sid)) sessionReturn.set(sid, ret);
+
+    // Exit context: the latest record wins (records are time-ordered).
+    const exit = actSanitizeExit(r.exit);
+    if (exit) sessionExit.set(sid, exit);
+
+    // Per-app dwell deltas (sum across batches; sessions counted once per app).
+    if (r.appDwellMs && typeof r.appDwellMs === "object") {
+      for (const [app, v] of Object.entries(r.appDwellMs)) {
+        const key = actAppKey(app);
+        const ms = actNum(v, 6 * 3600000);
+        if (!key || ms <= 0) continue;
+        appDwellTotals[key] = (appDwellTotals[key] ?? 0) + ms;
+        let set = appDwellSessionSets.get(key);
+        if (!set) {
+          set = new Set();
+          appDwellSessionSets.set(key, set);
+        }
+        set.add(sid);
+      }
+    }
+
     const events = Array.isArray(r.events) ? r.events : [];
     for (const e of events) {
       if (!e || typeof e !== "object") continue;
@@ -4090,6 +4201,28 @@ async function readActivityStats(kv) {
       }
       if (typeof e.host === "string" && e.host) {
         hostTotals[e.host] = (hostTotals[e.host] ?? 0) + n;
+      }
+      // Funnel sets (distinct sessions).
+      if (t === "oobe_step" && typeof e.appId === "string" && e.appId) {
+        let set = oobeStepSets.get(e.appId);
+        if (!set) {
+          set = new Set();
+          oobeStepSets.set(e.appId, set);
+        }
+        set.add(sid);
+      } else if (t === "tour_step" && typeof e.appId === "string" && e.appId) {
+        let set = tourStepSets.get(e.appId);
+        if (!set) {
+          set = new Set();
+          tourStepSets.set(e.appId, set);
+        }
+        set.add(sid);
+      } else if (t === "oobe_complete") {
+        const kind = typeof e.appId === "string" && e.appId ? e.appId : "done";
+        oobeComplete[kind] = (oobeComplete[kind] ?? 0) + n;
+      } else if (t === "entry_gate") {
+        if (e.appId === "show") entryGateShow.add(sid);
+        else if (e.appId === "pass") entryGatePass.add(sid);
       }
     }
     daily[dayKey] = day;
@@ -4119,6 +4252,68 @@ async function readActivityStats(kv) {
   const byApp = {};
   for (const t of Object.keys(appTotals)) byApp[t] = topEntries(appTotals[t], 20, (v) => v);
 
+  // Return-interval distribution + visit-count buckets (per session).
+  const returnIntervals = {};
+  for (const k of ACT_RETURN_INTERVALS) returnIntervals[k] = 0;
+  const visitBuckets = {};
+  for (const k of ACT_VISIT_BUCKETS) visitBuckets[k] = 0;
+  for (const ret of sessionReturn.values()) {
+    if (ret.interval in returnIntervals) returnIntervals[ret.interval] += 1;
+    if (ret.bucket && ret.bucket in visitBuckets) visitBuckets[ret.bucket] += 1;
+  }
+
+  // Drop-off ranking: latest exit context per session.
+  const exitPhases = {};
+  const exitApps = {};
+  let exitBeforeBoot = 0;
+  let exitAfterBoot = 0;
+  for (const [sid, ex] of sessionExit) {
+    exitPhases[ex.phase] = (exitPhases[ex.phase] ?? 0) + 1;
+    if (ex.app) exitApps[ex.app] = (exitApps[ex.app] ?? 0) + 1;
+    if (ex.booted) {
+      exitAfterBoot += 1;
+      if (ex.bootMs > 0) bootMsValues.push(ex.bootMs);
+    } else {
+      exitBeforeBoot += 1;
+    }
+    const m = /^oobe_step_(\d+)$/.exec(ex.phase);
+    if (m) {
+      const key = `step_${m[1]}`;
+      let set = oobeStepSets.get(key);
+      if (!set) {
+        set = new Set();
+        oobeStepSets.set(key, set);
+      }
+      set.add(sid);
+    }
+  }
+  const avgBootMs = bootMsValues.length
+    ? Math.round(bootMsValues.reduce((s, v) => s + v, 0) / bootMsValues.length)
+    : 0;
+  const bootMsBuckets = { under1s: 0, "1to3s": 0, "3to10s": 0, "10sPlus": 0 };
+  for (const ms of bootMsValues) {
+    if (ms < 1000) bootMsBuckets.under1s += 1;
+    else if (ms < 3000) bootMsBuckets["1to3s"] += 1;
+    else if (ms < 10000) bootMsBuckets["3to10s"] += 1;
+    else bootMsBuckets["10sPlus"] += 1;
+  }
+
+  // OOBE / tour funnels (sessions that reached each step).
+  const oobeFunnel = {};
+  for (const [k, set] of oobeStepSets) oobeFunnel[k] = set.size;
+  const tourFunnel = {};
+  for (const [k, set] of tourStepSets) tourFunnel[k] = set.size;
+
+  // Per-app dwell totals / average per session using the app.
+  const appDwellMs = topEntries(appDwellTotals, 30, (v) => v);
+  const appDwellAvgMs = {};
+  const appDwellSessions = {};
+  for (const app of Object.keys(appDwellMs)) {
+    const n = appDwellSessionSets.get(app)?.size ?? 0;
+    appDwellSessions[app] = n;
+    appDwellAvgMs[app] = n > 0 ? Math.round(appDwellTotals[app] / n) : 0;
+  }
+
   return {
     sessions,
     batches: records.length,
@@ -4131,6 +4326,21 @@ async function readActivityStats(kv) {
     byApp,
     byHost: topEntries(hostTotals, 20, (v) => v),
     daily: dailyOut,
+    exitPhases: topEntries(exitPhases, 30, (v) => v),
+    exitApps: topEntries(exitApps, 20, (v) => v),
+    exitBeforeBoot,
+    exitAfterBoot,
+    avgBootMs,
+    bootMsBuckets,
+    returnIntervals,
+    visitBuckets,
+    appDwellMs,
+    appDwellAvgMs,
+    appDwellSessions,
+    oobeFunnel,
+    tourFunnel,
+    oobeComplete,
+    entryGate: { show: entryGateShow.size, pass: entryGatePass.size },
   };
 }
 
@@ -4427,7 +4637,12 @@ export default {
           events.push(out);
         }
       }
-      if (events.length === 0 && activeMs <= 0) {
+      // 2026-12-29 「解析全部入り」: optional anonymous extras.
+      const ret = actSanitizeRet(data?.ret);
+      const exit = actSanitizeExit(data?.exit);
+      const appDwellMs = actSanitizeDwell(data?.appDwellMs);
+      const hasDwell = Object.keys(appDwellMs).length > 0;
+      if (events.length === 0 && activeMs <= 0 && !ret && !exit && !hasDwell) {
         return new Response(JSON.stringify({ ok: true, stored: false }), {
           headers: { "content-type": "application/json", ...cors },
         });
@@ -4435,6 +4650,9 @@ export default {
       const ts = Date.now();
       const id = `act/${ts}-${Math.random().toString(36).slice(2, 10)}`;
       const record = { ts, sid, flavor, activeMs, wallMs, events };
+      if (ret) record.ret = ret;
+      if (exit) record.exit = exit;
+      if (hasDwell) record.appDwellMs = appDwellMs;
       try {
         await kv.put(id, JSON.stringify(record), { expirationTtl: 90 * 24 * 60 * 60 });
       } catch {

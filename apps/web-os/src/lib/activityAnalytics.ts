@@ -1,19 +1,31 @@
 /**
  * Activity analytics (2026-12-29, owner request): measure how long a
  * visit stays and what the visitor did — dwell time (wall + visible/
- * active time) and action counts — with NO personal data.
+ * active time), per-app dwell, where the session left off (drop-off /
+ * exit context), return interval (anonymous local timestamps only) and
+ * action counts — with NO personal data.
  *
  * What is sent (POST <relay>/activity via gateFetch, batched):
- *   { v: 1, sid, flavor, activeMs, wallMs,
- *     events: [{ t: "app_open"|"url_open"|"app_download"|"video_view"|"share_click",
- *                appId?, host?, n? }] }
+ *   { v: 2, sid, flavor, activeMs, wallMs,
+ *     events: [{ t: "app_open"|"url_open"|..., appId?, host?, n? }],
+ *     ret?: { interval, bucket, visitCount },
+ *     exit: { phase, app?, booted, bootMs, oobeStep?, entryGate? },
+ *     appDwellMs?: { [appId]: ms } }
  *   - sid: a random per-tab session id (sessionStorage, no device id,
  *     no cookie, no IP sent by the client; the relay does not store IP
  *     or UA for these records);
  *   - host: hostname only (www. stripped, query/path dropped);
- *   - appId: a registry app id (or channel name for share_click);
+ *   - appId: a registry app id / small fixed key (event kind, step key,
+ *     settings category, …), never user text;
+ *   - ret: computed only from anonymous localStorage timestamps
+ *     (lastVisitAt / visitCount) — the interval bucket and visit count;
+ *   - exit: the current phase/screen + last active app, whether the
+ *     shell reached ready (booted) and how long boot took (bootMs);
+ *   - appDwellMs: incremental active milliseconds per app since the
+ *     last batch;
  *   - activeMs / wallMs / n: numbers only.
- *   No input text, no URL path/query, no e-mail, no identifiers.
+ *   No input text, no URL path/query, no file names/contents, no
+ *   e-mail, no identifiers of a person.
  *
  * The same totals are also kept locally (webos.activity.local.v1,
  * per-user namespaced) so the owner panel can show this device's
@@ -37,24 +49,73 @@ const ACTIVITY_URL = relayEndpoint("/activity");
 const SID_KEY = "webos.activity.sid.v1"; // sessionStorage (per tab session)
 const QUEUE_KEY = "webos.activity.queue.v1"; // sessionStorage outbox
 const LOCAL_KEY = "webos.activity.local.v1"; // localStorage (per user)
+const LAST_VISIT_KEY = "webos.activity.lastVisitAt.v1"; // localStorage (anonymous timestamp)
+const VISIT_COUNT_KEY = "webos.activity.visitCount.v1"; // localStorage (anonymous count)
+const VISIT_MARKED_KEY = "webos.activity.visitMarked.v1"; // sessionStorage
+const RET_KEY = "webos.activity.ret.v1"; // sessionStorage (return info of this tab visit)
+const RET_SENT_KEY = "webos.activity.retSent.v1"; // sessionStorage
+const EXIT_COUNTED_KEY = "webos.activity.exitCounted.v1"; // sessionStorage
+const DWELL_SEEN_KEY = "webos.activity.appDwellSeen.v1"; // sessionStorage
+const OOBE_SEEN_KEY = "webos.activity.oobeSeen.v1"; // sessionStorage
+const TOUR_SEEN_KEY = "webos.activity.tourSeen.v1"; // sessionStorage
+const ENTRY_SEEN_KEY = "webos.activity.entrySeen.v1"; // sessionStorage
+
 const FLUSH_INTERVAL_MS = 30_000;
 const MAX_BATCH_EVENTS = 120;
 const MAX_QUEUE_EVENTS = 400;
 const MAX_LOCAL_DAYS = 31;
 const MAX_HOST_REPEAT_MS = 4_000;
+const MAX_BATCH_APPS = 24;
 
 export type ActivityType =
   | "app_open"
   | "url_open"
   | "app_download"
   | "video_view"
-  | "share_click";
+  | "share_click"
+  | "app_close"
+  | "app_minimize"
+  | "window_focus"
+  | "spotlight_search"
+  | "theme_change"
+  | "skin_change"
+  | "wallpaper_change"
+  | "settings_change"
+  | "file_action"
+  | "ai_prompt"
+  | "game_play"
+  | "support_view"
+  | "ad_gate_open"
+  | "feedback_open"
+  | "feedback_submit"
+  | "oobe_step"
+  | "oobe_complete"
+  | "tour_step"
+  | "tour_complete"
+  | "entry_gate";
 
 export interface ActivityEvent {
   t: ActivityType;
   appId?: string;
   host?: string;
   n?: number;
+}
+
+export type ReturnInterval = "first" | "lt1h" | "same_day" | "1to3d" | "4to7d" | "8to30d" | "31d_plus";
+
+export interface ReturnInfo {
+  interval: ReturnInterval;
+  bucket: string;
+  visitCount: number;
+}
+
+export interface ExitContext {
+  phase: string;
+  app?: string;
+  booted: boolean;
+  bootMs: number;
+  oobeStep?: number;
+  entryGate?: "locked" | "passed";
 }
 
 export interface LocalActivityDay {
@@ -70,6 +131,21 @@ export interface LocalActivitySummary {
   apps: Record<string, number>;
   hosts: Record<string, number>;
   days: Record<string, { activeMs: number; actions: number }>;
+  exitPhases: Record<string, number>;
+  exitApps: Record<string, number>;
+  exitBeforeBoot: number;
+  exitAfterBoot: number;
+  avgBootMs: number;
+  bootMsBuckets: { under1s: number; "1to3s": number; "3to10s": number; "10sPlus": number };
+  returnIntervals: Record<string, number>;
+  visitBuckets: Record<string, number>;
+  appDwellMs: Record<string, number>;
+  appDwellAvgMs: Record<string, number>;
+  appDwellSessions: Record<string, number>;
+  oobeFunnel: Record<string, number>;
+  tourFunnel: Record<string, number>;
+  oobeComplete: Record<string, number>;
+  entryGate: { show: number; pass: number };
   updatedAt: number;
 }
 
@@ -79,17 +155,49 @@ interface LocalStore {
   apps: Record<string, number>;
   hosts: Record<string, number>;
   days: Record<string, LocalActivityDay>;
+  exits: Record<string, number>;
+  exitApps: Record<string, number>;
+  exitBeforeBoot: number;
+  exitAfterBoot: number;
+  bootMsSum: number;
+  bootMsCount: number;
+  bootMsBuckets: { under1s: number; "1to3s": number; "3to10s": number; "10sPlus": number };
+  returnIntervals: Record<string, number>;
+  visitBuckets: Record<string, number>;
+  appDwellMs: Record<string, number>;
+  appSessions: Record<string, number>;
+  oobeSteps: Record<string, number>;
+  tourSteps: Record<string, number>;
+  oobeComplete: Record<string, number>;
+  entryGate: Record<string, number>;
   updatedAt: number;
 }
 
-const EMPTY_LOCAL: LocalStore = {
-  totalActiveMs: 0,
-  actions: {},
-  apps: {},
-  hosts: {},
-  days: {},
-  updatedAt: 0,
-};
+function emptyLocal(): LocalStore {
+  return {
+    totalActiveMs: 0,
+    actions: {},
+    apps: {},
+    hosts: {},
+    days: {},
+    exits: {},
+    exitApps: {},
+    exitBeforeBoot: 0,
+    exitAfterBoot: 0,
+    bootMsSum: 0,
+    bootMsCount: 0,
+    bootMsBuckets: { under1s: 0, "1to3s": 0, "3to10s": 0, "10sPlus": 0 },
+    returnIntervals: {},
+    visitBuckets: {},
+    appDwellMs: {},
+    appSessions: {},
+    oobeSteps: {},
+    tourSteps: {},
+    oobeComplete: {},
+    entryGate: {},
+    updatedAt: 0,
+  };
+}
 
 const ACTIVITY_TYPES: ActivityType[] = [
   "app_open",
@@ -97,12 +205,40 @@ const ACTIVITY_TYPES: ActivityType[] = [
   "app_download",
   "video_view",
   "share_click",
+  "app_close",
+  "app_minimize",
+  "window_focus",
+  "spotlight_search",
+  "theme_change",
+  "skin_change",
+  "wallpaper_change",
+  "settings_change",
+  "file_action",
+  "ai_prompt",
+  "game_play",
+  "support_view",
+  "ad_gate_open",
+  "feedback_open",
+  "feedback_submit",
+  "oobe_step",
+  "oobe_complete",
+  "tour_step",
+  "tour_complete",
+  "entry_gate",
 ];
+
+const RETURN_INTERVALS: ReturnInterval[] = ["first", "lt1h", "same_day", "1to3d", "4to7d", "8to30d", "31d_plus"];
 
 function sanitizeAppKey(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const s = raw.trim().slice(0, 64);
   return /^[A-Za-z0-9_.:-]{1,64}$/.test(s) ? s : null;
+}
+
+function sanitizePhase(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.trim().slice(0, 48);
+  return /^[A-Za-z0-9_.:-]{1,48}$/.test(s) ? s : null;
 }
 
 function sanitizeHost(raw: unknown): string | null {
@@ -129,6 +265,16 @@ function flavorLabel(): string {
   return "other";
 }
 
+function numRecord(p: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (p && typeof p === "object" && !Array.isArray(p)) {
+    for (const [k, v] of Object.entries(p as Record<string, unknown>)) {
+      if (typeof v === "number" && Number.isFinite(v) && v > 0) out[k] = v;
+    }
+  }
+  return out;
+}
+
 /* ------------------------------- state ------------------------------- */
 
 let started = false;
@@ -139,11 +285,34 @@ let activeSince: number | null = null;
 let sentActiveMs = 0; // active ms already reported (or queued for reporting)
 let localActiveRecordedMs = 0; // active ms already written to the local aggregate
 let sessionStart = 0;
+let loadStartedAt = 0;
 let lastFlushAt = 0;
 let relayDisabled = false;
 let flushing = false;
 let timer: number | null = null;
 const lastHostSeen = new Map<string, number>();
+const lastTrackedAt = new Map<string, number>();
+
+// Phase / exit context
+let phase = "boot_splash";
+let phaseLocked = true; // gate / oobe / lock / splash: active app must not overwrite
+let activeApp: string | null = null;
+let oobeStep: number | null = null;
+let entryGateState: "locked" | "passed" | null = null;
+
+// Boot timing
+let booted = false;
+let bootMs = 0;
+
+// Per-app dwell (active + visible time)
+let appDwell: Record<string, number> = {};
+let appSpanSince: number | null = null;
+let appDwellSent: Record<string, number> = {};
+let localDwellRecorded: Record<string, number> = {};
+
+// Return interval (anonymous local timestamps only)
+let returnInfo: ReturnInfo | null = null;
+let retPending = false;
 
 function newId(): string {
   try {
@@ -212,12 +381,27 @@ function isVisible(): boolean {
   }
 }
 
+function finalizeAppSpan(now: number): void {
+  if (activeApp && appSpanSince != null) {
+    const ms = Math.max(0, now - appSpanSince);
+    if (ms > 0 && ms <= 6 * 60 * 60 * 1000) {
+      appDwell[activeApp] = (appDwell[activeApp] ?? 0) + ms;
+    }
+  }
+  appSpanSince = null;
+}
+
 function syncClock(now = Date.now()): void {
-  if (isVisible()) {
+  const vis = isVisible();
+  if (vis) {
     if (activeSince == null) activeSince = now;
-  } else if (activeSince != null) {
-    activeAccumMs += Math.max(0, now - activeSince);
-    activeSince = null;
+    if (activeApp && appSpanSince == null) appSpanSince = now;
+  } else {
+    if (activeSince != null) {
+      activeAccumMs += Math.max(0, now - activeSince);
+      activeSince = null;
+    }
+    if (appSpanSince != null) finalizeAppSpan(now);
   }
 }
 
@@ -225,24 +409,65 @@ function currentActiveMs(now = Date.now()): number {
   return activeAccumMs + (activeSince != null ? Math.max(0, now - activeSince) : 0);
 }
 
+function currentAppDwellMap(now = Date.now()): Record<string, number> {
+  const out: Record<string, number> = { ...appDwell };
+  if (activeApp && appSpanSince != null && isVisible()) {
+    const live = Math.max(0, now - appSpanSince);
+    if (live > 0) out[activeApp] = (out[activeApp] ?? 0) + live;
+  }
+  return out;
+}
+
+function throttled(key: string, ms: number, now = Date.now()): boolean {
+  const prev = lastTrackedAt.get(key);
+  if (prev !== undefined && now - prev < ms) return false;
+  lastTrackedAt.set(key, now);
+  if (lastTrackedAt.size > 200) lastTrackedAt.clear();
+  return true;
+}
+
 /* --------------------------- local aggregate --------------------------- */
 
 function loadLocal(): LocalStore {
+  const base = emptyLocal();
   try {
     const raw = localStorage.getItem(LOCAL_KEY);
-    if (!raw) return { ...EMPTY_LOCAL };
+    if (!raw) return base;
     const p = JSON.parse(raw) as Partial<LocalStore> | null;
-    if (!p || typeof p !== "object") return { ...EMPTY_LOCAL };
+    if (!p || typeof p !== "object") return base;
+    const buckets = (p.bootMsBuckets && typeof p.bootMsBuckets === "object"
+      ? (p.bootMsBuckets as Partial<LocalStore["bootMsBuckets"]>)
+      : {}) as Record<string, unknown>;
     return {
       totalActiveMs: typeof p.totalActiveMs === "number" && p.totalActiveMs >= 0 ? p.totalActiveMs : 0,
       actions: p.actions && typeof p.actions === "object" ? (p.actions as LocalStore["actions"]) : {},
       apps: p.apps && typeof p.apps === "object" ? (p.apps as Record<string, number>) : {},
       hosts: p.hosts && typeof p.hosts === "object" ? (p.hosts as Record<string, number>) : {},
       days: p.days && typeof p.days === "object" ? (p.days as Record<string, LocalActivityDay>) : {},
+      exits: numRecord(p.exits),
+      exitApps: numRecord(p.exitApps),
+      exitBeforeBoot: typeof p.exitBeforeBoot === "number" && p.exitBeforeBoot >= 0 ? p.exitBeforeBoot : 0,
+      exitAfterBoot: typeof p.exitAfterBoot === "number" && p.exitAfterBoot >= 0 ? p.exitAfterBoot : 0,
+      bootMsSum: typeof p.bootMsSum === "number" && p.bootMsSum >= 0 ? p.bootMsSum : 0,
+      bootMsCount: typeof p.bootMsCount === "number" && p.bootMsCount >= 0 ? p.bootMsCount : 0,
+      bootMsBuckets: {
+        under1s: typeof buckets.under1s === "number" ? buckets.under1s : 0,
+        "1to3s": typeof buckets["1to3s"] === "number" ? buckets["1to3s"] : 0,
+        "3to10s": typeof buckets["3to10s"] === "number" ? buckets["3to10s"] : 0,
+        "10sPlus": typeof buckets["10sPlus"] === "number" ? buckets["10sPlus"] : 0,
+      },
+      returnIntervals: numRecord(p.returnIntervals),
+      visitBuckets: numRecord(p.visitBuckets),
+      appDwellMs: numRecord(p.appDwellMs),
+      appSessions: numRecord(p.appSessions),
+      oobeSteps: numRecord(p.oobeSteps),
+      tourSteps: numRecord(p.tourSteps),
+      oobeComplete: numRecord(p.oobeComplete),
+      entryGate: numRecord(p.entryGate),
       updatedAt: typeof p.updatedAt === "number" ? p.updatedAt : 0,
     };
   } catch {
-    return { ...EMPTY_LOCAL };
+    return base;
   }
 }
 
@@ -256,6 +481,26 @@ function saveLocal(s: LocalStore): void {
   }
 }
 
+function sessionSet(key: string): Set<string> {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return new Set();
+    const p = JSON.parse(raw) as unknown;
+    if (Array.isArray(p)) return new Set(p.filter((x): x is string => typeof x === "string"));
+  } catch {
+    /* ignore */
+  }
+  return new Set();
+}
+
+function sessionSetSave(key: string, set: Set<string>): void {
+  try {
+    sessionStorage.setItem(key, JSON.stringify([...set].slice(-400)));
+  } catch {
+    /* ignore */
+  }
+}
+
 function localRecordEvents(events: ActivityEvent[]): void {
   if (events.length === 0) return;
   try {
@@ -263,6 +508,7 @@ function localRecordEvents(events: ActivityEvent[]): void {
     const dayKey = dateKey();
     const day: LocalActivityDay =
       s.days[dayKey] ?? { activeMs: 0, actions: {}, apps: {}, hosts: {} };
+    let dirty = false;
     for (const ev of events) {
       const n = ev.n ?? 1;
       day.actions[ev.t] = (day.actions[ev.t] ?? 0) + n;
@@ -275,8 +521,40 @@ function localRecordEvents(events: ActivityEvent[]): void {
         day.hosts[ev.host] = (day.hosts[ev.host] ?? 0) + n;
         s.hosts[ev.host] = (s.hosts[ev.host] ?? 0) + n;
       }
+      // Funnel counters (local fallback mirrors the relay aggregation):
+      // distinct per tab session so re-visits / back steps don't inflate.
+      if (ev.t === "oobe_step" && ev.appId) {
+        const seen = sessionSet(OOBE_SEEN_KEY);
+        if (!seen.has(ev.appId)) {
+          seen.add(ev.appId);
+          sessionSetSave(OOBE_SEEN_KEY, seen);
+          s.oobeSteps[ev.appId] = (s.oobeSteps[ev.appId] ?? 0) + 1;
+          dirty = true;
+        }
+      } else if (ev.t === "tour_step" && ev.appId) {
+        const seen = sessionSet(TOUR_SEEN_KEY);
+        if (!seen.has(ev.appId)) {
+          seen.add(ev.appId);
+          sessionSetSave(TOUR_SEEN_KEY, seen);
+          s.tourSteps[ev.appId] = (s.tourSteps[ev.appId] ?? 0) + 1;
+          dirty = true;
+        }
+      } else if (ev.t === "oobe_complete") {
+        const kind = ev.appId || "done";
+        s.oobeComplete[kind] = (s.oobeComplete[kind] ?? 0) + n;
+        dirty = true;
+      } else if (ev.t === "entry_gate" && (ev.appId === "show" || ev.appId === "pass")) {
+        const seen = sessionSet(ENTRY_SEEN_KEY);
+        if (!seen.has(ev.appId)) {
+          seen.add(ev.appId);
+          sessionSetSave(ENTRY_SEEN_KEY, seen);
+          s.entryGate[ev.appId] = (s.entryGate[ev.appId] ?? 0) + 1;
+          dirty = true;
+        }
+      }
     }
     s.days[dayKey] = day;
+    void dirty;
     s.updatedAt = Date.now();
     saveLocal(s);
   } catch {
@@ -301,6 +579,74 @@ function localRecordActive(ms: number): void {
   }
 }
 
+function localRecordDwell(deltas: Record<string, number>): void {
+  const apps = Object.keys(deltas);
+  if (apps.length === 0) return;
+  try {
+    const s = loadLocal();
+    const seen = sessionSet(DWELL_SEEN_KEY);
+    let changed = false;
+    for (const app of apps) {
+      const ms = Math.round(deltas[app] ?? 0);
+      if (ms <= 0) continue;
+      s.appDwellMs[app] = (s.appDwellMs[app] ?? 0) + ms;
+      changed = true;
+      if (!seen.has(app)) {
+        seen.add(app);
+        s.appSessions[app] = (s.appSessions[app] ?? 0) + 1;
+      }
+    }
+    if (changed) {
+      sessionSetSave(DWELL_SEEN_KEY, seen);
+      s.updatedAt = Date.now();
+      saveLocal(s);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function localRecordReturn(info: ReturnInfo): void {
+  try {
+    const s = loadLocal();
+    s.returnIntervals[info.interval] = (s.returnIntervals[info.interval] ?? 0) + 1;
+    if (info.bucket) s.visitBuckets[info.bucket] = (s.visitBuckets[info.bucket] ?? 0) + 1;
+    s.updatedAt = Date.now();
+    saveLocal(s);
+  } catch {
+    /* ignore */
+  }
+}
+
+function localRecordExit(): void {
+  try {
+    const ex = currentExit();
+    const prev = sessionStorage.getItem(EXIT_COUNTED_KEY);
+    if (prev === ex.phase) return;
+    sessionStorage.setItem(EXIT_COUNTED_KEY, ex.phase);
+    const s = loadLocal();
+    s.exits[ex.phase] = (s.exits[ex.phase] ?? 0) + 1;
+    if (ex.app) s.exitApps[ex.app] = (s.exitApps[ex.app] ?? 0) + 1;
+    if (ex.booted) {
+      s.exitAfterBoot += 1;
+      if (ex.bootMs > 0) {
+        s.bootMsSum += ex.bootMs;
+        s.bootMsCount += 1;
+        if (ex.bootMs < 1000) s.bootMsBuckets.under1s += 1;
+        else if (ex.bootMs < 3000) s.bootMsBuckets["1to3s"] += 1;
+        else if (ex.bootMs < 10000) s.bootMsBuckets["3to10s"] += 1;
+        else s.bootMsBuckets["10sPlus"] += 1;
+      }
+    } else {
+      s.exitBeforeBoot += 1;
+    }
+    s.updatedAt = Date.now();
+    saveLocal(s);
+  } catch {
+    /* ignore */
+  }
+}
+
 /** Local (this device / this user) activity summary for the owner panel. */
 export function activityLocalSummary(): LocalActivitySummary {
   const s = loadLocal();
@@ -310,12 +656,43 @@ export function activityLocalSummary(): LocalActivitySummary {
     for (const n of Object.values(v.actions ?? {})) actions += typeof n === "number" ? n : 0;
     days[k] = { activeMs: typeof v.activeMs === "number" ? v.activeMs : 0, actions };
   }
+  const appDwellAvgMs: Record<string, number> = {};
+  for (const [app, ms] of Object.entries(s.appDwellMs)) {
+    const n = s.appSessions[app] ?? 0;
+    appDwellAvgMs[app] = n > 0 ? Math.round(ms / n) : 0;
+  }
+  const oobeFunnel: Record<string, number> = { ...s.oobeSteps };
+  for (const ph of Object.keys(s.exits)) {
+    const m = /^oobe_step_(\d+)$/.exec(ph);
+    if (m) {
+      const key = `step_${m[1]}`;
+      if (!(key in oobeFunnel) || oobeFunnel[key] < s.exits[ph]) {
+        // local exits are approximate: keep whichever is larger
+        oobeFunnel[key] = Math.max(oobeFunnel[key] ?? 0, s.exits[ph]);
+      }
+    }
+  }
   return {
     totalActiveMs: s.totalActiveMs,
     actions: s.actions,
     apps: s.apps,
     hosts: s.hosts,
     days,
+    exitPhases: s.exits,
+    exitApps: s.exitApps,
+    exitBeforeBoot: s.exitBeforeBoot,
+    exitAfterBoot: s.exitAfterBoot,
+    avgBootMs: s.bootMsCount > 0 ? Math.round(s.bootMsSum / s.bootMsCount) : 0,
+    bootMsBuckets: { ...s.bootMsBuckets },
+    returnIntervals: s.returnIntervals,
+    visitBuckets: s.visitBuckets,
+    appDwellMs: s.appDwellMs,
+    appDwellAvgMs,
+    appDwellSessions: s.appSessions,
+    oobeFunnel,
+    tourFunnel: { ...s.tourSteps },
+    oobeComplete: s.oobeComplete,
+    entryGate: { show: s.entryGate.show ?? 0, pass: s.entryGate.pass ?? 0 },
     updatedAt: s.updatedAt,
   };
 }
@@ -355,6 +732,26 @@ export function trackAppOpen(appId: string): void {
   trackAction("app_open", { appId });
 }
 
+export function trackAppClose(appId: string): void {
+  trackAction("app_close", { appId });
+}
+
+export function trackAppMinimize(appId: string): void {
+  trackAction("app_minimize", { appId });
+}
+
+/** Window focus / app switch (throttled per app). */
+export function trackWindowFocus(appId: string): void {
+  try {
+    const id = sanitizeAppKey(appId);
+    if (!id) return;
+    if (!throttled(`focus:${id}`, 250)) return;
+    trackAction("window_focus", { appId: id });
+  } catch {
+    /* ignore */
+  }
+}
+
 /** Browser / external site opened: hostname only (no path, no query). */
 export function trackUrlOpen(rawUrl: string): void {
   try {
@@ -390,12 +787,332 @@ export function trackShareClick(channel = "share"): void {
   trackAction("share_click", { appId: channel });
 }
 
+/** Spotlight search executed. Only the kind of result is sent (never the query text). */
+export function trackSpotlightSearch(kind: string): void {
+  try {
+    const k = sanitizeAppKey(kind) ?? "search";
+    if (!throttled("spotlight", 300)) return;
+    trackAction("spotlight_search", { appId: k });
+  } catch {
+    /* ignore */
+  }
+}
+
+export function trackThemeChange(themeId: string): void {
+  try {
+    const id = sanitizeAppKey(themeId);
+    if (!id || !throttled(`theme:${id}`, 400)) return;
+    trackAction("theme_change", { appId: id });
+  } catch {
+    /* ignore */
+  }
+}
+
+export function trackSkinChange(skinId: string): void {
+  try {
+    const id = sanitizeAppKey(skinId);
+    if (!id || !throttled(`skin:${id}`, 400)) return;
+    trackAction("skin_change", { appId: id });
+  } catch {
+    /* ignore */
+  }
+}
+
+export function trackWallpaperChange(wallpaperId: string): void {
+  try {
+    const id = sanitizeAppKey(wallpaperId);
+    if (!id || !throttled(`wallpaper:${id}`, 400)) return;
+    trackAction("wallpaper_change", { appId: id });
+  } catch {
+    /* ignore */
+  }
+}
+
+export function trackSettingsChange(category: string): void {
+  try {
+    const cat = sanitizeAppKey(category);
+    if (!cat || !throttled(`settings:${cat}`, 1500)) return;
+    trackAction("settings_change", { appId: cat });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** VFS operation kind only (create/save/delete/trash/restore/import/export/encrypt/decrypt/wipe). */
+export function trackFileAction(kind: string): void {
+  try {
+    const k = sanitizeAppKey(kind);
+    if (!k || !throttled(`file:${k}`, 300)) return;
+    trackAction("file_action", { appId: k });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** AI prompt sent (ochako / concierge / offline). The prompt text is never sent. */
+export function trackAiPrompt(kind: string): void {
+  try {
+    const k = sanitizeAppKey(kind);
+    if (!k || !throttled(`ai:${k}`, 500)) return;
+    trackAction("ai_prompt", { appId: k });
+  } catch {
+    /* ignore */
+  }
+}
+
+export function trackGamePlay(appId: string): void {
+  try {
+    const id = sanitizeAppKey(appId);
+    if (!id || !throttled(`game:${id}`, 500)) return;
+    trackAction("game_play", { appId: id });
+  } catch {
+    /* ignore */
+  }
+}
+
+export function trackSupportView(): void {
+  try {
+    if (!throttled("support", 1500)) return;
+    trackAction("support_view");
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Ad gate opened: tier id only. */
+export function trackAdGateOpen(tierId: string): void {
+  try {
+    const id = sanitizeAppKey(tierId) ?? "gate";
+    if (!throttled(`adgate:${id}`, 800)) return;
+    trackAction("ad_gate_open", { appId: id });
+  } catch {
+    /* ignore */
+  }
+}
+
+export function trackFeedbackOpen(): void {
+  try {
+    if (!throttled("feedback_open", 1000)) return;
+    trackAction("feedback_open");
+  } catch {
+    /* ignore */
+  }
+}
+
+export function trackFeedbackSubmit(): void {
+  trackAction("feedback_submit");
+}
+
+/** OOBE step reached (0-based index). Also sets the current phase. */
+export function trackOobeStep(step: number): void {
+  try {
+    const n = Math.max(0, Math.min(99, Math.round(step)));
+    setActivityPhase(`oobe_step_${n}`);
+    trackAction("oobe_step", { appId: `step_${n}` });
+  } catch {
+    /* ignore */
+  }
+}
+
+export function trackOobeSkip(step: number): void {
+  try {
+    const n = Math.max(0, Math.min(99, Math.round(step)));
+    trackAction("oobe_step", { appId: `skip_${n}` });
+  } catch {
+    /* ignore */
+  }
+}
+
+export function trackOobeComplete(kind: "complete" | "quick" | "complete_rerun" | "quick_rerun"): void {
+  trackAction("oobe_complete", { appId: kind });
+}
+
+export function trackTourStep(step: number): void {
+  try {
+    const n = Math.max(0, Math.min(99, Math.round(step)));
+    trackAction("tour_step", { appId: `step_${n}` });
+  } catch {
+    /* ignore */
+  }
+}
+
+export function trackTourComplete(kind: "done" | "skip" = "done"): void {
+  trackAction("tour_complete", { appId: kind });
+}
+
+/** Entry password gate: shown / passed. */
+export function trackEntryGate(event: "show" | "pass"): void {
+  try {
+    entryGateState = event === "pass" ? "passed" : "locked";
+    trackAction("entry_gate", { appId: event });
+  } catch {
+    /* ignore */
+  }
+}
+
+/* --------------------------- phase & dwell --------------------------- */
+
+/**
+ * Current screen/phase: "boot_splash" | "entry_gate" | "oobe_step_N" |
+ * "lock_screen" | "desktop_idle" | "app:<appId>". A non-locked phase is
+ * immediately refined with the active app (setActivityActiveApp).
+ */
+export function setActivityPhase(rawPhase: string): void {
+  try {
+    const p = sanitizePhase(rawPhase);
+    if (!p) return;
+    if (p.startsWith("oobe_step_")) {
+      phaseLocked = true;
+      const n = Number(p.slice("oobe_step_".length));
+      if (Number.isFinite(n)) oobeStep = Math.max(0, Math.min(99, Math.round(n)));
+      phase = p;
+    } else if (p === "entry_gate" || p === "lock_screen" || p === "boot_splash") {
+      phaseLocked = true;
+      phase = p;
+    } else if (p === "desktop_idle" || p.startsWith("app:")) {
+      phaseLocked = false;
+      phase = activeApp ? `app:${activeApp}` : "desktop_idle";
+    } else {
+      phaseLocked = false;
+      phase = p;
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Track which app is currently active (focus) and accumulate its dwell. */
+export function setActivityActiveApp(rawAppId: string | null): void {
+  try {
+    const id = rawAppId == null ? null : sanitizeAppKey(rawAppId);
+    if (id === activeApp) {
+      if (!phaseLocked) phase = activeApp ? `app:${activeApp}` : "desktop_idle";
+      return;
+    }
+    const now = Date.now();
+    syncClock(now);
+    finalizeAppSpan(now);
+    activeApp = id;
+    if (activeApp && isVisible()) appSpanSince = now;
+    if (!phaseLocked) phase = activeApp ? `app:${activeApp}` : "desktop_idle";
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Called when the shell becomes ready (desktop interactive). */
+export function markActivityBootReady(): void {
+  try {
+    if (booted) return;
+    booted = true;
+    bootMs = Math.max(0, Date.now() - loadStartedAt);
+    if (!phaseLocked && (phase === "boot_splash" || phase === "boot")) {
+      phase = activeApp ? `app:${activeApp}` : "desktop_idle";
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function currentExit(): ExitContext {
+  const ex: ExitContext = { phase, booted, bootMs };
+  if (activeApp) ex.app = activeApp;
+  if (phase.startsWith("oobe_step_") && oobeStep != null) ex.oobeStep = oobeStep;
+  if (entryGateState) ex.entryGate = entryGateState;
+  return ex;
+}
+
+/* --------------------------- return interval --------------------------- */
+
+function visitBucket(count: number): string {
+  if (count <= 1) return "v1";
+  if (count <= 3) return "v2_3";
+  if (count <= 10) return "v4_10";
+  if (count <= 30) return "v11_30";
+  if (count <= 100) return "v31_100";
+  return "v100_plus";
+}
+
+function computeReturnInterval(now: number, last: number): ReturnInterval {
+  if (!(last > 0) || !(now > last)) return "first";
+  const diff = now - last;
+  if (diff < 3_600_000) return "lt1h";
+  const dayDiff = Math.floor(diff / 86_400_000);
+  if (dayDiff < 1) return "same_day";
+  if (dayDiff <= 3) return "1to3d";
+  if (dayDiff <= 7) return "4to7d";
+  if (dayDiff <= 30) return "8to30d";
+  return "31d_plus";
+}
+
+function initReturnVisit(): void {
+  try {
+    if (sessionStorage.getItem(VISIT_MARKED_KEY) === "1") {
+      // Same tab session (reload): reuse the visit already counted.
+      const raw = sessionStorage.getItem(RET_KEY);
+      if (raw) {
+        const p = JSON.parse(raw) as Partial<ReturnInfo> | null;
+        if (p && typeof p.interval === "string" && RETURN_INTERVALS.includes(p.interval as ReturnInterval)) {
+          returnInfo = {
+            interval: p.interval as ReturnInterval,
+            bucket: typeof p.bucket === "string" ? p.bucket : "",
+            visitCount: typeof p.visitCount === "number" ? p.visitCount : 1,
+          };
+          retPending = sessionStorage.getItem(RET_SENT_KEY) !== "1";
+        }
+      }
+      return;
+    }
+    const now = Date.now();
+    let last = 0;
+    try {
+      const lastRaw = localStorage.getItem(LAST_VISIT_KEY);
+      if (lastRaw) {
+        const n = Number(lastRaw);
+        if (Number.isFinite(n) && n > 0) last = n;
+      }
+    } catch {
+      /* ignore */
+    }
+    let count = 1;
+    try {
+      const countRaw = localStorage.getItem(VISIT_COUNT_KEY);
+      if (countRaw) {
+        const n = Number(countRaw);
+        if (Number.isFinite(n) && n > 0) count = Math.min(100_000, Math.round(n) + 1);
+      }
+    } catch {
+      /* ignore */
+    }
+    returnInfo = { interval: computeReturnInterval(now, last), bucket: visitBucket(count), visitCount: count };
+    retPending = true;
+    try {
+      localStorage.setItem(LAST_VISIT_KEY, String(now));
+      localStorage.setItem(VISIT_COUNT_KEY, String(count));
+    } catch {
+      /* ignore */
+    }
+    try {
+      sessionStorage.setItem(VISIT_MARKED_KEY, "1");
+      sessionStorage.setItem(RET_KEY, JSON.stringify(returnInfo));
+    } catch {
+      /* ignore */
+    }
+    localRecordReturn(returnInfo);
+  } catch {
+    /* ignore */
+  }
+}
+
 /* -------------------------------- flush -------------------------------- */
 
 interface Batch {
   activeMs: number;
   events: ActivityEvent[];
   wallMs: number;
+  ret?: ReturnInfo;
+  exit: ExitContext;
+  appDwellMs?: Record<string, number>;
 }
 
 function recordLocalActiveNow(now = Date.now()): void {
@@ -412,21 +1129,60 @@ function recordLocalActiveNow(now = Date.now()): void {
   }
 }
 
+function recordLocalDwellNow(now = Date.now()): void {
+  try {
+    const live = currentAppDwellMap(now);
+    const deltas: Record<string, number> = {};
+    for (const [app, ms] of Object.entries(live)) {
+      const delta = Math.round(ms) - (localDwellRecorded[app] ?? 0);
+      if (delta > 0) deltas[app] = delta;
+    }
+    if (Object.keys(deltas).length === 0) return;
+    localRecordDwell(deltas);
+    for (const [app, ms] of Object.entries(live)) localDwellRecorded[app] = Math.round(ms);
+  } catch {
+    /* ignore */
+  }
+}
+
 function takeBatch(): Batch | null {
   const now = Date.now();
   syncClock(now);
   const totalActive = currentActiveMs(now);
   const activeDelta = Math.max(0, Math.min(2 * 60 * 60 * 1000, totalActive - sentActiveMs));
-  if (queue.length === 0 && activeDelta <= 0) return null;
+
+  // Incremental per-app dwell (only apps with new ms, capped count).
+  const liveDwell = currentAppDwellMap(now);
+  const dwellEntries: [string, number][] = [];
+  for (const [app, ms] of Object.entries(liveDwell)) {
+    const delta = Math.round(ms) - (appDwellSent[app] ?? 0);
+    if (delta > 0) dwellEntries.push([app, Math.min(delta, 6 * 60 * 60 * 1000)]);
+  }
+  dwellEntries.sort((a, b) => b[1] - a[1]);
+  const dwellPick = dwellEntries.slice(0, MAX_BATCH_APPS);
+  const appDwellMs: Record<string, number> = {};
+  for (const [app, ms] of dwellPick) appDwellMs[app] = ms;
+  const hasDwell = Object.keys(appDwellMs).length > 0;
+
+  const includeRet = retPending && !!returnInfo;
+  if (queue.length === 0 && activeDelta <= 0 && !hasDwell && !includeRet) return null;
+
   const events = queue.slice(0, MAX_BATCH_EVENTS);
   queue = queue.slice(events.length);
   saveQueue();
   sentActiveMs += activeDelta;
-  return {
+  for (const [app, ms] of Object.entries(appDwellMs)) {
+    appDwellSent[app] = (appDwellSent[app] ?? 0) + ms;
+  }
+  const batch: Batch = {
     activeMs: Math.round(activeDelta),
     events,
     wallMs: Math.max(0, Math.min(12 * 60 * 60 * 1000, now - sessionStart)),
+    exit: currentExit(),
+    ...(includeRet && returnInfo ? { ret: returnInfo } : {}),
+    ...(hasDwell ? { appDwellMs } : {}),
   };
+  return batch;
 }
 
 function requeue(batch: Batch): void {
@@ -434,9 +1190,15 @@ function requeue(batch: Batch): void {
     queue = [...batch.events, ...queue].slice(-MAX_QUEUE_EVENTS);
     saveQueue();
   }
-  // give the active time back so the next successful flush reports it
+  // give the active time / dwell back so the next successful flush reports it
   // (the local aggregate was already written and is NOT reverted)
   sentActiveMs = Math.max(0, sentActiveMs - batch.activeMs);
+  if (batch.appDwellMs) {
+    for (const [app, ms] of Object.entries(batch.appDwellMs)) {
+      appDwellSent[app] = Math.max(0, (appDwellSent[app] ?? 0) - ms);
+    }
+  }
+  if (batch.ret) retPending = true;
 }
 
 async function sendBatch(batch: Batch, keepalive: boolean): Promise<void> {
@@ -444,12 +1206,15 @@ async function sendBatch(batch: Batch, keepalive: boolean): Promise<void> {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      v: 1,
+      v: 2,
       sid: getSid(),
       flavor: flavorLabel(),
       activeMs: batch.activeMs,
       wallMs: batch.wallMs,
       events: batch.events,
+      exit: batch.exit,
+      ...(batch.ret ? { ret: batch.ret } : {}),
+      ...(batch.appDwellMs ? { appDwellMs: batch.appDwellMs } : {}),
     }),
     ...(keepalive ? { keepalive: true } : {}),
   });
@@ -463,16 +1228,28 @@ async function sendBatch(batch: Batch, keepalive: boolean): Promise<void> {
   throw new Error(`activity http ${res.status}`);
 }
 
-function flush(keepalive = false): void {
+function flush(keepalive = false, terminal = false): void {
   try {
     // Local aggregation is independent of the relay: always record
-    // the active time first (also while the relay route is missing).
+    // the active time / dwell first (also while the relay route is missing).
     recordLocalActiveNow();
+    recordLocalDwellNow();
+    if (terminal) localRecordExit();
     if (relayDisabled || flushing) return;
     const batch = takeBatch();
     if (!batch) return;
     flushing = true;
     void sendBatch(batch, keepalive)
+      .then(() => {
+        if (batch.ret) {
+          retPending = false;
+          try {
+            sessionStorage.setItem(RET_SENT_KEY, "1");
+          } catch {
+            /* ignore */
+          }
+        }
+      })
       .catch(() => {
         requeue(batch);
       })
@@ -490,16 +1267,18 @@ export function initActivityAnalytics(): void {
   if (started || typeof window === "undefined" || typeof document === "undefined") return;
   started = true;
   sessionStart = Date.now();
+  loadStartedAt = sessionStart;
   lastFlushAt = sessionStart;
   getSid();
   loadQueue();
+  initReturnVisit();
   syncClock();
 
   document.addEventListener("visibilitychange", () => {
     try {
       syncClock();
       if (document.visibilityState === "hidden") {
-        flush(true);
+        flush(true, true);
       }
     } catch {
       /* ignore */
@@ -508,7 +1287,7 @@ export function initActivityAnalytics(): void {
   window.addEventListener("pagehide", () => {
     try {
       syncClock();
-      flush(true);
+      flush(true, true);
     } catch {
       /* ignore */
     }
@@ -534,11 +1313,23 @@ export function initActivityAnalytics(): void {
 }
 
 /** Test / diagnostics helper. */
-export function activityTrackerState(): { queued: number; activeMs: number; relayDisabled: boolean } {
+export function activityTrackerState(): {
+  queued: number;
+  activeMs: number;
+  relayDisabled: boolean;
+  phase: string;
+  activeApp: string | null;
+  booted: boolean;
+  bootMs: number;
+} {
   return {
     queued: queue.length,
     activeMs: Math.round(currentActiveMs()),
     relayDisabled,
+    phase,
+    activeApp,
+    booted,
+    bootMs,
   };
 }
 

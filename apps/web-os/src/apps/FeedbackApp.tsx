@@ -20,6 +20,7 @@ import { RATING_STEPS, clearRatings, ratingStep, useAppRatings } from "../lib/ap
 import { LucideGlyph, StarRating } from "../components/AppIcon";
 import { flushPendingRatings } from "../lib/ratingSync";
 import { I18nText } from "../components/I18nText";
+import { trackFeedbackOpen, trackFeedbackSubmit } from "../lib/activityAnalytics";
 
 /** The relay host is the proxy-gate issuer (lib/proxyGate). */
 const RELAY_FEEDBACK_URL = relayEndpoint("/feedback");
@@ -115,6 +116,11 @@ export default function FeedbackApp() {
   const [appId, setAppId] = useState<string>(() => loadDraftMeta()?.appId ?? "general");
   const [text, setText] = useState(() => { try { return localStorage.getItem(DRAFT_KEY) ?? ""; } catch { return ""; } });
   const [sending, setSending] = useState(false);
+
+  // Activity analytics (2026-12-29): feedback app opened.
+  useEffect(() => {
+    trackFeedbackOpen();
+  }, []);
   const [status, setStatus] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [category, setCategory] = useState(() => loadDraftMeta()?.category ?? "bug");
@@ -263,6 +269,7 @@ export default function FeedbackApp() {
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      trackFeedbackSubmit();
       setHistory((h) => [{ ts: Date.now(), appId, appTitle: title, text: note, category, priority, ...(image ? { hasImage: true } : {}) }, ...h]);
       setConfirming(false);
       setText("");

@@ -24,6 +24,7 @@ import {
 import { useDevMode } from "../lib/devMode";
 import { EXCLUSIVE_WALLPAPERS } from "../lib/settings";
 import { I18nText } from "../components/I18nText";
+import { trackAdGateOpen, trackSupportView } from "../lib/activityAnalytics";
 
 /**
  * Support the developer (開発を応援する) — Wave 2.6 (2026-12-13).
@@ -144,6 +145,7 @@ export default function SupportApp() {
   const [exchangeMsg, setExchangeMsg] = useState<string | null>(null);
   const [localPassExp, setLocalPassExp] = useState<number>(() => getLocalPassExp());
   useEffect(() => {
+    trackSupportView();
     const fn = () => setLocalPassExp(getLocalPassExp());
     window.addEventListener(RX_CHANGED_EVENT, fn);
     return () => window.removeEventListener(RX_CHANGED_EVENT, fn);
@@ -225,6 +227,7 @@ export default function SupportApp() {
                   if (hasSeenAdGateIntro()) {
                     openAdGate(adTier);
                   } else {
+                    trackAdGateOpen(adTier.id);
                     setIntroTier(adTier);
                   }
                 }}

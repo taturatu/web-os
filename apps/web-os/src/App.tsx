@@ -25,6 +25,7 @@ import {
   useOsSettings,
 } from "./lib/settings";
 import { playSfx } from "./lib/sfx";
+import { markActivityBootReady, setActivityPhase, trackEntryGate } from "./lib/activityAnalytics";
 import { takeDeepLinkQuick, takeDeepLinkTheme } from "./lib/deepLink";
 import ScreenKeyboard from "./components/ScreenKeyboard";
 import { initSoftKeyboardSupport } from "./lib/softKeyboard";
@@ -116,7 +117,29 @@ export default function App() {
       // allows audio, and when the user turned sfx off).
       playSfx("boot");
     }
+    // Activity analytics (2026-12-29): phase / boot timing / exit context.
+    // "booted" = the first interactive screen has appeared (OOBE, lock or desktop).
+    if (phase === "ready") {
+      markActivityBootReady();
+      setActivityPhase("desktop_idle");
+    } else if (phase === "lock") {
+      markActivityBootReady();
+      setActivityPhase("lock_screen");
+    } else if (phase === "oobe") {
+      markActivityBootReady();
+      // the step phase is set by SetupWizard (trackOobeStep).
+    } else if (phase === "boot") {
+      setActivityPhase("boot_splash");
+    }
   }, [phase]);
+
+  // Entry gate (home-route builds): shown / passed (anonymous counters).
+  useEffect(() => {
+    if (entryLocked) {
+      setActivityPhase("entry_gate");
+      trackEntryGate("show");
+    }
+  }, [entryLocked]);
 
   useEffect(() => {
     const onLockRequest = () => setPhase("lock");
@@ -263,6 +286,8 @@ export default function App() {
     return (
       <EntryGate
         onUnlocked={() => {
+          trackEntryGate("pass");
+          setActivityPhase("boot_splash");
           setEntryLocked(false);
           // Manifest key delivery is keyed to gate passage: fetch
           // and store the key now, then run a manifest check right
@@ -297,7 +322,13 @@ export default function App() {
       {showSplash && <BootSplash leaving={splashLeaving} />}
       {phase === "oobe" && <SetupWizard mode="first" onComplete={gateAfterSetup} />}
       {oobeRerun && phase === "ready" && (
-        <SetupWizard mode="rerun" onComplete={() => setOobeRerun(false)} />
+        <SetupWizard
+          mode="rerun"
+          onComplete={() => {
+            setOobeRerun(false);
+            setActivityPhase("desktop_idle");
+          }}
+        />
       )}
       {locked && <LockScreen onUnlocked={() => setPhase("ready")} />}
       {/* No update toast (2026-11-26): OS updates apply silently in

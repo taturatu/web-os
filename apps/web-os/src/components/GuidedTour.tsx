@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GUIDED_TOUR_EVENT, markGuidedTourDone, needsGuidedTour } from "../lib/guidedTour";
+import { trackTourComplete, trackTourStep } from "../lib/activityAnalytics";
 import { t } from "../lib/i18n";
 import { LucideGlyph } from "./AppIcon";
 
@@ -93,19 +94,25 @@ export default function GuidedTour({ onClose }: { onClose: () => void }) {
     };
   }, [refresh]);
 
-  const finish = useCallback(() => {
+  const finish = useCallback((kind: "done" | "skip" = "done") => {
     markGuidedTourDone();
+    trackTourComplete(kind);
     onClose();
   }, [onClose]);
+
+  // Activity analytics (2026-12-29): tour step reached.
+  useEffect(() => {
+    trackTourStep(stepIdx);
+  }, [stepIdx]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        finish();
+        finish("skip");
       } else if (e.key === "Enter" || e.key === "ArrowRight") {
         e.preventDefault();
-        if (isLast) finish();
+        if (isLast) finish("done");
         else setStepIdx((i) => Math.min(STEPS.length - 1, i + 1));
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
@@ -141,7 +148,7 @@ export default function GuidedTour({ onClose }: { onClose: () => void }) {
         type="button"
         aria-label={t("ツアーを閉じる")}
         className="absolute inset-0 cursor-default"
-        onClick={finish}
+        onClick={() => finish("skip")}
       />
       {rect ? (
         <div
@@ -192,7 +199,7 @@ export default function GuidedTour({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             className="rounded-lg px-2.5 py-1.5 text-xs text-slate-400 hover:bg-white/10 hover:text-white"
-            onClick={finish}
+            onClick={() => finish("skip")}
           >
             {t("スキップ")}
           </button>
@@ -209,7 +216,7 @@ export default function GuidedTour({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500"
-              onClick={() => (isLast ? finish() : setStepIdx((i) => i + 1))}
+              onClick={() => (isLast ? finish("done") : setStepIdx((i) => i + 1))}
             >
               {isLast ? t("はじめる") : t("次へ")}
             </button>

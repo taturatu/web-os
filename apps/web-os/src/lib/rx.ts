@@ -971,6 +971,22 @@ export interface ActivityStats {
   byApp: Record<string, Record<string, number>>;
   byHost: Record<string, number>;
   daily: Record<string, ActivityStatsDay>;
+  /* 2026-12-29 「解析全部入り」拡張 */
+  exitPhases: Record<string, number>;
+  exitApps: Record<string, number>;
+  exitBeforeBoot: number;
+  exitAfterBoot: number;
+  avgBootMs: number;
+  bootMsBuckets: { under1s: number; "1to3s": number; "3to10s": number; "10sPlus": number };
+  returnIntervals: Record<string, number>;
+  visitBuckets: Record<string, number>;
+  appDwellMs: Record<string, number>;
+  appDwellAvgMs: Record<string, number>;
+  appDwellSessions: Record<string, number>;
+  oobeFunnel: Record<string, number>;
+  tourFunnel: Record<string, number>;
+  oobeComplete: Record<string, number>;
+  entryGate: { show: number; pass: number };
 }
 
 /**
@@ -1022,6 +1038,12 @@ export async function fetchActivityStats(): Promise<ActivityStats> {
   const dist = json.distribution && typeof json.distribution === "object"
     ? (json.distribution as Record<string, unknown>)
     : {};
+  const bootBuckets = json.bootMsBuckets && typeof json.bootMsBuckets === "object"
+    ? (json.bootMsBuckets as Record<string, unknown>)
+    : {};
+  const eg = json.entryGate && typeof json.entryGate === "object"
+    ? (json.entryGate as Record<string, unknown>)
+    : {};
   return {
     sessions: num(json.sessions),
     batches: num(json.batches),
@@ -1040,5 +1062,25 @@ export async function fetchActivityStats(): Promise<ActivityStats> {
     byApp,
     byHost: rec(json.byHost),
     daily,
+    exitPhases: rec(json.exitPhases),
+    exitApps: rec(json.exitApps),
+    exitBeforeBoot: num(json.exitBeforeBoot),
+    exitAfterBoot: num(json.exitAfterBoot),
+    avgBootMs: num(json.avgBootMs),
+    bootMsBuckets: {
+      under1s: num(bootBuckets.under1s),
+      "1to3s": num(bootBuckets["1to3s"]),
+      "3to10s": num(bootBuckets["3to10s"]),
+      "10sPlus": num(bootBuckets["10sPlus"]),
+    },
+    returnIntervals: rec(json.returnIntervals),
+    visitBuckets: rec(json.visitBuckets),
+    appDwellMs: rec(json.appDwellMs),
+    appDwellAvgMs: rec(json.appDwellAvgMs),
+    appDwellSessions: rec(json.appDwellSessions),
+    oobeFunnel: rec(json.oobeFunnel),
+    tourFunnel: rec(json.tourFunnel),
+    oobeComplete: rec(json.oobeComplete),
+    entryGate: { show: num(eg.show), pass: num(eg.pass) },
   };
 }

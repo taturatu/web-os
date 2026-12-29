@@ -9,7 +9,15 @@ import {
   type ReactNode,
 } from "react";
 import { recordAppOpen } from "../lib/recents";
-import { trackAppOpen } from "../lib/activityAnalytics";
+import {
+  setActivityActiveApp,
+  trackAppClose,
+  trackAppMinimize,
+  trackAppOpen,
+  trackGamePlay,
+  trackWindowFocus,
+} from "../lib/activityAnalytics";
+import { genreOf } from "../apps/registry";
 import type { SavedWindow } from "../lib/sessionRestore";
 import { getSettings, minimizeAnimOf, shellThemeOf } from "../lib/settings";
 import { modeStorageKey } from "../lib/chromebookMode";
@@ -318,6 +326,13 @@ export function WindowManagerProvider({ children }: { children: ReactNode }) {
     setStartOpen(false);
     recordAppOpen(appId);
     trackAppOpen(appId);
+    try {
+      if (genreOf(appId) === "game" && !appId.startsWith("hub") && appId !== "gamebox") {
+        trackGamePlay(appId);
+      }
+    } catch {
+      /* analytics never blocks opening */
+    }
     playSfx("windowOpen");
     const size = DEFAULT_SIZES[appId] ?? { width: 720, height: 480 };
     // Cascade: each fresh window steps 36px down-right from the
@@ -375,6 +390,27 @@ export function WindowManagerProvider({ children }: { children: ReactNode }) {
     windowsRef.current = windows;
   }, [windows]);
 
+  // Activity analytics (2026-12-29): track the active app for per-app
+  // dwell time and record app switches (window_focus).
+  const activeAppId = useMemo(
+    () => windows.find((w) => w.id === activeId)?.appId ?? null,
+    [windows, activeId],
+  );
+  const lastFocusAppRef = useRef<string | null>(null);
+  useEffect(() => {
+    try {
+      setActivityActiveApp(activeAppId);
+      if (activeAppId && activeAppId !== lastFocusAppRef.current) {
+        lastFocusAppRef.current = activeAppId;
+        trackWindowFocus(activeAppId);
+      } else if (!activeAppId) {
+        lastFocusAppRef.current = null;
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [activeAppId]);
+
   const closeWindow = useCallback((id: string) => {
     // Focus hand-off (shell audit 2026-11-28): closing the active
     // window used to leave NO window active, so the taskbar lost its
@@ -394,6 +430,7 @@ export function WindowManagerProvider({ children }: { children: ReactNode }) {
       )
       .sort((a, b) => b.z - a.z);
     if (!target || target.closing) return;
+    trackAppClose(target.appId);
     playSfx("windowClose");
     setActiveId((cur) => (cur === id ? (rest[0]?.id ?? null) : cur));
     // macOS theme: play the close zoom-out before unmounting, like
@@ -497,6 +534,7 @@ export function WindowManagerProvider({ children }: { children: ReactNode }) {
     // hidden when the animation lands.
     const target = windowsRef.current.find((w) => w.id === id);
     if (!target || target.minimized || target.minimizing) return;
+    trackAppMinimize(target.appId);
     beginMinimize(id);
     setActiveId((cur) => (cur === id ? null : cur));
     // eslint-disable-next-line react-hooks/exhaustive-deps

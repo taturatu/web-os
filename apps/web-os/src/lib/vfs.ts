@@ -9,6 +9,7 @@ import {
 } from "./dataVault";
 
 import { t as tr } from "./i18n";
+import { trackFileAction } from "./activityAnalytics";
 /**
  * Virtual file system backed by IndexedDB, one database per user
  * (`webos-vfs-<userId>`), so files are separated between users just like
@@ -148,6 +149,7 @@ export async function vfsPut(file: VFile): Promise<void> {
   }
   const sealed = await sealContent(file.content);
   await tx(FILES_STORE, "readwrite", (s) => s.put({ ...rest, ...sealed }));
+  trackFileAction("save");
 }
 
 export async function vfsGet(id: string): Promise<VFile | undefined> {
@@ -157,6 +159,7 @@ export async function vfsGet(id: string): Promise<VFile | undefined> {
 
 export async function vfsDelete(id: string): Promise<void> {
   await tx(FILES_STORE, "readwrite", (s) => s.delete(id));
+  trackFileAction("delete");
   // The file's version history goes with it.
   try {
     const versions = await tx<VFileVersion[]>(VERSIONS_STORE, "readonly", (s) =>
@@ -274,6 +277,7 @@ export async function vfsRestoreVersion(fileId: string, versionId: string): Prom
   if (version.mime) restored.mime = version.mime;
   else delete restored.mime;
   await tx(FILES_STORE, "readwrite", (s) => s.put(restored));
+  trackFileAction("restore");
 }
 
 /* ---------- raw dump / restore (復元ポイント, Wave 11) ----------
@@ -288,6 +292,7 @@ export interface VfsRawDump {
 export async function vfsExportRaw(): Promise<VfsRawDump> {
   const files = await tx<VFile[]>(FILES_STORE, "readonly", (s) => s.getAll() as IDBRequest<VFile[]>);
   const trash = await tx<TrashItem[]>(TRASH_STORE, "readonly", (s) => s.getAll() as IDBRequest<TrashItem[]>);
+  trackFileAction("export");
   return { files, trash };
 }
 
@@ -301,6 +306,7 @@ export async function vfsImportRaw(dump: VfsRawDump): Promise<void> {
     await tx(TRASH_STORE, "readwrite", (s) => s.put(i));
   }
   notifyTrashChanged();
+  trackFileAction("import");
 }
 
 export function newFileId(): string {
@@ -432,6 +438,7 @@ export async function trashClear(): Promise<void> {
   await ensureTrashMigrated();
   await tx(TRASH_STORE, "readwrite", (s) => s.clear());
   notifyTrashChanged();
+  trackFileAction("trash_clear");
 }
 
 /**
@@ -475,6 +482,7 @@ export async function vfsMoveToTrash(id: string): Promise<void> {
     db.close();
   }
   notifyTrashChanged();
+  trackFileAction("trash");
 }
 
 /* ---------- data-vault migration helpers (2026-12-13) ---------- */
@@ -493,6 +501,7 @@ export async function vfsEncryptAll(): Promise<void> {
     const content = await vaultEncrypt(i.content, "vfs");
     await tx(TRASH_STORE, "readwrite", (s) => s.put({ ...i, content, enc: 1 as const }));
   }
+  trackFileAction("encrypt");
 }
 
 /** Decrypt every stored file/trash content back to plaintext. The vault must be unlocked. */
@@ -512,6 +521,7 @@ export async function vfsDecryptAll(): Promise<void> {
     const content = await vaultDecrypt(i.content, "vfs");
     await tx(TRASH_STORE, "readwrite", (s) => s.put({ ...rest, content }));
   }
+  trackFileAction("decrypt");
 }
 
 /**

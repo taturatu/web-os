@@ -46,6 +46,7 @@ import {
 } from "../lib/contentIntent";
 import { normalizedIncludes } from "../lib/searchNormalize";
 import { requestRunRoutine, useRoutines } from "../lib/routines";
+import { trackSpotlightSearch } from "../lib/activityAnalytics";
 
 /**
  * Spotlight (Wave 3 shell feature): the central search palette
@@ -764,7 +765,12 @@ export default function Spotlight({ onClose }: { onClose: () => void }) {
       setSelected((s) => Math.max(0, s - 1));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      items[selected]?.run();
+      const it = items[selected];
+      if (it) {
+        // Activity analytics: only that a search was executed + its kind (never the query text).
+        if (query.trim()) trackSpotlightSearch(it.kind || "action");
+        it.run();
+      }
     } else if (e.key === "Escape") {
       e.preventDefault();
       onClose();
@@ -835,7 +841,10 @@ export default function Spotlight({ onClose }: { onClose: () => void }) {
                 i === selected ? "bg-sky-600/80 text-white" : "hover:bg-white/10"
               }`}
               onMouseEnter={() => setSelected(i)}
-              onClick={() => item.run()}
+              onClick={() => {
+                if (query.trim()) trackSpotlightSearch(item.kind || "action");
+                item.run();
+              }}
             >
               <span className="flex h-8 w-8 shrink-0 items-center justify-center">
                 {item.kind === "app" || item.kind === "store" ? (

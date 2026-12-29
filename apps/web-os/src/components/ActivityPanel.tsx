@@ -26,8 +26,14 @@ import { t } from "../lib/i18n";
  * aggregate (lib/activityAnalytics activityLocalSummary) so nothing
  * breaks while the worker is not updated.
  *
+ * 「解析全部入り」extension (2026-12-29): drop-off / exit context ranking,
+ * OOBE / EntryGate funnel, return-interval distribution, per-app dwell
+ * ranking and the full action breakdown — from the relay aggregate or,
+ * identically, from the local fallback.
+ *
  * Privacy: the relay data holds only anonymous session ids, dwell
- * numbers, app ids, hostnames and action counts — no IP, no text.
+ * numbers, app ids, hostnames, phase keys and action counts — no IP,
+ * no text, no file names.
  */
 
 type PanelState =
@@ -48,15 +54,105 @@ const ACTION_LABELS: Record<string, string> = {
   app_download: "アプリを導入",
   video_view: "動画を見る",
   share_click: "共有を押す",
+  app_close: "アプリを閉じる",
+  app_minimize: "最小化",
+  window_focus: "ウィンドウ切替",
+  spotlight_search: "Spotlight検索",
+  theme_change: "テーマ変更",
+  skin_change: "スキン変更",
+  wallpaper_change: "壁紙変更",
+  settings_change: "設定変更",
+  file_action: "ファイル操作",
+  ai_prompt: "AIに依頼",
+  game_play: "ゲーム開始",
+  support_view: "応援ページ表示",
+  ad_gate_open: "広告ゲートを開く",
+  feedback_open: "フィードバックを開く",
+  feedback_submit: "フィードバック送信",
+  oobe_step: "初期設定ステップ",
+  oobe_complete: "初期設定完了",
+  tour_step: "ツアー進行",
+  tour_complete: "ツアー完了",
+  entry_gate: "入口ゲート",
 };
 
 const ACTION_ORDER: ActivityType[] = [
   "app_open",
+  "app_close",
+  "app_minimize",
+  "window_focus",
   "url_open",
+  "spotlight_search",
   "app_download",
   "video_view",
   "share_click",
+  "theme_change",
+  "skin_change",
+  "wallpaper_change",
+  "settings_change",
+  "file_action",
+  "ai_prompt",
+  "game_play",
+  "support_view",
+  "ad_gate_open",
+  "feedback_open",
+  "feedback_submit",
+  "oobe_step",
+  "oobe_complete",
+  "tour_step",
+  "tour_complete",
+  "entry_gate",
 ];
+
+const OOBE_STEPS = [
+  "言語",
+  "ようこそ",
+  "プロフィール",
+  "見た目",
+  "表示と時計",
+  "ブラウザ",
+  "アカウント",
+  "パスワード",
+  "保存先",
+  "完了",
+];
+
+const RETURN_LABELS: Record<string, string> = {
+  first: "初回訪問",
+  lt1h: "1時間以内",
+  same_day: "当日（24時間以内）",
+  "1to3d": "1〜3日",
+  "4to7d": "4〜7日",
+  "8to30d": "8〜30日",
+  "31d_plus": "31日以上",
+};
+
+const RETURN_ORDER = ["first", "lt1h", "same_day", "1to3d", "4to7d", "8to30d", "31d_plus"];
+
+const VISIT_LABELS: Record<string, string> = {
+  v1: "1回目",
+  v2_3: "2〜3回",
+  v4_10: "4〜10回",
+  v11_30: "11〜30回",
+  v31_100: "31〜100回",
+  v100_plus: "100回以上",
+};
+
+const VISIT_ORDER = ["v1", "v2_3", "v4_10", "v11_30", "v31_100", "v100_plus"];
+
+const OOBE_COMPLETE_LABELS: Record<string, string> = {
+  complete: "通常完了",
+  quick: "クイックスタート",
+  complete_rerun: "再実行・完了",
+  quick_rerun: "再実行・クイック",
+};
+
+const BOOT_BUCKET_LABELS: Record<string, string> = {
+  under1s: "1秒未満",
+  "1to3s": "1〜3秒",
+  "3to10s": "3〜10秒",
+  "10sPlus": "10秒以上",
+};
 
 function fmtNum(n: number): string {
   return Number.isFinite(n) ? Math.round(n).toLocaleString("ja-JP") : "0";
@@ -71,15 +167,36 @@ function fmtDuration(ms: number): string {
   return `${h}時間${m % 60}分`;
 }
 
+function fmtShortDuration(ms: number): string {
+  const s = Math.max(0, (Number.isFinite(ms) ? ms : 0) / 1000);
+  if (s < 1) return `${Math.round(Math.max(0, ms))}ms`;
+  if (s < 60) return `${s.toFixed(s < 10 ? 1 : 0)}秒`;
+  return fmtDuration(ms);
+}
+
 function shortDate(key: string): string {
   const m = key.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   return m ? `${m[2]}/${m[3]}` : key;
 }
 
 function sortedEntries(rec: Record<string, number>): [string, number][] {
-  return Object.entries(rec)
+  return Object.entries(rec ?? {})
     .filter(([, v]) => typeof v === "number" && Number.isFinite(v) && v > 0)
     .sort((a, b) => b[1] - a[1]);
+}
+
+function fmtPhase(phase: string): string {
+  if (phase === "entry_gate") return t("入口ゲート（パスワード画面）");
+  if (phase === "boot_splash") return t("起動スプラッシュ");
+  if (phase === "lock_screen") return t("ロック画面");
+  if (phase === "desktop_idle") return t("デスクトップ（待機）");
+  const m = /^oobe_step_(\d+)$/.exec(phase);
+  if (m) {
+    const i = Number(m[1]);
+    return `${t("初期設定 ステップ")} ${i + 1}${OOBE_STEPS[i] ? `（${t(OOBE_STEPS[i])}）` : ""}`;
+  }
+  if (phase.startsWith("app:")) return `${t("アプリ")}: ${phase.slice(4)}`;
+  return phase;
 }
 
 function Kpi({
@@ -105,20 +222,23 @@ function Kpi({
   );
 }
 
-function MiniBars({ entries }: { entries: [string, number][] }) {
-  const max = Math.max(1, ...entries.map(([, v]) => v));
+function BarRows({ rows }: { rows: { label: string; value: number; sub?: string }[] }) {
+  const max = Math.max(1, ...rows.map((r) => r.value));
   return (
     <ul className="mt-2 space-y-1.5">
-      {entries.map(([k, v]) => (
-        <li key={k} className="text-[12px]">
+      {rows.map((r, idx) => (
+        <li key={`${r.label}-${idx}`} className="text-[12px]">
           <div className="flex items-center justify-between gap-2">
-            <span className="min-w-0 truncate font-medium text-slate-700 dark:text-slate-200">{k}</span>
-            <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">{fmtNum(v)}</span>
+            <span className="min-w-0 truncate font-medium text-slate-700 dark:text-slate-200">{r.label}</span>
+            <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">
+              {fmtNum(r.value)}
+              {r.sub ? ` · ${r.sub}` : ""}
+            </span>
           </div>
           <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
             <div
               className="h-full rounded-full bg-gradient-to-r from-sky-400 to-indigo-500"
-              style={{ width: `${Math.max(4, Math.min(100, (v / max) * 100))}%` }}
+              style={{ width: `${r.value > 0 ? Math.max(4, Math.min(100, (r.value / max) * 100)) : 0}%` }}
             />
           </div>
         </li>
@@ -127,9 +247,291 @@ function MiniBars({ entries }: { entries: [string, number][] }) {
   );
 }
 
+function MiniBars({ entries }: { entries: [string, number][] }) {
+  return (
+    <BarRows
+      rows={entries.map(([k, v]) => ({ label: k, value: v }))}
+    />
+  );
+}
+
+function ActionCounts({ actions }: { actions: Partial<Record<string, number>> }) {
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">{t("アクション別カウント")}</h3>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        {ACTION_ORDER.map((k) => (
+          <div key={k} className="rounded-xl bg-black/[0.04] px-2.5 py-2 text-[12px] dark:bg-white/5">
+            <div className="text-slate-500 dark:text-slate-400">{t(ACTION_LABELS[k] ?? k)}</div>
+            <div className="mt-0.5 text-base font-bold tabular-nums text-slate-900 dark:text-white">
+              {fmtNum(actions[k] ?? 0)}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------- drop-off / exit context ---------------------- */
+
+interface ExitData {
+  exitPhases: Record<string, number>;
+  exitApps: Record<string, number>;
+  exitBeforeBoot: number;
+  exitAfterBoot: number;
+  avgBootMs: number;
+  bootMsBuckets: { under1s: number; "1to3s": number; "3to10s": number; "10sPlus": number };
+}
+
+function ExitSection({ data }: { data: ExitData }) {
+  const phases = sortedEntries(data.exitPhases).slice(0, 12);
+  const apps = sortedEntries(data.exitApps).slice(0, 10);
+  const boots = Object.entries(BOOT_BUCKET_LABELS).map(([k, label]) => ({
+    label,
+    value: (data.bootMsBuckets as Record<string, number>)[k] ?? 0,
+  }));
+  const isEmpty = phases.length === 0;
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">
+        {t("離脱箇所（最後にいた画面・セッション終了時）")}
+      </h3>
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Kpi icon="log-out" label={t("起動前の離脱")} value={`${fmtNum(data.exitBeforeBoot)}${t("人")}`} sub={t("操作可能になる前")} />
+        <Kpi icon="door-open" label={t("起動後の離脱")} value={`${fmtNum(data.exitAfterBoot)}${t("人")}`} />
+        <Kpi icon="rocket" label={t("平均起動時間")} value={fmtShortDuration(data.avgBootMs)} />
+        <Kpi
+          icon="map-pin"
+          label={t("最多の離脱地点")}
+          value={phases[0] ? fmtPhase(phases[0][0]) : "—"}
+          sub={phases[0] ? `${fmtNum(phases[0][1])}${t("人")}` : undefined}
+        />
+      </div>
+      {isEmpty ? (
+        <p className="mt-3 text-[12px] text-slate-500 dark:text-slate-400">{t("まだ離脱の記録がありません。")}</p>
+      ) : (
+        <>
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <div>
+              <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("離脱箇所ランキング")}</h4>
+              <BarRows rows={phases.map(([k, v]) => ({ label: fmtPhase(k), value: v, sub: t("人") }))} />
+            </div>
+            <div>
+              <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("離脱時に開いていたアプリ")}</h4>
+              {apps.length === 0 ? (
+                <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("記録なし")}</p>
+              ) : (
+                <BarRows rows={apps.map(([k, v]) => ({ label: k, value: v, sub: t("人") }))} />
+              )}
+              <h4 className="mt-3 text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("起動完了までの時間帯")}</h4>
+              <BarRows rows={boots} />
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------- OOBE funnel ---------------------------- */
+
+interface OobeData {
+  oobeFunnel: Record<string, number>;
+  tourFunnel: Record<string, number>;
+  oobeComplete: Record<string, number>;
+  entryGate: { show: number; pass: number };
+}
+
+function OobeSection({ data }: { data: OobeData }) {
+  const stepKeys = new Set<string>();
+  for (const k of Object.keys(data.oobeFunnel ?? {})) {
+    if (/^step_\d+$/.test(k)) stepKeys.add(k);
+  }
+  for (let i = 0; i < OOBE_STEPS.length; i++) stepKeys.add(`step_${i}`);
+  const stepRows = [...stepKeys]
+    .sort((a, b) => Number(a.slice(5)) - Number(b.slice(5)))
+    .map((k) => {
+      const i = Number(k.slice(5));
+      return {
+        label: `${i + 1}. ${OOBE_STEPS[i] ? t(OOBE_STEPS[i]) : k}`,
+        value: data.oobeFunnel?.[k] ?? 0,
+        sub: t("人"),
+      };
+    });
+  const extraSteps = Object.entries(data.oobeFunnel ?? {})
+    .filter(([k]) => !/^step_\d+$/.test(k))
+    .sort((a, b) => b[1] - a[1]);
+  const completeEntries = sortedEntries(data.oobeComplete ?? {});
+  const tourRows = sortedEntries(data.tourFunnel ?? {}).map(([k, v]) => ({
+    label: /^step_\d+$/.test(k) ? `${t("ツアー")} ${Number(k.slice(5)) + 1}` : k,
+    value: v,
+    sub: t("人"),
+  }));
+  const anyData =
+    stepRows.some((r) => r.value > 0) ||
+    extraSteps.length > 0 ||
+    completeEntries.length > 0 ||
+    (data.entryGate?.show ?? 0) > 0 ||
+    (data.entryGate?.pass ?? 0) > 0 ||
+    tourRows.some((r) => r.value > 0);
+
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">
+        {t("入口ゲート・初期設定（OOBE）・ガイドツアーのファネル")}
+      </h3>
+      {!anyData ? (
+        <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("まだ記録がありません。")}</p>
+      ) : (
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <div>
+            <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("入口ゲート")}</h4>
+            <BarRows
+              rows={[
+                { label: t("表示"), value: data.entryGate?.show ?? 0, sub: t("人") },
+                { label: t("通過"), value: data.entryGate?.pass ?? 0, sub: t("人") },
+              ]}
+            />
+            <h4 className="mt-3 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+              {t("初期設定ステップ到達")}
+            </h4>
+            <BarRows rows={stepRows} />
+            {extraSteps.length > 0 && (
+              <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+                {t("スキップ等")}: {extraSteps.map(([k, v]) => `${k}×${fmtNum(v)}`).join(" / ")}
+              </p>
+            )}
+          </div>
+          <div>
+            <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("初期設定の完了")}</h4>
+            {completeEntries.length === 0 ? (
+              <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("記録なし")}</p>
+            ) : (
+              <BarRows
+                rows={completeEntries.map(([k, v]) => ({
+                  label: OOBE_COMPLETE_LABELS[k] ? t(OOBE_COMPLETE_LABELS[k]) : k,
+                  value: v,
+                  sub: t("回"),
+                }))}
+              />
+            )}
+            <h4 className="mt-3 text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("ガイドツアー")}</h4>
+            {tourRows.length === 0 ? (
+              <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("記録なし")}</p>
+            ) : (
+              <BarRows rows={tourRows} />
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------- return interval -------------------------- */
+
+interface ReturnData {
+  returnIntervals: Record<string, number>;
+  visitBuckets: Record<string, number>;
+}
+
+function ReturnSection({ data }: { data: ReturnData }) {
+  const intervalRows = RETURN_ORDER.map((k) => ({
+    label: RETURN_LABELS[k] ?? k,
+    value: data.returnIntervals?.[k] ?? 0,
+    sub: t("人"),
+  }));
+  const extraIntervals = Object.entries(data.returnIntervals ?? {}).filter(([k]) => !RETURN_ORDER.includes(k));
+  for (const [k, v] of extraIntervals) intervalRows.push({ label: k, value: v, sub: t("人") });
+  const visitRows = VISIT_ORDER.map((k) => ({
+    label: VISIT_LABELS[k] ?? k,
+    value: data.visitBuckets?.[k] ?? 0,
+    sub: t("人"),
+  }));
+  const isEmpty =
+    intervalRows.every((r) => r.value === 0) && visitRows.every((r) => r.value === 0);
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">
+        {t("再訪間隔・訪問回数（端末内の匿名タイムスタンプのみ）")}
+      </h3>
+      {isEmpty ? (
+        <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("まだ記録がありません。")}</p>
+      ) : (
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <div>
+            <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("前回訪問からの間隔")}</h4>
+            <BarRows rows={intervalRows.filter((r) => r.value > 0)} />
+          </div>
+          <div>
+            <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("訪問回数バケット")}</h4>
+            <BarRows rows={visitRows.filter((r) => r.value > 0)} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* --------------------------- app dwell time --------------------------- */
+
+interface DwellData {
+  appDwellMs: Record<string, number>;
+  appDwellAvgMs: Record<string, number>;
+  appDwellSessions: Record<string, number>;
+}
+
+function AppDwellSection({ data }: { data: DwellData }) {
+  const entries = sortedEntries(data.appDwellMs).slice(0, 15);
+  if (entries.length === 0) {
+    return (
+      <div className={`${CARD} p-4`}>
+        <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">{t("アプリ別滞在時間")}</h3>
+        <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("まだ記録がありません。")}</p>
+      </div>
+    );
+  }
+  const max = Math.max(1, ...entries.map(([, v]) => v));
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">
+        {t("アプリ別滞在時間ランキング（合計・1セッション平均）")}
+      </h3>
+      <ul className="mt-2 space-y-1.5">
+        {entries.map(([app, ms]) => {
+          const avg = data.appDwellAvgMs?.[app] ?? 0;
+          const sessions = data.appDwellSessions?.[app] ?? 0;
+          return (
+            <li key={app} className="text-[12px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate font-medium text-slate-700 dark:text-slate-200">{app}</span>
+                <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">
+                  {fmtDuration(ms)}
+                  <span className="ml-1.5 text-slate-400 dark:text-slate-500">
+                    ({t("平均")} {fmtDuration(avg)} / {fmtNum(sessions)}
+                    {t("セッション")})
+                  </span>
+                </span>
+              </div>
+              <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-500"
+                  style={{ width: `${Math.max(4, Math.min(100, (ms / max) * 100))}%` }}
+                />
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/* ------------------------------- local ------------------------------- */
+
 function LocalFallback({ local }: { local: LocalActivitySummary }) {
-  const actionRows = ACTION_ORDER.map((k) => [k, local.actions[k] ?? 0] as [string, number])
-    .filter(([, v]) => v > 0);
+  const actionRows = ACTION_ORDER.map((k) => [k, local.actions[k] ?? 0] as [string, number]).filter(([, v]) => v > 0);
   const apps = sortedEntries(local.apps).slice(0, 10);
   const hosts = sortedEntries(local.hosts).slice(0, 10);
   const days = Object.entries(local.days).sort(([a], [b]) => a.localeCompare(b)).slice(-14);
@@ -145,7 +547,7 @@ function LocalFallback({ local }: { local: LocalActivitySummary }) {
         </span>
       </div>
       <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-        {t("リレーに /activity がまだ無いため、この端末・このユーザーの集計だけを表示しています。集計用のキー（イベント種別・アプリID・ホスト名）と時間のみで、入力内容やURLのクエリは含みません。")}
+        {t("リレーに /activity がまだ無いため、この端末・このユーザーの集計だけを表示しています。集計用のキー（イベント種別・アプリID・ホスト名・画面種別）と時間のみで、入力内容やURLのクエリは含みません。")}
       </p>
       {isEmpty ? (
         <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
@@ -162,19 +564,13 @@ function LocalFallback({ local }: { local: LocalActivitySummary }) {
             />
             <Kpi icon="calendar-days" label={t("記録日数")} value={`${Object.keys(local.days).length}${t("日")}`} />
           </div>
-          {actionRows.length > 0 && (
-            <div className="mt-3">
-              <h4 className="text-xs font-bold text-slate-600 dark:text-slate-300">{t("アクション別")}</h4>
-              <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {actionRows.map(([k, v]) => (
-                  <div key={k} className="rounded-xl bg-black/[0.04] px-2.5 py-1.5 text-[12px] dark:bg-white/5">
-                    <span className="text-slate-500 dark:text-slate-400">{t(ACTION_LABELS[k] ?? k)}</span>
-                    <span className="ml-2 font-bold tabular-nums text-slate-800 dark:text-slate-100">{fmtNum(v)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          <div className="mt-3 space-y-3">
+            <ExitSection data={local} />
+            <OobeSection data={local} />
+            <ReturnSection data={local} />
+            <AppDwellSection data={local} />
+            <ActionCounts actions={local.actions} />
+          </div>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {apps.length > 0 && (
               <div>
@@ -213,6 +609,8 @@ function LocalFallback({ local }: { local: LocalActivitySummary }) {
   );
 }
 
+/* ------------------------------ dashboard ------------------------------ */
+
 function Dashboard({ stats }: { stats: ActivityStats }) {
   const distributionRows: [string, number][] = [
     ["〜1分", stats.distribution.under1m],
@@ -221,7 +619,6 @@ function Dashboard({ stats }: { stats: ActivityStats }) {
     ["10〜30分", stats.distribution["10to30m"]],
     ["30分〜", stats.distribution.over30m],
   ];
-  const distMax = Math.max(1, ...distributionRows.map(([, v]) => v));
   const days = Object.entries(stats.daily).sort(([a], [b]) => a.localeCompare(b)).slice(-14);
   const apps = sortedEntries(stats.byApp.app_open ?? {}).slice(0, 12);
   const videos = sortedEntries(stats.byApp.video_view ?? {}).slice(0, 8);
@@ -248,6 +645,11 @@ function Dashboard({ stats }: { stats: ActivityStats }) {
         <Kpi icon="activity" label={t("アクション合計")} value={fmtNum(actionTotal)} />
       </div>
 
+      <ExitSection data={stats} />
+      <OobeSection data={stats} />
+      <ReturnSection data={stats} />
+      <AppDwellSection data={stats} />
+
       <div className={`${CARD} p-4`}>
         <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">{t("滞在時間の分布（アクティブ時間・セッション単位）")}</h3>
         <ul className="mt-2 space-y-1.5">
@@ -257,7 +659,7 @@ function Dashboard({ stats }: { stats: ActivityStats }) {
               <div className="h-2 flex-1 overflow-hidden rounded-full bg-black/[0.06] dark:bg-white/[0.08]">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-indigo-400 to-sky-500"
-                  style={{ width: `${Math.max(v > 0 ? 4 : 0, Math.min(100, (v / distMax) * 100))}%` }}
+                  style={{ width: `${Math.max(v > 0 ? 4 : 0, Math.min(100, (v / Math.max(1, ...distributionRows.map(([, x]) => x))) * 100))}%` }}
                 />
               </div>
               <span className="w-10 shrink-0 text-right tabular-nums text-slate-500 dark:text-slate-400">{fmtNum(v)}</span>
@@ -266,19 +668,7 @@ function Dashboard({ stats }: { stats: ActivityStats }) {
         </ul>
       </div>
 
-      <div className={`${CARD} p-4`}>
-        <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">{t("アクション別カウント")}</h3>
-        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-          {ACTION_ORDER.map((k) => (
-            <div key={k} className="rounded-xl bg-black/[0.04] px-2.5 py-2 text-[12px] dark:bg-white/5">
-              <div className="text-slate-500 dark:text-slate-400">{t(ACTION_LABELS[k] ?? k)}</div>
-              <div className="mt-0.5 text-base font-bold tabular-nums text-slate-900 dark:text-white">
-                {fmtNum(stats.actions[k] ?? 0)}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+      <ActionCounts actions={stats.actions} />
 
       <div className="grid gap-3 md:grid-cols-2">
         {apps.length > 0 && (
@@ -372,14 +762,14 @@ export default function ActivityPanel() {
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">{t("滞在時間・アクション解析")}</h2>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">{t("解析全部入り：滞在時間・離脱・再訪・全アクション")}</h2>
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                 <LucideGlyph name="lock-keyhole" size={11} />
                 {t("オーナー専用")}
               </span>
             </div>
             <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              {t("何分滞在したか（アクティブ時間）と、どんなアクションを起こしたかを集計します。個人情報・入力内容・URLのクエリは送りません。")}
+              {t("滞在時間・離脱箇所・再訪間隔・アプリ別滞在・全アクションを集計します。個人情報・入力内容・URLのクエリ・ファイル名は送りません。")}
             </p>
           </div>
           {state.kind === "loaded" && (
@@ -424,4 +814,3 @@ export default function ActivityPanel() {
     </section>
   );
 }
-

@@ -4,6 +4,7 @@ import { LucideGlyph } from "./AppIcon";
 import { t } from "../lib/i18n";
 import type { AdGateTier } from "../lib/rx";
 import { noteAdGateTier } from "../lib/supporterRewards";
+import { trackAdGateOpen } from "../lib/activityAnalytics";
 import { AdGateSteps } from "./AdGateSteps";
 
 /**
@@ -49,6 +50,7 @@ function markAdGateIntroSeen(): void {
 /** Open a tier's locker link, noting the tier for the draw boost. */
 export function openAdGate(tier: AdGateTier): void {
   noteAdGateTier(tier.id);
+  trackAdGateOpen(tier.id);
   window.open(tier.url, "_blank", "noreferrer");
 }
 

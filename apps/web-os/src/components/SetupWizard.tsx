@@ -36,6 +36,7 @@ import { takeDeepLinkQuick } from "../lib/deepLink";
 import { postNotification } from "../lib/notify";
 import "../lib/i18n/wave8";
 import { signalShellReady } from "../lib/boot";
+import { trackOobeComplete, trackOobeSkip, trackOobeStep } from "../lib/activityAnalytics";
 
 import { t, setLang, useLang, LANGS, LANG_LABELS, type Lang } from "../lib/i18n";
 /**
@@ -286,6 +287,11 @@ export default function SetupWizard({
     if (mode === "first") markOobeStarted();
   }, [mode]);
 
+  // Activity analytics (2026-12-29): OOBE step reached + current phase.
+  useEffect(() => {
+    trackOobeStep(step);
+  }, [step]);
+
   useEffect(() => {
     let alive = true;
     void loadDownloadDirHandle().then((h) => {
@@ -481,6 +487,7 @@ export default function SetupWizard({
    *  lock screen, never straight on the desktop). */
   const quickFinish = () => {
     markOobeDone();
+    trackOobeComplete(mode === "first" ? "quick" : "quick_rerun");
     // Only claim "no password" when that is actually true (an
     // existing user re-running the wizard may already have one).
     if (!hasPw) {
@@ -508,6 +515,7 @@ export default function SetupWizard({
     // first run lands in the normal profile and an existing
     // Chromebook-mode profile is left exactly as it was.
     markOobeDone();
+    trackOobeComplete(mode === "first" ? "complete" : "complete_rerun");
     // A password typed minutes ago in this wizard is proof enough of
     // knowledge — don't bounce the brand-new user into the lock
     // screen they just came from setting up.
@@ -1004,7 +1012,10 @@ export default function SetupWizard({
                 <button
                   type="button"
                   className="mt-1 text-sm text-slate-300 underline-offset-4 hover:text-white hover:underline"
-                  onClick={() => go(7)}
+                  onClick={() => {
+                    trackOobeSkip(6);
+                    go(7);
+                  }}
                 >
                   {t("アカウントを作らずに進む（スキップ）")}</button>
               </div>
@@ -1231,7 +1242,10 @@ export default function SetupWizard({
             {mode === "rerun" && (
               <button
                 className="px-2 py-3 text-base text-slate-300 underline-offset-4 transition hover:text-white hover:underline"
-                onClick={() => go(step + 1)}
+                onClick={() => {
+                  trackOobeSkip(step);
+                  go(step + 1);
+                }}
               >
                 {t("スキップ")}</button>
             )}

@@ -8,6 +8,12 @@ import {
   setChromebookMode,
 } from "./chromebookMode";
 import type { Lang } from "./i18n";
+import {
+  trackSettingsChange,
+  trackSkinChange,
+  trackThemeChange,
+  trackWallpaperChange,
+} from "./activityAnalytics";
 
 // OS-wide settings shared between the Settings app, Desktop and Taskbar.
 // Storage: localStorage. Propagation: a window CustomEvent plus the
@@ -670,6 +676,7 @@ export function getSettings(): OsSettings {
 }
 
 export function updateSettings(patch: Partial<OsSettings>): void {
+  const prev = current;
   current = { ...current, ...patch };
   // Chromebook-mode invariant (see load()): a generic patch must
   // never move the CB profile off the chromeos theme, nor into the
@@ -692,6 +699,66 @@ export function updateSettings(patch: Partial<OsSettings>): void {
   }
   mirrorShellTheme(current.shellTheme);
   window.dispatchEvent(new CustomEvent<OsSettings>(EVENT, { detail: current }));
+  reportSettingsChangeAnalytics(prev, current, patch);
+}
+
+/** Settings key -> analytics category (anonymous category key only, never values). */
+const SETTINGS_ANALYTICS_CATEGORY: Record<string, string> = {
+  wallpaperId: "appearance",
+  wallpaperImage: "appearance",
+  accent: "appearance",
+  shellMode: "appearance",
+  colorScheme: "appearance",
+  windowGlass: "appearance",
+  windowShadow: "appearance",
+  windowRadius: "appearance",
+  minimizeAnim: "appearance",
+  windowShake: "appearance",
+  wallpaperBlur: "appearance",
+  wallpaperDim: "appearance",
+  dockAutoHide: "appearance",
+  desktopStyle: "appearance",
+  desktopIconSize: "appearance",
+  desktopWidgets: "appearance",
+  desktopWidgetHidden: "appearance",
+  fontScale: "display",
+  reduceMotion: "display",
+  highContrast: "display",
+  reduceTransparency: "display",
+  nightLight: "display",
+  clock24h: "display",
+  showSeconds: "display",
+  lang: "language",
+  sfxEnabled: "sound",
+  pinnedApps: "taskbar",
+  restoreWindows: "session",
+  hidePopups: "session",
+  autoLockMinutes: "security",
+};
+
+/** Anonymous analytics for settings changes (2026-12-29): category / theme / skin / wallpaper ids only. */
+function reportSettingsChangeAnalytics(prev: OsSettings, next: OsSettings, patch: Partial<OsSettings>): void {
+  try {
+    const keys = Object.keys(patch).filter(
+      (k) => (prev as unknown as Record<string, unknown>)[k] !== (next as unknown as Record<string, unknown>)[k],
+    );
+    if (keys.length === 0) return;
+    if (prev.shellTheme !== next.shellTheme) trackThemeChange(String(next.shellTheme));
+    if (prev.osSkin !== next.osSkin && next.osSkin) trackSkinChange(String(next.osSkin));
+    if (prev.wallpaperId !== next.wallpaperId) {
+      trackWallpaperChange(String(next.wallpaperId));
+    } else if (prev.wallpaperImage !== next.wallpaperImage && next.wallpaperImage) {
+      trackWallpaperChange("custom");
+    }
+    const cats = new Set<string>();
+    for (const k of keys) {
+      if (k === "shellTheme" || k === "osSkin" || k === "wallpaperId" || k === "wallpaperImage") continue;
+      cats.add(SETTINGS_ANALYTICS_CATEGORY[k] ?? "other");
+    }
+    for (const c of cats) trackSettingsChange(c);
+  } catch {
+    /* analytics never breaks settings */
+  }
 }
 
 export function wallpaperOf(s: OsSettings): WallpaperPreset {
