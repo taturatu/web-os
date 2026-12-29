@@ -830,3 +830,119 @@ export async function fetchFeedbackInbox(): Promise<FeedbackInbox> {
     ratings: Array.isArray(json.ratings) ? (json.ratings as FeedbackInboxRating[]) : [],
   };
 }
+
+/* ---------------- visit stats (owner, developer page) ---------------- */
+
+export interface VisitStatsSession {
+  ts?: string | number;
+  ip?: string;
+  country?: string;
+  region?: string;
+  city?: string;
+  org?: string;
+  fl?: string;
+  ua?: string;
+  browser?: string;
+  os?: string;
+  ref?: string;
+  c?: number;
+}
+
+export interface VisitStatsIp {
+  ip: string;
+  n: number;
+  u: number;
+}
+
+export interface VisitStatsNewRepeat {
+  new: number;
+  repeat: number;
+}
+
+export interface VisitStats {
+  uniqueVisitors: number;
+  repeatVisitors: number;
+  totalSessions: number;
+  distribution: Record<string, number>;
+  daily: Record<string, number>;
+  flavors: Record<string, number>;
+  hourly: Record<string, number>;
+  recent: VisitStatsSession[];
+  ips: VisitStatsIp[];
+  countries: Record<string, number>;
+  regions: Record<string, number>;
+  refs: Record<string, number>;
+  browsers: Record<string, number>;
+  oses: Record<string, number>;
+  langs: Record<string, number>;
+  screens: Record<string, number>;
+  orgs: Record<string, number>;
+  newRepeat: Record<string, VisitStatsNewRepeat>;
+}
+
+/**
+ * POST /visit/stats — read the visit analytics summary.
+ * Same owner-only path as the feedback inbox: the relay checks the
+ * rx owner token (kind "o") itself, so the client never holds a
+ * separate operator key and IP addresses only ever reach an owner
+ * device. Throws on any failure (a 403 surfaces as "not_owner").
+ */
+export async function fetchVisitStats(): Promise<VisitStats> {
+  const token = getRxToken();
+  if (!token) throw new Error("no_token");
+  const res = await gateFetch(relayEndpoint("/visit/stats"), {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-rx-token": token },
+    body: "{}",
+  });
+  let json: Record<string, unknown> = {};
+  try {
+    json = (await res.json()) as Record<string, unknown>;
+  } catch {
+    /* non-JSON body */
+  }
+  if (!res.ok) {
+    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+  }
+  const num = (v: unknown): number =>
+    typeof v === "number" && Number.isFinite(v) ? v : 0;
+  const rec = (v: unknown): Record<string, number> => {
+    const out: Record<string, number> = {};
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+        out[k] = num(val);
+      }
+    }
+    return out;
+  };
+  const newRepeat = (v: unknown): Record<string, VisitStatsNewRepeat> => {
+    const out: Record<string, VisitStatsNewRepeat> = {};
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+        const row = val && typeof val === "object" ? (val as Record<string, unknown>) : {};
+        out[k] = { new: num(row.new), repeat: num(row.repeat) };
+      }
+    }
+    return out;
+  };
+  return {
+    uniqueVisitors: num(json.uniqueVisitors),
+    repeatVisitors: num(json.repeatVisitors),
+    totalSessions: num(json.totalSessions),
+    distribution: rec(json.distribution),
+    daily: rec(json.daily),
+    flavors: rec(json.flavors),
+    hourly: rec(json.hourly),
+    recent: Array.isArray(json.recent) ? (json.recent as VisitStatsSession[]) : [],
+    ips: Array.isArray(json.ips) ? (json.ips as VisitStatsIp[]) : [],
+    countries: rec(json.countries),
+    regions: rec(json.regions),
+    refs: rec(json.refs),
+    browsers: rec(json.browsers),
+    oses: rec(json.oses),
+    langs: rec(json.langs),
+    screens: rec(json.screens),
+    orgs: rec(json.orgs),
+    newRepeat: newRepeat(json.newRepeat),
+  };
+}

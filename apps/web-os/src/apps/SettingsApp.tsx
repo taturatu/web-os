@@ -38,6 +38,7 @@ import { useWallpaperChoices } from "../lib/supporterRewards";
 import { isGuestSession } from "../lib/users";
 import { IS_CHROMEOS_FLAVOR, IS_MAIN_FLAVOR } from "../lib/flavor";
 import DeveloperPanel from "../components/DeveloperPanel";
+import VisitStatsPanel from "../components/VisitStatsPanel";
 import { requestOobe } from "../lib/oobe";
 import { promptInstall, useInstallState } from "../lib/pwa";
 import {
@@ -3247,7 +3248,7 @@ function winPages(): SettingsPageDef[] {
   ];
   pages.push({
     id: "privacy", label: "プライバシーとセキュリティ", glyph: "shield-check", color: "#498205",
-    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<DeveloperPanel />) : null}</>),
+    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<><DeveloperPanel /><VisitStatsPanel /></>) : null}</>),
   });
   return pages;
 }
@@ -3299,7 +3300,7 @@ function macPages(): SettingsPageDef[] {
   if (IS_MAIN_FLAVOR) {
     pages.push({
       id: "developer", label: "開発者", glyph: "code", color: "#ff9f0a",
-      body: (<DeveloperPanel />),
+      body: (<><DeveloperPanel /><VisitStatsPanel /></>),
     });
   }
   return pages;
@@ -3335,7 +3336,7 @@ function iosPages(): SettingsPageDef[] {
   ];
   pages.push({
     id: "privacy", label: "プライバシーとセキュリティ", glyph: "shield-check", color: "#5e5ce6",
-    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<DeveloperPanel />) : null}</>),
+    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<><DeveloperPanel /><VisitStatsPanel /></>) : null}</>),
   });
   return pages;
 }
@@ -3349,7 +3350,7 @@ function androidPages(): SettingsPageDef[] {
     {
       id: "security", label: "セキュリティ", glyph: "shield-check", color: "#9334e6",
       body: (<><UserSection /><LoginHistoryPanel />
-          <KeywalletLinkPanel /><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<DeveloperPanel />) : null}</>),
+          <KeywalletLinkPanel /><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<><DeveloperPanel /><VisitStatsPanel /></>) : null}</>),
     },
     {
       id: "apps", label: "アプリ", glyph: "layout-grid", color: "#e37400",
@@ -3412,7 +3413,7 @@ function ubuntuPages(): SettingsPageDef[] {
     },
     {
       id: "system", label: "システム", glyph: "cog", color: "#888a85",
-      body: (<><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection />{IS_MAIN_FLAVOR ? (<DeveloperPanel />) : null}</>),
+      body: (<><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection />{IS_MAIN_FLAVOR ? (<><DeveloperPanel /><VisitStatsPanel /></>) : null}</>),
     },
     {
       id: "privacy", label: "プライバシー", glyph: "shield-check", color: "#2c6e49",
@@ -3451,7 +3452,7 @@ function chromePages(): SettingsPageDef[] {
     },
     {
       id: "advanced", label: "詳細設定", glyph: "cog", color: "#80868b",
-      body: (<><LanguagePanel /><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection />{IS_MAIN_FLAVOR ? (<DeveloperPanel />) : null}</>),
+      body: (<><LanguagePanel /><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection />{IS_MAIN_FLAVOR ? (<><DeveloperPanel /><VisitStatsPanel /></>) : null}</>),
     },
     {
       id: "privacy", label: "プライバシーとセキュリティ", glyph: "shield-check", color: "#9334e6",
