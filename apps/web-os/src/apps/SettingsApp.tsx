@@ -37,13 +37,7 @@ import { saveDownloadedBlob } from "../lib/download";
 import { useWallpaperChoices } from "../lib/supporterRewards";
 import { isGuestSession } from "../lib/users";
 import { IS_CHROMEOS_FLAVOR, IS_MAIN_FLAVOR } from "../lib/flavor";
-import { setDevMode, tryEnableDevMode, useDevMode } from "../lib/devMode";
-import {
-  ensureRx,
-  fetchFeedbackInbox,
-  isRxOwner,
-  type FeedbackInbox,
-} from "../lib/rx";
+import DeveloperPanel from "../components/DeveloperPanel";
 import { requestOobe } from "../lib/oobe";
 import { promptInstall, useInstallState } from "../lib/pwa";
 import {
@@ -759,184 +753,6 @@ function OfflineBody() {
   );
 }
 
-/**
- * Developer mode (main build only — the section is not rendered at
- * all in the other flavors). Entering the developer password turns
- * on the detailed displays across the OS (diagnostics, data-source
- * notes, raw errors); the state persists on this device.
- */
-function DeveloperModeSection() {
-  const dev = useDevMode();
-  const [pw, setPw] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
-
-  const enable = async () => {
-    setError(null);
-    setChecking(true);
-    const ok = await tryEnableDevMode(pw);
-    setChecking(false);
-    if (ok) {
-      setPw("");
-    } else {
-      setError(t("パスワードが違います"));
-    }
-  };
-
-  return (
-    <section className="mb-6">
-      <h2 className="mb-2 text-sm font-semibold text-slate-600 dark:text-slate-300">{t("開発者モード")}</h2>
-      <div className="rounded-lg bg-black/[0.04] dark:bg-white/5 px-3 py-3 text-sm">
-        {dev ? (
-          <>
-            <p className="mb-2">{t("開発者モードは有効です。診断情報や詳細なエラーが表示されています。")}</p>
-            <button className={BTN2} onClick={() => setDevMode(false)}>
-              {t("無効にする")}</button>
-          </>
-        ) : (
-          <>
-            <p className="mb-2 text-slate-600 dark:text-slate-300">
-              {t("開発者モードを有効にすると、診断情報や詳細なエラー表示が各アプリに出るようになります。")}</p>
-            {error && <div className="mb-2 rounded bg-red-900/60 px-3 py-2 text-sm text-red-100">{error}</div>}
-            <div className="flex gap-2">
-              <input
-                className={IN}
-                type="password"
-                value={pw}
-                onChange={(e) => setPw(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void enable();
-                }}
-                placeholder={t("パスワード")}
-                autoComplete="off"
-              />
-              <button className={`${BTN} shrink-0`} onClick={() => void enable()} disabled={checking || !pw}>
-                {t("有効にする")}</button>
-            </div>
-          </>
-        )}
-      </div>
-    </section>
-  );
-}
-
-/**
- * Feedback inbox viewer (2026-12-21, owner instruction). Rendered
- * only on the developer page and only while developer mode is on:
- * with the mode off the panel returns null, so the entry point
- * itself disappears. Reading is authorised by the relay with this
- * device's rx owner token (kind "o") — the operator read key is
- * never in the client — so on a device that is not owner-activated
- * the panel explains that instead of listing anything. Read-only:
- * no delete / reply actions here.
- */
-function FeedbackViewerPanel() {
-  const dev = useDevMode();
-  const [state, setState] = useState<
-    | { kind: "idle" }
-    | { kind: "loading" }
-    | { kind: "notOwner" }
-    | { kind: "error" }
-    | { kind: "loaded"; inbox: FeedbackInbox }
-  >({ kind: "idle" });
-
-  const load = useCallback(async () => {
-    setState({ kind: "loading" });
-    await ensureRx();
-    if (!isRxOwner()) {
-      setState({ kind: "notOwner" });
-      return;
-    }
-    try {
-      const inbox = await fetchFeedbackInbox();
-      setState({ kind: "loaded", inbox });
-    } catch {
-      setState({ kind: "error" });
-    }
-  }, []);
-
-  useEffect(() => {
-    if (dev && state.kind === "idle") void load();
-  }, [dev, state.kind, load]);
-
-  if (!dev) return null;
-
-  const fmtDate = (ts?: number) =>
-    typeof ts === "number" && ts > 0
-      ? new Date(ts).toLocaleString()
-      : "";
-
-  return (
-    <section className="mb-6">
-      <h2 className="mb-2 text-sm font-semibold text-slate-600 dark:text-slate-300">{t("フィードバック")}</h2>
-      <div className="rounded-lg bg-black/[0.04] dark:bg-white/5 px-3 py-3 text-sm">
-        {state.kind === "loading" || state.kind === "idle" ? (
-          <p className="text-slate-600 dark:text-slate-300">{t("読み込み中")}</p>
-        ) : state.kind === "notOwner" ? (
-          <p className="text-slate-600 dark:text-slate-300">
-            {t("オーナーとして有効化した端末でのみ表示できます")}</p>
-        ) : state.kind === "error" ? (
-          <>
-            <p className="mb-2 text-red-600 dark:text-red-300">{t("読み込みに失敗しました")}</p>
-            <button className={BTN2} onClick={() => void load()}>{t("読み込む")}</button>
-          </>
-        ) : (
-          <>
-            <div className="mb-3 flex items-center gap-2">
-              <span className="font-medium">
-                {t("フィードバック")}（{state.inbox.items.length}）
-              </span>
-              <button className={BTN2} onClick={() => void load()}>{t("読み込む")}</button>
-            </div>
-            {state.inbox.items.length === 0 ? (
-              <p className="mb-4 text-slate-600 dark:text-slate-300">{t("まだ届いていません")}</p>
-            ) : (
-              <ul className="mb-4 space-y-2">
-                {state.inbox.items.map((it) => (
-                  <li key={it.id} className="rounded bg-white/60 px-2 py-2 dark:bg-white/5">
-                    <div className="mb-0.5 text-xs text-slate-500 dark:text-slate-400">
-                      {fmtDate(it.ts)}
-                      {it.appId ? ` ・ ${it.appId}` : ""}
-                      {it.image ? ` ・ ${t("画像つき")}` : ""}
-                    </div>
-                    <p className="whitespace-pre-wrap break-words">{it.text}</p>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="mb-2 font-medium">
-              {t("評価")}（{state.inbox.ratings.length}）
-              {state.inbox.ratings.length > 0 &&
-                ` ・ ${t("平均")} ★${(
-                  state.inbox.ratings.reduce((a, r) => a + (r.score ?? 0), 0) /
-                  state.inbox.ratings.length
-                ).toFixed(1)}`}
-            </div>
-            {state.inbox.ratings.length === 0 ? (
-              <p className="text-slate-600 dark:text-slate-300">{t("まだ届いていません")}</p>
-            ) : (
-              <ul className="space-y-2">
-                {state.inbox.ratings.map((r) => (
-                  <li key={r.id} className="rounded bg-white/60 px-2 py-2 dark:bg-white/5">
-                    <div className="mb-0.5 text-xs text-slate-500 dark:text-slate-400">
-                      {fmtDate(r.ts ?? r.at)}
-                      {r.appId ? ` ・ ${r.appId}` : ""}
-                      {r.appVersion ? ` ・ v${r.appVersion}` : ""}
-                    </div>
-                    <p className="whitespace-pre-wrap break-words">
-                      ★{r.score ?? "-"}
-                      {r.comment ? ` ・ ${r.comment}` : ""}
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-      </div>
-    </section>
-  );
-}
 
 const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: "Alt + Tab", action: "ウィンドウを切り替える" },
@@ -3377,7 +3193,7 @@ const PAGE_KEYWORDS: Record<string, string> = {
   account: "ユーザー パスワード パターン 生体認証 アカウント ロック",
   storage: "ストレージ 使用量 オフライン 保存 キャッシュ",
   cbmode: "Chromebookモード プロファイル",
-  developer: "開発者モード 診断 エラー",
+  developer: "開発者モード 診断 エラー フィードバック 評価 ログ コンソール パスフレーズ 解錠",
   security: "ユーザー パスワード パターン 生体認証 暗号化 データ暗号化 画面ロック 自動ロック 履歴 セキュリティ",
   wallpaperstyle: "壁紙 テーマ色 アクセント デザイン ライト ダーク ウィジェット スタイル アイコン カスタムアイコン 表示形式 デスクトップの表示形式 タイル アイコンサイズ 外観モード ウィジェットごとの表示 窓の見た目 影 角丸 最小化 スキン ガラス 半透明 効果音 サウンド",
   region: "言語 地域 日本語 英語",
@@ -3431,7 +3247,7 @@ function winPages(): SettingsPageDef[] {
   ];
   pages.push({
     id: "privacy", label: "プライバシーとセキュリティ", glyph: "shield-check", color: "#498205",
-    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<><DeveloperModeSection /><FeedbackViewerPanel /></>) : null}</>),
+    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<DeveloperPanel />) : null}</>),
   });
   return pages;
 }
@@ -3483,7 +3299,7 @@ function macPages(): SettingsPageDef[] {
   if (IS_MAIN_FLAVOR) {
     pages.push({
       id: "developer", label: "開発者", glyph: "code", color: "#ff9f0a",
-      body: (<><DeveloperModeSection /><FeedbackViewerPanel /></>),
+      body: (<DeveloperPanel />),
     });
   }
   return pages;
@@ -3519,7 +3335,7 @@ function iosPages(): SettingsPageDef[] {
   ];
   pages.push({
     id: "privacy", label: "プライバシーとセキュリティ", glyph: "shield-check", color: "#5e5ce6",
-    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<><DeveloperModeSection /><FeedbackViewerPanel /></>) : null}</>),
+    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<DeveloperPanel />) : null}</>),
   });
   return pages;
 }
@@ -3533,7 +3349,7 @@ function androidPages(): SettingsPageDef[] {
     {
       id: "security", label: "セキュリティ", glyph: "shield-check", color: "#9334e6",
       body: (<><UserSection /><LoginHistoryPanel />
-          <KeywalletLinkPanel /><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<><DeveloperModeSection /><FeedbackViewerPanel /></>) : null}</>),
+          <KeywalletLinkPanel /><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<DeveloperPanel />) : null}</>),
     },
     {
       id: "apps", label: "アプリ", glyph: "layout-grid", color: "#e37400",
@@ -3596,7 +3412,7 @@ function ubuntuPages(): SettingsPageDef[] {
     },
     {
       id: "system", label: "システム", glyph: "cog", color: "#888a85",
-      body: (<><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection />{IS_MAIN_FLAVOR ? (<><DeveloperModeSection /><FeedbackViewerPanel /></>) : null}</>),
+      body: (<><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection />{IS_MAIN_FLAVOR ? (<DeveloperPanel />) : null}</>),
     },
     {
       id: "privacy", label: "プライバシー", glyph: "shield-check", color: "#2c6e49",
@@ -3635,7 +3451,7 @@ function chromePages(): SettingsPageDef[] {
     },
     {
       id: "advanced", label: "詳細設定", glyph: "cog", color: "#80868b",
-      body: (<><LanguagePanel /><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection />{IS_MAIN_FLAVOR ? (<><DeveloperModeSection /><FeedbackViewerPanel /></>) : null}</>),
+      body: (<><LanguagePanel /><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection />{IS_MAIN_FLAVOR ? (<DeveloperPanel />) : null}</>),
     },
     {
       id: "privacy", label: "プライバシーとセキュリティ", glyph: "shield-check", color: "#9334e6",
