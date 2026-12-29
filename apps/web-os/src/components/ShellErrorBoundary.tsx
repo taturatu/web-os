@@ -5,6 +5,7 @@ import {
   reportChunkFailure,
 } from "../lib/chunkRecovery";
 
+import { reportCaughtError } from "../lib/errorReporting";
 import { t } from "../lib/i18n";
 import { LucideGlyph } from "./AppIcon";
 /**
@@ -32,6 +33,7 @@ export class ShellErrorBoundary extends Component<
 
   componentDidCatch(error: Error) {
     console.error("[webos] shell crashed:", error);
+    reportCaughtError("shell", error, { kind: "react", extra: { appId: "desktop" } });
     if (isChunkLoadError(error)) reportChunkFailure("shell-error-boundary");
   }
 

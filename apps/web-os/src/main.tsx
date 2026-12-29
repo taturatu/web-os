@@ -13,6 +13,7 @@ initLang();
 import { initCloudSync } from "./lib/cloudSync";
 import { initSwUpdates } from "./lib/swUpdate";
 import { initChunkRecovery } from "./lib/chunkRecovery";
+import { initErrorReporting } from "./lib/errorReporting";
 import { initAppUpdates } from "./lib/appUpdates";
 import { initUpdatePrompt } from "./lib/updatePrompt";
 import { runSafeModeCleanupIfRequested } from "./lib/safeMode";
@@ -52,6 +53,7 @@ void (async () => {
   initCloudSync();
   initSwUpdates();
   initChunkRecovery();
+  initErrorReporting();
   initAppUpdates();
   initUpdatePrompt();
 

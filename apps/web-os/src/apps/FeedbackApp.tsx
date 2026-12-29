@@ -15,6 +15,7 @@ import "./i18n/FeedbackApp";
  */
 
 import { gateFetch, relayEndpoint } from "../lib/proxyGate";
+import { runningBuildId } from "../lib/appUpdates";
 import { RATING_STEPS, clearRatings, ratingStep, useAppRatings } from "../lib/appRatings";
 import { LucideGlyph, StarRating } from "../components/AppIcon";
 import { flushPendingRatings } from "../lib/ratingSync";
@@ -243,10 +244,23 @@ export default function FeedbackApp() {
       // Surface the ordinary failure message (the note stays in the
       // box) instead of silently sending via Cloudflare.
       if (IS_INSTABOX_FLAVOR) throw new Error("feedback disabled in InstaBox-only edition");
+      // Send the whole form (including 種類/困り具合 and the running
+      // build id): previously only appId/text/image were sent, so the
+      // category and priority the user picked never reached the relay
+      // and could not be shown in the developer inbox.
+      const buildId = runningBuildId();
+      const payload: Record<string, unknown> = {
+        appId,
+        text: note,
+        category,
+        priority,
+        ...(buildId ? { buildId } : {}),
+        ...(image ? { image } : {}),
+      };
       const res = await gateFetch(RELAY_FEEDBACK_URL, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(image ? { appId, text: note, image } : { appId, text: note }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setHistory((h) => [{ ts: Date.now(), appId, appTitle: title, text: note, category, priority, ...(image ? { hasImage: true } : {}) }, ...h]);

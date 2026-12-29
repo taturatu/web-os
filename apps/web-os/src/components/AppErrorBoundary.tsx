@@ -5,6 +5,7 @@ import {
   reportChunkFailure,
 } from "../lib/chunkRecovery";
 import { isDevMode } from "../lib/devMode";
+import { reportCaughtError } from "../lib/errorReporting";
 
 import { t } from "../lib/i18n";
 import { LucideGlyph } from "./AppIcon";
@@ -36,6 +37,11 @@ export class AppErrorBoundary extends Component<
 
   componentDidCatch(error: Error) {
     console.error(`[webos] app "${this.props.appId}" crashed:`, error);
+    // Automatic developer report (masked, deduped, session-capped).
+    reportCaughtError(`app:${this.props.appId}`, error, {
+      kind: "react",
+      extra: { appId: this.props.appId },
+    });
     // A stale-tab chunk failure heals best with a full reload onto the
     // fresh build — hand it to the central recovery policy (reloads
     // once, then escalates to a persistent banner instead of looping).

@@ -776,6 +776,10 @@ export interface FeedbackInboxItem {
   ts?: number;
   appId?: string;
   text?: string;
+  /** bug / wish / slow / other (sent by the Feedback app since 2026-12-29) */
+  category?: string;
+  /** high / normal / low */
+  priority?: string;
   buildId?: string;
   image?: string;
 }

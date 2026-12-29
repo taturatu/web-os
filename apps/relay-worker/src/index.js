@@ -4180,6 +4180,16 @@ export default {
           ts: Date.now(),
           appId: String(data?.appId ?? "general").slice(0, 64),
           text: note.slice(0, 4000),
+          // 2026-12-29: the Feedback app now sends the category
+          // (bug/wish/slow/other) and priority (high/normal/low) the
+          // user picked; keep them when present so the developer
+          // inbox shows the same fields the sender saw.
+          ...(typeof data?.category === "string" && data.category
+            ? { category: data.category.slice(0, 16) }
+            : {}),
+          ...(typeof data?.priority === "string" && data.priority
+            ? { priority: data.priority.slice(0, 16) }
+            : {}),
           buildId: String(data?.buildId ?? "").slice(0, 128),
           ua: (request.headers.get("user-agent") || "").slice(0, 200),
         };
