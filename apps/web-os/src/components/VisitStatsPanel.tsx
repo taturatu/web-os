@@ -10,6 +10,7 @@ import {
   type VisitStatsSession,
 } from "../lib/rx";
 import { t } from "../lib/i18n";
+import ActivityPanel from "./ActivityPanel";
 
 /**
  * Visit analytics panel shown under Settings → 開発者 (main build only).
@@ -1107,6 +1108,7 @@ export default function VisitStatsPanel() {
   if (!dev) return null;
 
   return (
+    <>
     <section className="mb-6">
       {/* header */}
       <div className="relative mb-3 overflow-hidden rounded-2xl bg-gradient-to-r from-indigo-500/[0.12] via-sky-500/[0.05] to-transparent shadow-sm ring-1 ring-indigo-500/25 backdrop-blur-xl dark:from-indigo-400/[0.12] dark:ring-indigo-400/25">
@@ -1176,5 +1178,7 @@ export default function VisitStatsPanel() {
         />
       )}
     </section>
+    <ActivityPanel />
+    </>
   );
 }

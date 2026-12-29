@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { LucideGlyph } from "../../components/AppIcon";
 import { BTN, BTN2, H, IN, LBL, ROOT, useLocal, AppHeader, Tabs, Switch, SEL } from "./shared";
 import { postNotification } from "../../lib/notify";
+import { trackShareClick } from "../../lib/activityAnalytics";
 import { saveBlob } from "../../lib/download";
 import { vfsFileBlob, vfsFileSize } from "../../lib/vfs";
 import { hasVfsDrag, resolveVfsDropFile, vfsFileKind } from "../../lib/vfsDrop";
@@ -2245,6 +2246,7 @@ export function QrScanApp() {
     try {
       if (typeof navigator.share === "function") {
         await navigator.share({ text });
+        trackShareClick("native_share");
       } else {
         await copy(text);
       }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import qrcode from "qrcode-generator";
 import { markShareIssued } from "../lib/shareRewards";
+import { trackShareClick } from "../lib/activityAnalytics";
 import { t } from "../lib/i18n";
 
 /**
@@ -80,6 +81,7 @@ export default function QrView({
       /* clipboard unavailable: the QR still works */
     }
     markShareIssued();
+    trackShareClick("qr_invite");
   };
 
   return (

@@ -950,3 +950,95 @@ export async function fetchVisitStats(): Promise<VisitStats> {
     newRepeat: newRepeat(json.newRepeat),
   };
 }
+
+/* ---------------- activity analytics (owner, developer page) ---------------- */
+
+export interface ActivityStatsDay {
+  activeMs: number;
+  actions: number;
+  sessions: number;
+}
+
+export interface ActivityStats {
+  sessions: number;
+  batches: number;
+  totalActiveMs: number;
+  totalWallMs: number;
+  avgActiveMs: number;
+  medianActiveMs: number;
+  distribution: { under1m: number; "1to3m": number; "3to10m": number; "10to30m": number; over30m: number };
+  actions: Record<string, number>;
+  byApp: Record<string, Record<string, number>>;
+  byHost: Record<string, number>;
+  daily: Record<string, ActivityStatsDay>;
+}
+
+/**
+ * POST /activity/stats — owner-only aggregation of the anonymous
+ * dwell-time / action analytics (lib/activityAnalytics). Same gate as
+ * /visit/stats and /feedback/inbox (gate token + rx owner token "o").
+ * A relay that does not carry the /activity routes yet answers 404 and
+ * this throws — the owner panel then falls back to the local summary.
+ */
+export async function fetchActivityStats(): Promise<ActivityStats> {
+  const token = getRxToken();
+  if (!token) throw new Error("no_token");
+  const res = await gateFetch(relayEndpoint("/activity/stats"), {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-rx-token": token },
+    body: "{}",
+  });
+  let json: Record<string, unknown> = {};
+  try {
+    json = (await res.json()) as Record<string, unknown>;
+  } catch {
+    /* non-JSON body */
+  }
+  if (!res.ok) {
+    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+  }
+  const num = (v: unknown): number =>
+    typeof v === "number" && Number.isFinite(v) ? v : 0;
+  const rec = (v: unknown): Record<string, number> => {
+    const out: Record<string, number> = {};
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) out[k] = num(val);
+    }
+    return out;
+  };
+  const byApp: Record<string, Record<string, number>> = {};
+  if (json.byApp && typeof json.byApp === "object" && !Array.isArray(json.byApp)) {
+    for (const [t, v] of Object.entries(json.byApp as Record<string, unknown>)) {
+      byApp[t] = rec(v);
+    }
+  }
+  const daily: Record<string, ActivityStatsDay> = {};
+  if (json.daily && typeof json.daily === "object" && !Array.isArray(json.daily)) {
+    for (const [k, v] of Object.entries(json.daily as Record<string, unknown>)) {
+      const row = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+      daily[k] = { activeMs: num(row.activeMs), actions: num(row.actions), sessions: num(row.sessions) };
+    }
+  }
+  const dist = json.distribution && typeof json.distribution === "object"
+    ? (json.distribution as Record<string, unknown>)
+    : {};
+  return {
+    sessions: num(json.sessions),
+    batches: num(json.batches),
+    totalActiveMs: num(json.totalActiveMs),
+    totalWallMs: num(json.totalWallMs),
+    avgActiveMs: num(json.avgActiveMs),
+    medianActiveMs: num(json.medianActiveMs),
+    distribution: {
+      under1m: num(dist.under1m),
+      "1to3m": num(dist["1to3m"]),
+      "3to10m": num(dist["3to10m"]),
+      "10to30m": num(dist["10to30m"]),
+      over30m: num(dist.over30m),
+    },
+    actions: rec(json.actions),
+    byApp,
+    byHost: rec(json.byHost),
+    daily,
+  };
+}

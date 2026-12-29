@@ -9,6 +9,7 @@ import { canWatch, isProNow, recordWatch, usePro } from "../lib/rx";
 import { RxUnlockPanel } from "./RxPanel";
 import { loadFeedSignals, recordFeedSignal, feedSignalScore, hasFeedSignals } from "../lib/feedAlgo";
 import { genreByName, ttGenresOf } from "../lib/genres";
+import { trackVideoView } from "../lib/activityAnalytics";
 import { GenreGrid } from "../components/GenrePicker";
 import "./i18n/YouTubeApp";
 /**
@@ -5005,14 +5006,18 @@ function ShortSlide({
       const kind =
         r >= 0.9 ? "complete" : r >= 0.5 ? "long" : r >= 0.2 ? "some" : "skip";
       recordFeedSignal("youtube", { kind, author, topics });
+      // Anonymous activity analytics: this Short actually played.
+      trackVideoView("youtube");
     } else if (embedRef.current) {
       // No progress is observable through the embed, so dwell
       // time stands in: a long stay counts as "some", an instant
       // flick-past as "skip", and anything in between records
       // nothing (too ambiguous to learn from).
       const dwellSec = (Date.now() - start) / 1000;
-      if (dwellSec >= 5) recordFeedSignal("youtube", { kind: "some", author, topics });
-      else if (dwellSec <= 2) recordFeedSignal("youtube", { kind: "skip", author, topics });
+      if (dwellSec >= 5) {
+        recordFeedSignal("youtube", { kind: "some", author, topics });
+        trackVideoView("youtube");
+      } else if (dwellSec <= 2) recordFeedSignal("youtube", { kind: "skip", author, topics });
     }
     // Playback never started (still resolving / failed): no
     // signal — a slow network is not a dislike.

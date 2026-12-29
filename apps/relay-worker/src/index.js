@@ -3990,6 +3990,150 @@ async function readFeedbackInbox(kv) {
   return { items, ratings };
 }
 
+/* ------------------------------------------------------------------ */
+/* Activity analytics (2026-12-29, owner request)                     */
+/*                                                                    */
+/* POST /activity receives anonymous dwell time + action counts      */
+/* from lib/activityAnalytics (sid random per tab, hostname-only     */
+/* url_open, no text/query/IP/UA). Records live under "act/" in      */
+/* ACTIVITY_KV (falls back to FEEDBACK_KV); /activity/stats returns  */
+/* the owner-only aggregation (same x-rx-token kind "o" gate as      */
+/* /feedback/inbox). Purely additive: /visit & /feedback are unchanged. */
+/* ------------------------------------------------------------------ */
+
+const ACTIVITY_EVENT_TYPES = [
+  "app_open",
+  "url_open",
+  "app_download",
+  "video_view",
+  "share_click",
+];
+const MAX_ACTIVITY_EVENTS = 200;
+
+function actNum(v, max) {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0
+    ? Math.min(max, Math.round(v))
+    : 0;
+}
+
+function actJstDateKey(ts) {
+  const n = typeof ts === "number" && Number.isFinite(ts) ? ts : Date.now();
+  const d = new Date(n + 9 * 60 * 60 * 1000);
+  return d.toISOString().slice(0, 10);
+}
+
+function topEntries(rec, limit, valueFn) {
+  const entries = Object.entries(rec)
+    .map(([k, v]) => [k, valueFn(v)])
+    .filter(([, v]) => typeof v === "number" && v > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit);
+  const out = {};
+  for (const [k, v] of entries) out[k] = v;
+  return out;
+}
+
+async function readActivityStats(kv) {
+  const list = await kv.list({ prefix: "act/", limit: 1000 });
+  const records = [];
+  for (const k of list.keys) {
+    const v = await kv.get(k.name);
+    if (!v) continue;
+    try {
+      records.push(JSON.parse(v));
+    } catch {
+      /* skip corrupt record */
+    }
+  }
+  records.sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0));
+
+  const sessionMs = new Map();
+  const daySessionSets = new Map();
+  const actions = {};
+  for (const t of ACTIVITY_EVENT_TYPES) actions[t] = 0;
+  const appTotals = {}; // type -> { appKey: n }
+  const hostTotals = {};
+  const daily = {};
+  let totalActiveMs = 0;
+  let totalWallMs = 0;
+
+  for (const r of records) {
+    const sid = typeof r.sid === "string" && r.sid ? r.sid : "unknown";
+    const active = actNum(r.activeMs, 86400000);
+    const wall = actNum(r.wallMs, 86400000);
+    const ts = Number(r.ts) || Date.now();
+    const dayKey = actJstDateKey(ts);
+    const day = daily[dayKey] ?? { activeMs: 0, actions: 0, sessions: 0 };
+
+    totalActiveMs += active;
+    totalWallMs += wall;
+    sessionMs.set(sid, (sessionMs.get(sid) ?? 0) + active);
+    let daySet = daySessionSets.get(dayKey);
+    if (!daySet) {
+      daySet = new Set();
+      daySessionSets.set(dayKey, daySet);
+    }
+    daySet.add(sid);
+    day.activeMs += active;
+
+    const events = Array.isArray(r.events) ? r.events : [];
+    for (const e of events) {
+      if (!e || typeof e !== "object") continue;
+      const t = typeof e.t === "string" ? e.t : "";
+      if (!ACTIVITY_EVENT_TYPES.includes(t)) continue;
+      const n = Math.max(1, Math.min(1000, Math.round(Number(e.n) || 1)));
+      actions[t] += n;
+      day.actions += n;
+      if (typeof e.appId === "string" && e.appId) {
+        const bucket = appTotals[t] ?? (appTotals[t] = {});
+        bucket[e.appId] = (bucket[e.appId] ?? 0) + n;
+      }
+      if (typeof e.host === "string" && e.host) {
+        hostTotals[e.host] = (hostTotals[e.host] ?? 0) + n;
+      }
+    }
+    daily[dayKey] = day;
+  }
+
+  for (const [k, set] of daySessionSets) {
+    if (daily[k]) daily[k].sessions = set.size;
+  }
+  const dayKeys = Object.keys(daily).sort().slice(-31);
+  const dailyOut = {};
+  for (const k of dayKeys) dailyOut[k] = daily[k];
+
+  const sessions = sessionMs.size;
+  const sessionActives = [...sessionMs.values()].sort((a, b) => a - b);
+  const totalActive = sessionActives.reduce((s, v) => s + v, 0);
+  const avgActiveMs = sessions ? Math.round(totalActive / sessions) : 0;
+  const medianActiveMs = sessions ? sessionActives[Math.floor(sessions / 2)] : 0;
+  const distribution = { under1m: 0, "1to3m": 0, "3to10m": 0, "10to30m": 0, over30m: 0 };
+  for (const ms of sessionActives) {
+    if (ms < 60000) distribution.under1m += 1;
+    else if (ms < 180000) distribution["1to3m"] += 1;
+    else if (ms < 600000) distribution["3to10m"] += 1;
+    else if (ms < 1800000) distribution["10to30m"] += 1;
+    else distribution.over30m += 1;
+  }
+
+  const byApp = {};
+  for (const t of Object.keys(appTotals)) byApp[t] = topEntries(appTotals[t], 20, (v) => v);
+
+  return {
+    sessions,
+    batches: records.length,
+    totalActiveMs,
+    totalWallMs,
+    avgActiveMs,
+    medianActiveMs,
+    distribution,
+    actions,
+    byApp,
+    byHost: topEntries(hostTotals, 20, (v) => v),
+    daily: dailyOut,
+  };
+}
+
 export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get("Origin") || "";
@@ -4236,6 +4380,101 @@ export default {
       }
       return new Response("method not allowed", { status: 405, headers: cors });
     }
+    // Activity analytics ingest (2026-12-29): anonymous dwell time +
+    // action counts from lib/activityAnalytics. Origin + gate token
+    // like /feedback; stored under act/ — never stores IP or UA.
+    if (url.pathname === "/activity") {
+      if (request.method !== "POST") {
+        return new Response("method not allowed", { status: 405, headers: cors });
+      }
+      if (!originOk) {
+        return new Response("forbidden origin", { status: 403, headers: cors });
+      }
+      if (!(await gateAccessOk(request, env))) {
+        return new Response("unauthorized", { status: 401, headers: cors });
+      }
+      const kv = env.ACTIVITY_KV || env.FEEDBACK_KV;
+      if (!kv) {
+        return new Response("activity storage not configured", { status: 503, headers: cors });
+      }
+      let data;
+      try {
+        const text = await request.text();
+        if (text.length > 16384) throw new Error("too large");
+        data = JSON.parse(text);
+      } catch (err) {
+        return new Response(`bad activity body: ${err}`, { status: 400, headers: cors });
+      }
+      const sid = typeof data?.sid === "string" && /^[A-Za-z0-9-]{8,64}$/.test(data.sid) ? data.sid : "";
+      if (!sid) return new Response("bad activity sid", { status: 400, headers: cors });
+      const activeMs = actNum(data?.activeMs, 86400000);
+      const wallMs = actNum(data?.wallMs, 86400000);
+      const flavor = typeof data?.flavor === "string"
+        ? data.flavor.slice(0, 16).replace(/[^a-z0-9_-]/gi, "")
+        : "";
+      const events = [];
+      if (Array.isArray(data?.events)) {
+        for (const e of data.events.slice(0, MAX_ACTIVITY_EVENTS)) {
+          if (!e || typeof e !== "object") continue;
+          const t = typeof e.t === "string" && /^[a-z_]{1,24}$/.test(e.t) ? e.t : "";
+          if (!t) continue;
+          const out = { t };
+          if (typeof e.appId === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(e.appId)) out.appId = e.appId;
+          if (typeof e.host === "string" && /^[a-z0-9.-]{1,120}$/.test(e.host)) out.host = e.host.toLowerCase();
+          if (typeof e.n === "number" && Number.isFinite(e.n)) {
+            out.n = Math.max(1, Math.min(1000, Math.round(e.n)));
+          }
+          events.push(out);
+        }
+      }
+      if (events.length === 0 && activeMs <= 0) {
+        return new Response(JSON.stringify({ ok: true, stored: false }), {
+          headers: { "content-type": "application/json", ...cors },
+        });
+      }
+      const ts = Date.now();
+      const id = `act/${ts}-${Math.random().toString(36).slice(2, 10)}`;
+      const record = { ts, sid, flavor, activeMs, wallMs, events };
+      try {
+        await kv.put(id, JSON.stringify(record), { expirationTtl: 90 * 24 * 60 * 60 });
+      } catch {
+        await kv.put(id, JSON.stringify(record));
+      }
+      return new Response(JSON.stringify({ ok: true, id }), {
+        headers: { "content-type": "application/json", ...cors },
+      });
+    }
+
+    // Activity stats for the owner panel (2026-12-29): same owner-token
+    // gate as /feedback/inbox — the rx token kind "o" plus the normal
+    // gate token. Read-only aggregation; no IP/UA is stored to return.
+    if (url.pathname === "/activity/stats") {
+      if (request.method !== "POST") {
+        return new Response("method not allowed", { status: 405, headers: cors });
+      }
+      if (!originOk) {
+        return new Response("forbidden origin", { status: 403, headers: cors });
+      }
+      if (!(await gateAccessOk(request, env))) {
+        return new Response("unauthorized", { status: 401, headers: cors });
+      }
+      const rxPayload = await proTokenPayload(request.headers.get("x-rx-token") || "");
+      if (!rxPayload || rxPayload.k !== "o") {
+        return new Response(JSON.stringify({ error: "not_owner" }), {
+          status: 403,
+          headers: { "content-type": "application/json", ...cors },
+        });
+      }
+      const kv = env.ACTIVITY_KV || env.FEEDBACK_KV;
+      if (!kv) {
+        return new Response("activity storage not configured", { status: 503, headers: cors });
+      }
+      const summary = await readActivityStats(kv);
+      return new Response(JSON.stringify(summary), {
+        headers: { "content-type": "application/json", ...cors },
+      });
+    }
+
     // Diagnostics: recent relay hits, recorded via the Cache API
     // (per-PoP, best-effort). Lets us prove from outside whether the
     // browser transport actually reaches this Worker.

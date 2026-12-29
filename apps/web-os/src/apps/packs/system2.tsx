@@ -3,6 +3,7 @@ import { LucideGlyph, NamedIcon } from "../../components/AppIcon";
 import { BTN, BTN2, CHIP, H, IN, ROOT, SEL, beep, getAudioCtx, useLocal, AppHeader, Tabs, Switch } from "./shared";
 import { useWindowManager } from "../../wm/WindowManager";
 import { listCurrentUserKeys, rawGetItem, rawRemoveItem, rawSetItem } from "../../lib/users";
+import { trackShareClick } from "../../lib/activityAnalytics";
 import { getBatteryState, readBatteryOnce, subscribeBattery, useAppVisible, type BatteryState } from "../../lib/power";
 
 import { t } from "../../lib/i18n";
@@ -1040,6 +1041,7 @@ export function DeviceInfoApp() {
     }
     try {
       await navigator.share({ title: t("デバイス情報"), text: allItems.map(([k, v]) => `${k}: ${v}`).join("\n") });
+      trackShareClick("native_share");
       setShareMsg(t("共有シートを開きました"));
     } catch {
       setShareMsg(t("共有がキャンセルされたか失敗しました"));

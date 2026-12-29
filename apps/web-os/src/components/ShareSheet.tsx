@@ -10,6 +10,7 @@ import { LucideGlyph, NamedIcon } from "./AppIcon";
 import QrView from "./QrView";
 import { getSettings, shellThemeOf } from "../lib/settings";
 import { issueInviteLink, markShareIssued } from "../lib/shareRewards";
+import { trackShareClick } from "../lib/activityAnalytics";
 import "../lib/i18n/wave8";
 
 /**
@@ -76,6 +77,7 @@ export default function ShareSheet({
       // Sharing content counts as issuing a share (2026-12-28): grants
       // the share reward (limited wallpapers, lib/shareRewards).
       markShareIssued();
+      trackShareClick("share_sheet");
       onClose();
     } catch (e) {
       // A dismissed native share sheet is a cancel, not an error.
@@ -164,6 +166,7 @@ export default function ShareSheet({
             onClick={async () => {
               const link = inviteLink ?? issueInviteLink({ theme: shellThemeOf(getSettings()) });
               setInviteLink(link);
+              trackShareClick("invite_link");
               try {
                 await navigator.clipboard.writeText(link);
                 setInviteCopied(true);

@@ -8,6 +8,7 @@ import {
   modeStorageKeys,
 } from "./chromebookMode";
 import { appVersion, DEFAULT_APP_VERSION } from "../apps/appVersions";
+import { trackAppDownload } from "./activityAnalytics";
 
 /**
  * App Store install state, persisted in localStorage.
@@ -283,11 +284,14 @@ export function loadInstalledApps(): string[] {
 
 export function installApp(id: string, version?: string): void {
   const ids = readInstalled();
-  if (!ids.includes(id)) writeInstalled([...ids, id]);
+  const fresh = !ids.includes(id);
+  if (fresh) writeInstalled([...ids, id]);
   // Always (re)record the version: for a fresh install it is the
   // current registry version; for a store-applied update it is the
   // target version the caller asked for.
   setInstalledVersion(id, version ?? appVersion(id));
+  // Anonymous activity analytics: count a fresh install (app_download).
+  if (fresh) trackAppDownload(id);
 }
 
 export function uninstallApp(id: string): void {

@@ -14,6 +14,7 @@ import { initCloudSync } from "./lib/cloudSync";
 import { initSwUpdates } from "./lib/swUpdate";
 import { initChunkRecovery } from "./lib/chunkRecovery";
 import { initErrorReporting } from "./lib/errorReporting";
+import { initActivityAnalytics } from "./lib/activityAnalytics";
 import { initAppUpdates } from "./lib/appUpdates";
 import { initUpdatePrompt } from "./lib/updatePrompt";
 import { runSafeModeCleanupIfRequested } from "./lib/safeMode";
@@ -54,6 +55,7 @@ void (async () => {
   initSwUpdates();
   initChunkRecovery();
   initErrorReporting();
+  initActivityAnalytics();
   initAppUpdates();
   initUpdatePrompt();
 

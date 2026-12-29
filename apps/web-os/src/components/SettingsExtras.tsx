@@ -24,6 +24,7 @@ import {
 } from "../lib/envExport";
 import { LucideGlyph } from "./AppIcon";
 import QrView from "./QrView";
+import { trackShareClick } from "../lib/activityAnalytics";
 
 const BTN = "rounded-full bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500";
 const BTN2 =
@@ -179,6 +180,7 @@ export function ShareCenterPanel() {
   const createLink = () => {
     const l = issueInviteLink({ theme: shellThemeOf(settings) });
     setLink(l);
+    trackShareClick("share_center");
     try {
       void navigator.clipboard?.writeText(l).then(() => {
         setCopied(true);

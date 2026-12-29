@@ -4,6 +4,7 @@ import { usePhoneLayout } from "../lib/phoneLayout";
 import { relayFetch } from "../lib/relayFetch";
 import { isDevMode, useDevMode } from "../lib/devMode";
 import { genreByName, migrateGenreNames, ttGenresOf } from "../lib/genres";
+import { trackVideoView } from "../lib/activityAnalytics";
 import {
   dropTtBlob,
   getTtBlobUrl,
@@ -1229,6 +1230,9 @@ function FeedSlide({
       return;
     }
     watchSentRef.current = true;
+    // Anonymous activity analytics: one video_view per slide that
+    // actually played (skip/unplayed slides are not counted).
+    trackVideoView("tiktok");
     const ratio = watchMaxRef.current;
     const dwellSec = (Date.now() - startedAt) / 1000;
     const { author: a, topics } = watchMetaRef.current;

@@ -57,6 +57,7 @@ import {
   type PinnedSite,
 } from "../lib/pinnedSites";
 import { isRxNow, useRx } from "../lib/rx";
+import { trackUrlOpen } from "../lib/activityAnalytics";
 import { RxUnlockPanel } from "./RxPanel";
 import SurvivorReplaceView, { isYohalandUrl } from "./SurvivorReplace";
 import ProxyProgressBar from "../components/ProxyProgress";
@@ -1685,6 +1686,8 @@ export default function BrowserApp() {
         setRxBlockedUrl(url);
         return;
       }
+      // Anonymous activity analytics: hostname only, never path/query.
+      trackUrlOpen(url);
       alignEngineThen(url, () => {
         expectingRef.current.add(activeTabId);
         updateTab(activeTabId, (t) => ({
@@ -1863,6 +1866,7 @@ export default function BrowserApp() {
    * otherwise: in-page navigation — append a new history entry
    *   (truncating the forward stack), like a real browser.
    */
+  const lastNavTrackRef = useRef<{ url: string; at: number }>({ url: "", at: 0 });
   const handleHostNav = useCallback((nav: ProxyNav) => {
     const real = nav.realUrl;
     if (!real) return;
@@ -1877,6 +1881,17 @@ export default function BrowserApp() {
     }
     const title = nav.title;
     const tabId = activeTabIdRef.current;
+    // Activity analytics: a new page loaded in the frame (link click,
+    // redirect, address bar). Hostname only; repeated same-URL events
+    // inside 4 s are collapsed here (the tracker also throttles hosts).
+    {
+      const nowNav = Date.now();
+      const last = lastNavTrackRef.current;
+      if (real !== last.url || nowNav - last.at > 4000) {
+        lastNavTrackRef.current = { url: real, at: nowNav };
+        trackUrlOpen(real);
+      }
+    }
     setTabs((ts) =>
       ts.map((t) => {
         if (t.id !== tabId) return t;

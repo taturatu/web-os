@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { recordAppOpen } from "../lib/recents";
+import { trackAppOpen } from "../lib/activityAnalytics";
 import type { SavedWindow } from "../lib/sessionRestore";
 import { getSettings, minimizeAnimOf, shellThemeOf } from "../lib/settings";
 import { modeStorageKey } from "../lib/chromebookMode";
@@ -316,6 +317,7 @@ export function WindowManagerProvider({ children }: { children: ReactNode }) {
   const openWindow = useCallback((appId: string, title: string, icon: string) => {
     setStartOpen(false);
     recordAppOpen(appId);
+    trackAppOpen(appId);
     playSfx("windowOpen");
     const size = DEFAULT_SIZES[appId] ?? { width: 720, height: 480 };
     // Cascade: each fresh window steps 36px down-right from the

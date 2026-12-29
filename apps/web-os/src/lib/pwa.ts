@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { trackAppDownload } from "./activityAnalytics";
 
 /**
  * PWA install plumbing: captures `beforeinstallprompt` (which the browser
@@ -12,6 +13,12 @@ interface BeforeInstallPromptEvent extends Event {
 
 let deferred: BeforeInstallPromptEvent | null = null;
 let installed = false;
+let pwaInstallTracked = false;
+function trackPwaInstall(): void {
+  if (pwaInstallTracked) return;
+  pwaInstallTracked = true;
+  trackAppDownload("pwa");
+}
 const listeners = new Set<() => void>();
 function notify() {
   listeners.forEach((fn) => fn());
@@ -26,6 +33,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("appinstalled", () => {
     installed = true;
     deferred = null;
+    trackPwaInstall();
     notify();
   });
 }
@@ -49,6 +57,7 @@ export async function promptInstall(): Promise<"accepted" | "dismissed" | "unava
   await deferred.prompt();
   const choice = await deferred.userChoice;
   deferred = null;
+  if (choice.outcome === "accepted") trackPwaInstall();
   notify();
   return choice.outcome;
 }
