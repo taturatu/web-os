@@ -57,6 +57,23 @@ const dict: Dict = {
   "クイックスタートで開始しました。パスワードは未設定です。「設定」アプリからいつでも追加できます。": {
     en: "Started with quick start. No password is set yet — you can add one any time in the Settings app.",
   },
+  // Slim first-run flow (SetupWizard, 2026-12-30): 言語 → なまえ → できあがり → (optional detail)
+  "なまえ": { en: "Name" },
+  "できあがり": { en: "Ready" },
+  "こだわり設定": { en: "Custom setup" },
+  "アプリもゲームも、ブラウザも Linux も、ぜんぶこの中で動くんだ。設定はほんの少しだけ — すぐにデスクトップへ行けるよ。": {
+    en: "Apps, games, a browser and even Linux — it all runs in here. Setup takes just a moment — you'll be at the desktop right away.",
+  },
+  "言語を選ぶと、すぐ次のステップへ進むよ": { en: "Pick a language and you go straight to the next step" },
+  "空欄のまま「次へ」でも大丈夫。あとから「設定」で変えられるよ。": {
+    en: "You can leave it blank and press Next. You can change it later in Settings.",
+  },
+  "すぐ使い始める（おすすめ）": { en: "Start now (recommended)" },
+  "見た目やパスワードもこだわって設定する": { en: "Customize the look and password too" },
+  "表示と時計・検索エンジン・アカウント・保存先は、あとから「設定」やブラウザの設定から変えられるよ。": {
+    en: "Display & clock, search engine, account and save folder can be changed later in Settings or the browser's settings.",
+  },
+  "ここまでで使い始める": { en: "Start with these settings" },
   // Workspace session restore (Settings / Desktop)
   "ワークスペースの復元": { en: "Restore workspace" },
   "再読み込み後に開いていたウィンドウを復元する": { en: "Restore open windows after a reload" },

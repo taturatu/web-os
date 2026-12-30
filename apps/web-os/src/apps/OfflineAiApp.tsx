@@ -87,6 +87,11 @@ export default function OfflineAiApp() {
   const [input, setInput] = useState("");
   const [generating, setGenerating] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  // 2026-12-30: deleting a downloaded model (storage cleanup — the
+  // 0.5B model alone is ~1.1 GB of browser cache with no other way
+  // to free it from inside the app; Settings' "clear all caches"
+  // also exists but wipes everything else too).
+  const [clearingCache, setClearingCache] = useState(false);
 
   const engineRef = useRef<MLCEngine | null>(null);
   const loadedModelRef = useRef<string | null>(null);
@@ -186,6 +191,32 @@ export default function OfflineAiApp() {
       setPhase("error");
     } finally {
       setProgress(null);
+    }
+  };
+
+  /** Remove this model's downloaded weights from the browser cache
+   *  (frees the disk space shown as "容量の目安"). Unloads the engine
+   *  first when the same model is loaded so the memory is released
+   *  too; the app stays usable — 「読み込む」 downloads it again. */
+  const deleteModelCache = async () => {
+    if (phase === "loading" || generating || clearingCache) return;
+    setClearingCache(true);
+    setErrorMsg(null);
+    try {
+      const engine = engineRef.current;
+      if (engine && loadedModelRef.current === modelId) {
+        engineRef.current = null;
+        loadedModelRef.current = null;
+        await engine.unload().catch(() => undefined);
+        setPhase("idle");
+      }
+      const webllm = await import("@mlc-ai/web-llm");
+      await webllm.deleteModelAllInfoInCache(modelId);
+      setCached(false);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setClearingCache(false);
     }
   };
 
@@ -329,6 +360,17 @@ export default function OfflineAiApp() {
             >
               {phase === "loading" ? t("読み込み中…") : t("読み込む")}
             </button>
+            {cached === true && (
+              <button
+                type="button"
+                className={ghostBtnCls}
+                onClick={() => void deleteModelCache()}
+                disabled={phase === "loading" || generating || clearingCache}
+                title={t("このモデルのダウンロード済みデータ（約{size}）をブラウザのキャッシュから削除します", { size: model.size })}
+              >
+                {clearingCache ? t("削除中…") : t("モデルのキャッシュを削除（約{size}）", { size: model.size })}
+              </button>
+            )}
             <button type="button" className={ghostBtnCls} onClick={clear} disabled={messages.length === 0}>
               {t("会話をクリア")}
             </button>

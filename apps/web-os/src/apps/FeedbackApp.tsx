@@ -247,9 +247,13 @@ export default function FeedbackApp() {
     try {
       // InstaBox-only flavor: the feedback endpoint lives on the
       // Cloudflare relay Worker, which this edition never contacts.
-      // Surface the ordinary failure message (the note stays in the
-      // box) instead of silently sending via Cloudflare.
-      if (IS_INSTABOX_FLAVOR) throw new Error("feedback disabled in InstaBox-only edition");
+      // Say so plainly (2026-12-30) instead of the generic "check your
+      // connection" message that made people retry forever — the
+      // note stays in the box, nothing is sent.
+      if (IS_INSTABOX_FLAVOR) {
+        setStatus(t("この版ではフィードバックを送信できません。書いた文章はそのまま残してあります。"));
+        return;
+      }
       // Send the whole form (including 種類/困り具合 and the running
       // build id): previously only appId/text/image were sent, so the
       // category and priority the user picked never reached the relay

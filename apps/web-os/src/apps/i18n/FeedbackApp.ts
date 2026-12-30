@@ -9,6 +9,13 @@ const dict: Dict = {
   "it": "/ 4000 caratteri",
   "ru": "/ 4000 символов"
  },
+ "この版ではフィードバックを送信できません。書いた文章はそのまま残してあります。": {
+  "en": "Feedback cannot be sent in this edition. Your text has been left as it is.",
+  "zh": "此版本无法发送反馈。已写的文字会原样保留。",
+  "ar": "لا يمكن إرسال الملاحظات في هذه النسخة. بقي النص كما كتبته.",
+  "it": "In questa versione non è possibile inviare feedback. Il testo è rimasto com'è.",
+  "ru": "В этой версии отправка отзывов недоступна. Текст остался как есть."
+ },
  "送信できませんでした（通信環境をご確認ください）。文章は残してありますので、時間をおいてもう一度お試しください。": {
   "en": "Could not send (please check your connection). The text has been kept, so please wait a while and try again.",
   "zh": "无法发送（请检查您的网络连接）。文本已保留，请稍后再试。",

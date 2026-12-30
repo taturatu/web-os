@@ -6,14 +6,12 @@ import {
   updateSettings,
   useOsSettings,
   wallpaperOf,
-  type ShellTheme,
 } from "../lib/settings";
 import {
   SEARCH_ENGINES,
   loadSearchEngine,
   type SearchEngineId,
 } from "../apps/BrowserApp";
-import AccountSection from "./AccountSection";
 import { LucideGlyph, NamedIcon } from "./AppIcon";
 import ThemePreview from "./ThemePreview";
 import {
@@ -54,26 +52,50 @@ import { t, setLang, useLang, LANGS, LANG_LABELS, type Lang } from "../lib/i18n"
  * whenever the Settings app asks for a re-run (mode="rerun"), where
  * already-configured items present as 設定済み instead of blank forms.
  *
- * Selection rule (2026-12-03, user request): in "first" mode —
- * which covers both a genuine first run and the one-time
- * current-version re-run for existing users — every choice starts
- * UNSELECTED (no default is pre-picked, the name field starts
- * empty) and a step's 次へ stays disabled until every required
- * choice on that step has actually been made by the user. The
- * account step is the only skippable one. Steps whose content is
- * optional by design (password, download folder) carry no required
- * choice. The Settings re-run (mode="rerun") keeps the older,
- * pre-filled behaviour. Nothing here clears stored data: choices
- * apply live exactly as before, so abandoning the wizard mid-way
- * leaves the existing environment intact.
+ * 2026-12-30 — slim first-run flow (funnel data: 言語2 → ようこそ1 →
+ * プロフィール1 → 見た目1 → 表示と時計1 → ブラウザ0, quick start 2,
+ * full completion 1). The default path is now three light screens:
  *
- * Steps added 2026-12-03 (same user request — only choices backed
- * by real settings): 表示と時計 (night light / clock format /
- * seconds, all OsSettings) and ブラウザ (the browser's default
- * search engine, the same webos.searchEngine store BrowserApp
- * uses). The wallpaper picker also accepts an uploaded photo,
- * processed exactly like the Wallpaper Studio app (downscale to
- * 1280px wide, JPEG 0.85) into settings.wallpaperImage.
+ *   0 言語    — welcome + language (a tap advances to the next step)
+ *   1 なまえ  — name + icon (optional: defaults stay if left blank)
+ *   2 できあがり — summary + 「すぐ使い始める」(primary, finishes the
+ *                 wizard with the current settings — the old Wave 8
+ *                 "quick start", now the main path) and a secondary
+ *                 「こだわって設定する」 entry into the optional detail
+ *                 screens below.
+ *
+ * Optional detail path (only entered on request, every screen shows
+ * the current value and 次へ advances freely — no mandatory picks):
+ *
+ *   3 見た目       — design / wallpaper / accent (+ photo upload)
+ *   4 表示と時計   — night light / 24h clock / seconds
+ *   5 ブラウザ     — default search engine
+ *   6 パスワード   — optional lock password
+ *   7 保存先       — optional download folder
+ *   8 完了         — summary + 「使い始める」
+ *
+ * Removed from the wizard (all still in Settings / Browser settings):
+ * the standalone ようこそ screen (merged into the language screen and
+ * the finish screen) and the アカウント step (AccountSection is in the
+ * Settings app; a visitor is never asked for an account to start).
+ *
+ * Selection rule: in "first" mode a genuine first run still starts
+ * every language button UNSELECTED — the language is the one required
+ * pick (a person who cannot read the current language needs to choose
+ * theirs), and tapping a language both applies it and advances. The
+ * name, icon and every detail screen are optional now: their 次へ is
+ * always available and the stored/default values stay unless the user
+ * changes them. The Settings re-run (mode="rerun") and the one-time
+ * re-run for an existing user (lib/oobe isOobeReRun) show their
+ * current settings as-is and start at できあがり so nothing is
+ * flashed at a returning visitor. Nothing here clears stored data.
+ *
+ * Analytics (lib/activityAnalytics → relay + GA4): trackOobeStep(n)
+ * still fires on every step change with the numeric index above, so
+ * the funnel 0→1→2 reads as the default path and 3+ as the detail
+ * path; trackOobeComplete kind "quick" = finished via すぐ使い始める
+ * (default path), "complete" = walked the detail path and finished,
+ * with the _rerun variants for the Settings re-run.
  */
 
 const USER_ICONS = ["smile", "bird", "paw-print", "rocket", "cherry", "trophy", "gamepad-2", "sparkles", "leaf", "star"];
@@ -90,7 +112,17 @@ const ACCENTS: { hex: string; name: string }[] = [
   { hex: "#475569", name: "グレー" },
 ];
 
-const STEPS = ["言語", "ようこそ", "プロフィール", "見た目", "表示と時計", "ブラウザ", "アカウント", "パスワード", "保存先", "完了"] as const;
+const STEPS = ["言語", "なまえ", "できあがり", "見た目", "表示と時計", "ブラウザ", "パスワード", "保存先", "完了"] as const;
+const STEP_LANG = 0;
+const STEP_NAME = 1;
+const STEP_FINISH = 2;
+const STEP_DETAIL_START = 3;
+const STEP_LOOK = 3;
+const STEP_DISPLAY = 4;
+const STEP_BROWSER = 5;
+const STEP_PASSWORD = 6;
+const STEP_FOLDER = 7;
+const STEP_DONE = 8;
 
 const IN =
   "w-full rounded-xl bg-white/10 px-4 py-3 text-base text-white outline-none ring-1 ring-white/25 placeholder:text-slate-400 focus:bg-white/15 focus:ring-2 focus:ring-white/70";
@@ -190,17 +222,18 @@ export default function SetupWizard({
   const wallpaper = wallpaperOf(settings);
   const accent = settings.accent;
   const active = getActiveUser();
-  /** Strict selection rule (see the file header): "first" mode —
-   *  genuine first runs AND the one-time version re-run — starts
-   *  every choice unselected and gates 次へ on real picks. The
-   *  Settings re-run keeps the pre-filled behaviour. */
-  const strict = mode === "first";
+  /** Existing user's one-time re-run (old wizard version record): show
+   *  their settings as they are and start at できあがり. */
+  const rerunExisting = mode === "first" && isOobeReRun();
+  /** Strict = genuine first run: the language buttons start unselected
+   *  and a tap is required to advance. Everything else is optional. */
+  const strict = mode === "first" && !rerunExisting;
   // Reactive view of the registry: renameUser replaces the user
   // record, so previews/summary read the stored values from here
   // (the local input state below is only the text field's content).
   const { active: activeUser } = useUsers();
 
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(() => (rerunExisting ? STEP_FINISH : 0));
   /** True once the user picks a wallpaper by hand in this wizard —
    *  while false, picking a design also applies the wallpaper
    *  preset that matches the design's mood (see SHELL_THEMES).
@@ -210,7 +243,7 @@ export default function SetupWizard({
    *  must not silently replace it (or drop a custom wallpaper
    *  image); the pairing offer is a first-run nicety only. */
   const [wpTouched, setWpTouched] = useState(
-    () => mode === "rerun" || isOobeReRun(),
+    () => mode === "rerun" || rerunExisting,
   );
   const [dir, setDir] = useState<"next" | "prev">("next");
 
@@ -234,28 +267,12 @@ export default function SetupWizard({
   // records that the user made the choice themselves.
   const [pickedLang, setPickedLang] = useState<Lang | null>(null);
 
-  // Appearance picks (strict mode): which design / wallpaper /
-  // accent the user tapped in THIS wizard run. The settings
-  // themselves apply live as before; these drive the selected
-  // ring and the step gate. pickedWp is a WALLPAPERS id, or
-  // "custom" after a photo upload.
-  const [pickedTheme, setPickedTheme] = useState<ShellTheme | null>(null);
-  const [pickedWp, setPickedWp] = useState<string | null>(null);
-  const [pickedAccent, setPickedAccent] = useState<string | null>(null);
   const [wpError, setWpError] = useState("");
   const wpFileRef = useRef<HTMLInputElement>(null);
 
-  // Display & clock picks (strict mode): night light / 24h /
-  // seconds. In rerun mode the live settings values are shown.
-  const [pickedNight, setPickedNight] = useState<boolean | null>(null);
-  const [picked24h, setPicked24h] = useState<boolean | null>(null);
-  const [pickedSec, setPickedSec] = useState<boolean | null>(null);
-
-  // Default search engine pick (ブラウザ step). Written to the
+  // Default search engine (ブラウザ detail step). Written to the
   // same localStorage key BrowserApp uses (webos.searchEngine).
-  const [pickedEngine, setPickedEngine] = useState<SearchEngineId | null>(
-    () => (strict ? null : loadSearchEngine()),
-  );
+  const [engine, setEngine] = useState<SearchEngineId>(() => loadSearchEngine());
 
   // Password.
   const [hasPw, setHasPw] = useState(() => userHasPassword(active.id));
@@ -282,12 +299,14 @@ export default function SetupWizard({
   // First run: record that setup has started, so a reload mid-way
   // returns here instead of slipping through to the desktop
   // (lib/oobe needsOobe reads the marker). The completion flag is
-  // only written by finish().
+  // only written by finish() / quickFinish().
   useEffect(() => {
     if (mode === "first") markOobeStarted();
   }, [mode]);
 
-  // Activity analytics (2026-12-29): OOBE step reached + current phase.
+  // Activity analytics (2026-12-29, step map updated 2026-12-30):
+  // OOBE step reached + current phase. Step numbers stay the numeric
+  // index in STEPS (0 言語 / 1 なまえ / 2 できあがり / 3 見た目 / …).
   useEffect(() => {
     trackOobeStep(step);
   }, [step]);
@@ -322,7 +341,7 @@ export default function SetupWizard({
 
   /** Default search engine: the exact write BrowserApp performs. */
   const pickEngine = (id: SearchEngineId) => {
-    setPickedEngine(id);
+    setEngine(id);
     try {
       localStorage.setItem("webos.searchEngine", id);
     } catch {
@@ -353,7 +372,6 @@ export default function SetupWizard({
         ctx.drawImage(bmp, 0, 0, w, h);
         updateSettings({ wallpaperImage: canvas.toDataURL("image/jpeg", 0.85) });
         setWpTouched(true);
-        setPickedWp("custom");
       } finally {
         bmp.close();
       }
@@ -362,63 +380,22 @@ export default function SetupWizard({
     }
   };
 
-  /** Strict-mode gate: has the user made every required choice on
-   *  step i? Steps not listed carry no required choice (welcome,
-   *  account — skippable, password / folder — optional by design).
-   *  Always true outside strict mode. */
+  /** Gate: the language is the only required pick (genuine first run).
+   *  Name, icon and every detail screen are optional. */
   const stepDone = (i: number): boolean => {
     if (!strict) return true;
-    switch (i) {
-      case 0:
-        return pickedLang !== null;
-      case 2:
-        return name.trim() !== "" && icon !== null;
-      case 3:
-        return pickedTheme !== null && pickedWp !== null && pickedAccent !== null;
-      case 4:
-        return pickedNight !== null && picked24h !== null && pickedSec !== null;
-      case 5:
-        return pickedEngine !== null;
-      default:
-        return true;
-    }
+    if (i === STEP_LANG) return pickedLang !== null;
+    return true;
   };
-  const allDone = STEPS.every((_, i) => stepDone(i));
 
-  /** Nudge (HAR item 5, 2026-12-17): 次へ is no longer `disabled`
-   *  when a step is incomplete — a disabled button cannot be
-   *  clicked, so the user got no explanation at all. The button
-   *  now uses aria-disabled and a click on an incomplete step
-   *  records the nudge: the missing choices are listed by name
-   *  under the button. -1 = no nudge, 99 = the finish button. */
+  /** Nudge (HAR item 5, 2026-12-17): the button never uses `disabled`
+   *  — a disabled button cannot be clicked, so the user got no
+   *  explanation at all. aria-disabled + a click records the nudge. */
   const [nudgeStep, setNudgeStep] = useState(-1);
   const missingLabels = (i: number): string[] => {
     if (!strict) return [];
-    switch (i) {
-      case 0:
-        return pickedLang === null ? [t("言語")] : [];
-      case 2:
-        return [
-          ...(name.trim() === "" ? [t("名前")] : []),
-          ...(icon === null ? [t("アイコン")] : []),
-        ];
-      case 3:
-        return [
-          ...(pickedTheme === null ? [t("デザイン")] : []),
-          ...(pickedWp === null ? [t("壁紙")] : []),
-          ...(pickedAccent === null ? [t("テーマ色")] : []),
-        ];
-      case 4:
-        return [
-          ...(pickedNight === null ? [t("夜間モード")] : []),
-          ...(picked24h === null ? [t("時刻の表示形式")] : []),
-          ...(pickedSec === null ? [t("秒の表示")] : []),
-        ];
-      case 5:
-        return pickedEngine === null ? [t("検索エンジン")] : [];
-      default:
-        return [];
-    }
+    if (i === STEP_LANG) return pickedLang === null ? [t("言語")] : [];
+    return [];
   };
 
   const applyPassword = async () => {
@@ -475,16 +452,16 @@ export default function SetupWizard({
     }
   };
 
-  /** Quick start (Wave 8): finish the wizard right now with the
-   *  defaults already in place — detected language, default
-   *  theme / wallpaper, no Chromebook mode change, and NO
-   *  password. The password step is optional by design in this
-   *  wizard (see the step-8 copy), so skipping it defers nothing
-   *  security-mandatory; the button copy and the notification
-   *  posted here both say plainly that no password is set, and
-   *  the lock gate afterwards still applies as usual (an existing
-   *  user WITH a password who re-runs the wizard lands on the
-   *  lock screen, never straight on the desktop). */
+  /** すぐ使い始める (the default finish, formerly Wave 8's quick
+   *  start): finish the wizard right now with whatever settings are
+   *  live — the detected/chosen language, default theme / wallpaper,
+   *  no Chromebook mode change, and NO password. The password step
+   *  is optional by design, so skipping it defers nothing that is
+   *  security-mandatory; the button copy and the notification posted
+   *  here both say plainly that no password is set, and the lock
+   *  gate afterwards still applies as usual (an existing user WITH a
+   *  password who re-runs the wizard lands on the lock screen, never
+   *  straight on the desktop). */
   const quickFinish = () => {
     markOobeDone();
     trackOobeComplete(mode === "first" ? "quick" : "quick_rerun");
@@ -527,58 +504,72 @@ export default function SetupWizard({
     "rounded-xl px-6 py-3 text-base font-semibold text-white shadow-lg transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50";
   const ghostBtn =
     "rounded-xl bg-white/10 px-5 py-3 text-base font-medium text-slate-100 ring-1 ring-white/15 transition hover:bg-white/20 active:scale-[0.98]";
+  const linkBtn =
+    "px-2 py-3 text-sm text-slate-300 underline-offset-4 transition hover:text-white hover:underline";
   const card = "rounded-3xl bg-slate-950/55 p-5 ring-1 ring-white/15 backdrop-blur-md sm:p-6";
 
-  // Quick start card (2026-12-16, external review #7; pinned
-  // 2026-12-16 round 3 #4; bottom-bar layout 2026-12-17 round
-  // 4): the Wave 8 entry was a ghost button under a divider —
-  // easy to miss, and nothing said how it differed from the
-  // full flow, so the 11 steps felt mandatory and long. It
-  // became a full-width accent card on the first two steps,
-  // visually on par with the primary path, with copy that
-  // states the trade-off up front: every step skipped,
-  // defaults, no password — all changeable later in Settings.
-  // In-flow at the END of steps 0/1 it landed below the fold
-  // at ordinary window sizes, so round 3 pinned it as a fixed
-  // overlay with matching bottom padding on the content. The
-  // overlay still failed the reviewer: at shorter CSS
-  // viewports (150% zoom, DPR-2-class displays) the padding
-  // did not clear the card, and the language choices and the
-  // 次へ / はじめる buttons sat UNDER it, unclickable
-  // (measured on production, round 4). The card is therefore
-  // no longer an overlay at all: it is a real flex row at the
-  // bottom of the wizard root (rendered below), taking actual
-  // layout height while the step content scrolls in the space
-  // above it. Overlap is impossible by construction, at any
-  // viewport height, zoom or DPR. First mode only; the
-  // Settings re-run keeps its single deliberate flow.
-  const quickStartPinned =
-    mode === "first" && step <= 1 ? (
-      <div className="flex shrink-0 justify-center px-4 pb-4 pt-1">
-        <div className="w-full max-w-md rounded-3xl bg-gradient-to-br from-sky-500/35 to-fuchsia-500/25 p-4 text-left shadow-2xl ring-2 ring-sky-300/70 backdrop-blur-md">
-          <div className="flex items-center gap-2 text-base font-bold">
-            <LucideGlyph name="zap" size={19} />
-            {t("すぐ試す（クイックスタート）")}
-          </div>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-slate-100">
-            {t("設定のステップは全部飛ばします。")}
-            {t("パスワードなし・既定の設定のまますぐデスクトップへ進みます。言語やテーマ、パスワードはあとから「設定」でいつでも変更・追加できます。")}
-          </p>
-          <button
-            type="button"
-            className="mt-3 w-full rounded-xl bg-white px-6 py-3 text-base font-bold text-slate-900 shadow-lg transition hover:bg-slate-100 active:scale-[0.98]"
-            onClick={quickFinish}
-          >
-            {t("すぐ試す（クイックスタート）")}
-          </button>
-        </div>
+  // Progress header: the default path counts 3 steps (言語 / なまえ /
+  // できあがり); the optional detail screens count 6 of their own so
+  // the short path never looks like "3 of 9".
+  const inShort = step < STEP_DETAIL_START;
+  const barTotal = inShort ? STEP_DETAIL_START : STEPS.length - STEP_DETAIL_START;
+  const barPos = inShort ? step + 1 : step - STEP_DETAIL_START + 1;
+
+  // Summary card, shared by できあがり (step 2) and 完了 (step 8).
+  const summary = (
+    <dl className="flex flex-col divide-y divide-white/10 text-sm">
+      <div className="flex items-center gap-3 py-2.5">
+        <dt className="w-24 shrink-0 text-slate-400">{t("ユーザー")}</dt>
+        <dd className="flex min-w-0 items-center gap-2 font-medium">
+          <span className="text-xl">{activeUser.icon}</span>
+          <span className="truncate">{activeUser.name}</span>
+        </dd>
       </div>
-    ) : null;
+      <div className="flex items-center gap-3 py-2.5">
+        <dt className="w-24 shrink-0 text-slate-400">{t("壁紙")}</dt>
+        <dd className="flex min-w-0 items-center gap-2 font-medium">
+          <span className={`h-5 w-9 shrink-0 rounded ${wallpaper.className} ring-1 ring-white/25`} />
+          <span className="truncate">{settings.wallpaperImage ? t("カスタム画像") : t(wallpaper.name)}</span>
+        </dd>
+      </div>
+      <div className="flex items-center gap-3 py-2.5">
+        <dt className="w-24 shrink-0 text-slate-400">{t("テーマ色")}</dt>
+        <dd className="flex items-center gap-2 font-medium">
+          <span className="h-5 w-5 rounded-full ring-1 ring-white/40" style={{ backgroundColor: accent }} />
+          {accent}
+        </dd>
+      </div>
+      <div className="flex items-center gap-3 py-2.5">
+        <dt className="w-24 shrink-0 text-slate-400">{t("デザイン")}</dt>
+        <dd className="font-medium">
+          {SHELL_THEMES.find((th) => th.id === shellThemeOf(settings))?.name ?? "Windows 10"}
+        </dd>
+      </div>
+      <div className="flex items-center gap-3 py-2.5">
+        <dt className="w-24 shrink-0 text-slate-400">{t("検索")}</dt>
+        <dd className="font-medium">
+          {SEARCH_ENGINES.find((e) => e.id === engine)?.label ?? "DuckDuckGo"}
+        </dd>
+      </div>
+      <div className="flex items-center gap-3 py-2.5">
+        <dt className="w-24 shrink-0 text-slate-400">{t("パスワード")}</dt>
+        <dd className="font-medium">
+          {hasPw ? t("設定済み（ロックできるよ）") : t("なし（あとから設定できるよ）")}
+        </dd>
+      </div>
+      <div className="flex items-center gap-3 py-2.5">
+        <dt className="w-24 shrink-0 text-slate-400">{t("保存先")}</dt>
+        <dd className="min-w-0 truncate font-medium">
+          {folderName ? t("フォルダ「{folderName}」＋ Web OS 内", { "folderName": folderName }) : t("ブラウザ標準の保存先 ＋ Web OS 内")}
+        </dd>
+      </div>
+    </dl>
+  );
 
   return (
     <div className="fixed inset-0 z-[19500] flex flex-col text-slate-100 select-none">
-      {/* Live wallpaper backdrop — picking a wallpaper in step 3
-          re-skins the whole wizard, exactly like the desktop. */}
+      {/* Live wallpaper backdrop — picking a wallpaper in the 見た目
+          detail step re-skins the whole wizard, exactly like the desktop. */}
       <div className={`fixed inset-0 -z-10 ${wallpaper.className}`} aria-hidden />
       {settings.wallpaperImage && (
         <div
@@ -591,9 +582,6 @@ export default function SetupWizard({
       <div aria-hidden className={`pointer-events-none fixed -bottom-40 right-10 -z-10 h-[28rem] w-[28rem] rounded-full blur-3xl ${wallpaper.glowB}`} />
       <div aria-hidden className="fixed inset-0 -z-10 bg-slate-950/35" />
 
-      {/* Scroll region: everything except the quick-start bar
-          below. The bar is a sibling flex row, so step content
-          can never slide underneath it (round 4). */}
       <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col px-4 py-5 sm:py-8">
         {/* Header: identity + progress */}
@@ -602,16 +590,18 @@ export default function SetupWizard({
             <FaceMark size={26} />
             <span className="text-sm font-semibold tracking-wide">{t("Web OS セットアップ")}</span>
             <span className="ml-auto text-xs text-slate-300">
-              {t("ステップ")}{step + 1} / {STEPS.length}：{t(STEPS[step])}
+              {inShort
+                ? `${t("ステップ")}${barPos} / ${barTotal}：${t(STEPS[step])}`
+                : `${t("こだわり設定")} ${barPos} / ${barTotal}：${t(STEPS[step])}`}
             </span>
           </div>
           <div className="flex gap-1.5" aria-hidden>
-            {STEPS.map((s, i) => (
+            {Array.from({ length: barTotal }).map((_, i) => (
               <div
-                key={s}
+                key={i}
                 className="h-1.5 flex-1 rounded-full transition-all duration-500"
                 style={{
-                  backgroundColor: i <= step ? accent : "rgba(255,255,255,0.18)",
+                  backgroundColor: i < barPos ? accent : "rgba(255,255,255,0.18)",
                 }}
               />
             ))}
@@ -623,19 +613,25 @@ export default function SetupWizard({
           key={step}
           className={`flex-1 ${dir === "next" ? "oobe-step-next" : "oobe-step-prev"}`}
         >
-          {step === 0 && (
-            <div className="flex flex-col items-center pt-4 text-center sm:pt-10">
-              <div className="relative mb-6">
+          {step === STEP_LANG && (
+            <div className="flex flex-col items-center pt-2 text-center sm:pt-8">
+              <div className="relative mb-5">
                 <span className="boot-glow absolute inset-0 -z-10 scale-150 rounded-full bg-sky-500/40 blur-2xl" aria-hidden />
-                <FaceMark size={92} animated />
+                <FaceMark size={76} animated />
               </div>
-              <h1 className="text-2xl font-bold leading-snug sm:text-3xl">
+              <h1 className="text-xl font-bold leading-snug sm:text-2xl">
                 言語 / Language / 语言 / اللغة / Lingua / Язык
               </h1>
-              <p className="mt-3 max-w-md text-sm leading-relaxed text-slate-300">
+              <p className="mt-3 max-w-md text-sm leading-relaxed text-slate-200">
+                {t("はじめまして、")}{" "}{t("Web OS だよ！")}
+              </p>
+              <p className="mt-1 max-w-md text-sm leading-relaxed text-slate-300">
                 {t("まず、使う言語を選んでね。選んだ瞬間から、ぜんぶその言語で表示されるよ。あとから「設定」でも変えられるよ。")}
               </p>
-              <div className="mt-8 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-400">
+                {t("アプリもゲームも、ブラウザも Linux も、ぜんぶこの中で動くんだ。設定はほんの少しだけ — すぐにデスクトップへ行けるよ。")}
+              </p>
+              <div className="mt-7 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
                 {LANGS.map((l: Lang) => {
                   const selected = strict ? pickedLang === l : lang === l;
                   return (
@@ -649,8 +645,15 @@ export default function SetupWizard({
                           : "bg-white/10 text-slate-100 ring-white/15 hover:bg-white/20"
                       }`}
                       onClick={() => {
-                        setPickedLang(l);
-                        setLang(l);
+                        if (strict) {
+                          // A tap both applies the language and moves on
+                          // (one tap instead of pick + 次へ).
+                          setPickedLang(l);
+                          setLang(l);
+                          go(STEP_NAME);
+                        } else {
+                          setLang(l);
+                        }
                       }}
                     >
                       {LANG_LABELS[l]}
@@ -658,77 +661,27 @@ export default function SetupWizard({
                   );
                 })}
               </div>
-              <button
-                className={`${primaryBtn} mt-10 w-full sm:w-auto sm:px-12 ${!stepDone(0) ? "opacity-60" : ""}`}
-                style={{ backgroundColor: accent }}
-                aria-disabled={!stepDone(0)}
-                onClick={() => (stepDone(0) ? go(1) : setNudgeStep(0))}
-              >
-                {t("次へ")}
-              </button>
-              {strict && !stepDone(0) && (
-                <p role="status" className="mt-3 text-sm text-amber-200">
-                  {nudgeStep === 0
-                    ? t("まだ選んでいない項目があるよ：{items}", { items: missingLabels(0).join("、") })
-                    : t("全部選ぶと進めるよ")}
+              {strict ? (
+                <p role="status" className="mt-6 text-sm text-amber-200/90">
+                  {t("言語を選ぶと、すぐ次のステップへ進むよ")}
                 </p>
+              ) : (
+                <button
+                  className={`${primaryBtn} mt-10 w-full sm:w-auto sm:px-12`}
+                  style={{ backgroundColor: accent }}
+                  onClick={() => go(STEP_NAME)}
+                >
+                  {t("次へ")}
+                </button>
               )}
-              {/* Quick start lives in the pinned card at the
-                  wizard root (see quickStartPinned) so it is
-                  always on screen on this step. */}
             </div>
           )}
 
-          {step === 1 && (
-            <div className="flex flex-col items-center pt-4 text-center sm:pt-10">
-              <div className="relative mb-6">
-                <span className="boot-glow absolute inset-0 -z-10 scale-150 rounded-full bg-sky-500/40 blur-2xl" aria-hidden />
-                <FaceMark size={92} animated />
-              </div>
-              <h1 className="text-3xl font-bold leading-tight sm:text-4xl">
-                {t("はじめまして、")}<br className="sm:hidden" />
-                {t("Web OS だよ！")}</h1>
-              <p className="mt-4 max-w-md text-base leading-relaxed text-slate-200">
-                {t("ぼくはブラウザの中で動く OS。アプリもゲームも、ネットも Linux も、ぜんぶこの中で動くんだ。 これから最初の設定をいっしょにやろう。3分くらいで終わるよ。")}</p>
-              <div className="mt-8 grid w-full grid-cols-2 gap-2.5 text-left lg:grid-cols-4">
-                {[
-                  { e: "monitor", t: t("本物っぽいデスクトップ"), d: t("ウィンドウもタスクバーも") },
-                  { e: "globe", t: t("ブラウザ内蔵"), d: t("サイトも動画もそのまま") },
-                  { e: "gamepad-2", t: t("アプリ＆ゲーム"), d: t("200を超えるアプリ入り") },
-                  { e: "lock-keyhole", t: t("しっかり守る"), d: t("パスワードでロック可能") },
-                ].map((f) => (
-                  <div key={f.t} className="rounded-2xl bg-white/10 px-3.5 py-3 ring-1 ring-white/15 backdrop-blur">
-                    <div className="text-2xl"><NamedIcon name={f.e} size={24} /></div>
-                    <div className="mt-1.5 text-sm font-semibold leading-tight">{f.t}</div>
-                    <div className="mt-0.5 text-xs leading-snug text-slate-300">{f.d}</div>
-                  </div>
-                ))}
-              </div>
-              <button
-                className={`${primaryBtn} mt-10 w-full sm:w-auto sm:px-12`}
-                style={{ backgroundColor: accent }}
-                onClick={() => go(2)}
-              >
-                {t("はじめる")}</button>
-              {/* Quick start lives in the pinned card at the
-                  wizard root (see quickStartPinned) so it is
-                  always on screen on this step too. The
-                  deliberate full setup (はじめる above) stays
-                  available. */}
-              {/* First run has no CASUAL skip path (2026-12-02,
-                  user request): the wizard is walked to the end,
-                  and only the account step may be skipped in-step.
-                  The one deliberate exception is the Wave 8 quick
-                  start above (2026-12-13): an explicit, labelled
-                  "try it now" entry that finishes with defaults
-                  and no password — not a silent skip. */}
-            </div>
-          )}
-
-          {step === 2 && (
+          {step === STEP_NAME && (
             <div className="flex flex-col gap-4">
               <Speech title={t("まず、きみのことを教えて！")}>
-                {t("ぼくが呼ぶ名前と、アイコンを選んでね。入力すると、その場で OS に反映されるよ。")}</Speech>
+                {t("ぼくが呼ぶ名前と、アイコンを選んでね。入力すると、その場で OS に反映されるよ。")}
+              </Speech>
               <div className={card}>
                 <div className="mb-5 flex items-center gap-4">
                   <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-white/10 text-3xl ring-2 ring-white/25">
@@ -765,12 +718,41 @@ export default function SetupWizard({
                     </button>
                   ))}
                 </div>
-                <p className="mt-4 text-xs text-slate-400">{t("あとから「設定」アプリでもいつでも変えられるよ。")}</p>
+                <p className="mt-4 text-xs text-slate-400">
+                  {t("空欄のまま「次へ」でも大丈夫。あとから「設定」で変えられるよ。")}
+                </p>
               </div>
             </div>
           )}
 
-          {step === 3 && (
+          {step === STEP_FINISH && (
+            <div className="flex flex-col items-center gap-4 pt-2 sm:pt-6">
+              <div className="oobe-pop">
+                <FaceMark size={72} animated />
+              </div>
+              <Speech title={t("じゅんび完了！")}>
+                {t("これで準備はばっちり。デスクトップで待ってるね — 楽しんでいって！")}
+              </Speech>
+              <div className={`${card} w-full`}>
+                {summary}
+                <p className="mt-3 text-xs leading-relaxed text-slate-400">
+                  {t("表示と時計・検索エンジン・アカウント・保存先は、あとから「設定」やブラウザの設定から変えられるよ。")}
+                </p>
+              </div>
+              <button
+                className={`${primaryBtn} mt-2 w-full py-4 text-lg sm:w-auto sm:px-14`}
+                style={{ backgroundColor: accent }}
+                onClick={quickFinish}
+              >
+                {t("すぐ使い始める（おすすめ）")}
+              </button>
+              <button className={ghostBtn} onClick={() => go(STEP_LOOK)}>
+                {t("見た目やパスワードもこだわって設定する")}
+              </button>
+            </div>
+          )}
+
+          {step === STEP_LOOK && (
             <div className="flex flex-col gap-4">
               <Speech title={t("見た目を決めよう")}>
                 {t("壁紙とテーマ色を選んでみて。後ろの景色がその場で変わるよ — デスクトップもこの見た目になるんだ。")}</Speech>
@@ -778,21 +760,16 @@ export default function SetupWizard({
                 <label className="mb-2 block text-sm font-medium text-slate-300">{t("デザイン（レイアウト）")}</label>
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                   {SHELL_THEMES.map((th) => {
-                    const selected = strict
-                      ? pickedTheme === th.id
-                      : shellThemeOf(settings) === th.id;
+                    const selected = shellThemeOf(settings) === th.id;
                     return (
                     <button
                       key={th.id}
                       type="button"
                       aria-pressed={selected}
                       className={`overflow-hidden rounded-xl text-left ring-2 transition ${
-                        selected
-                          ? "ring-white"
-                          : "ring-white/15 hover:ring-white/50"
+                        selected ? "ring-white" : "ring-white/15 hover:ring-white/50"
                       }`}
                       onClick={() => {
-                        setPickedTheme(th.id);
                         updateSettings({
                           shellTheme: th.id,
                           ...(wpTouched ? {} : { wallpaperId: th.wallpaperId }),
@@ -812,22 +789,17 @@ export default function SetupWizard({
                 <label className="mb-2 mt-6 block text-sm font-medium text-slate-300">{t("壁紙")}</label>
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                   {WALLPAPERS.map((w) => {
-                    const selected = strict
-                      ? pickedWp === w.id
-                      : settings.wallpaperId === w.id && !settings.wallpaperImage;
+                    const selected = settings.wallpaperId === w.id && !settings.wallpaperImage;
                     return (
                     <button
                       key={w.id}
                       type="button"
                       aria-pressed={selected}
                       className={`overflow-hidden rounded-xl text-left ring-2 transition ${
-                        selected
-                          ? "ring-white"
-                          : "ring-white/15 hover:ring-white/50"
+                        selected ? "ring-white" : "ring-white/15 hover:ring-white/50"
                       }`}
                       onClick={() => {
                         setWpTouched(true);
-                        setPickedWp(w.id);
                         updateSettings({ wallpaperId: w.id });
                       }}
                     >
@@ -841,18 +813,9 @@ export default function SetupWizard({
                   {settings.wallpaperImage && (
                     <button
                       type="button"
-                      aria-pressed={strict ? pickedWp === "custom" : true}
-                      className={`overflow-hidden rounded-xl text-left ring-2 transition ${
-                        strict
-                          ? pickedWp === "custom"
-                            ? "ring-white"
-                            : "ring-white/15 hover:ring-white/50"
-                          : "ring-white"
-                      }`}
-                      onClick={() => {
-                        setWpTouched(true);
-                        setPickedWp("custom");
-                      }}
+                      aria-pressed={true}
+                      className="overflow-hidden rounded-xl text-left ring-2 ring-white transition"
+                      onClick={() => setWpTouched(true)}
                     >
                       <span
                         className="block h-14 bg-cover bg-center"
@@ -889,7 +852,7 @@ export default function SetupWizard({
                 <label className="mb-2 mt-6 block text-sm font-medium text-slate-300">{t("テーマ色（アクセント）")}</label>
                 <div className="flex flex-wrap gap-2.5">
                   {ACCENTS.map(({ hex: c, name }) => {
-                    const selected = strict ? pickedAccent === c : accent === c;
+                    const selected = accent === c;
                     return (
                       <button
                         key={c}
@@ -897,10 +860,7 @@ export default function SetupWizard({
                         aria-pressed={selected}
                         aria-label={t("テーマ色 {name}", { name })}
                         className="flex w-14 flex-col items-center gap-1.5 rounded-xl px-1 py-1.5 transition hover:bg-white/10"
-                        onClick={() => {
-                          setPickedAccent(c);
-                          updateSettings({ accent: c });
-                        }}
+                        onClick={() => updateSettings({ accent: c })}
                       >
                         <span
                           aria-hidden
@@ -928,38 +888,29 @@ export default function SetupWizard({
             </div>
           )}
 
-          {step === 4 && (
+          {step === STEP_DISPLAY && (
             <div className="flex flex-col gap-4">
               <Speech title={t("画面と時計の好みを教えて")}>
                 {t("夜間ライトや時計の表示は、毎日目にするもの。最初に好みに合わせておこう。")}</Speech>
               <div className={card}>
                 <label className="mb-2 block text-sm font-medium text-slate-300">{t("夜間ライト（画面全体を暖色にする）")}</label>
                 <BoolPick
-                  value={strict ? pickedNight : settings.nightLight}
-                  onPick={(v) => {
-                    setPickedNight(v);
-                    updateSettings({ nightLight: v });
-                  }}
+                  value={settings.nightLight}
+                  onPick={(v) => updateSettings({ nightLight: v })}
                   trueLabel={t("使う")}
                   falseLabel={t("使わない")}
                 />
                 <label className="mb-2 mt-6 block text-sm font-medium text-slate-300">{t("時計の形式")}</label>
                 <BoolPick
-                  value={strict ? picked24h : settings.clock24h}
-                  onPick={(v) => {
-                    setPicked24h(v);
-                    updateSettings({ clock24h: v });
-                  }}
+                  value={settings.clock24h}
+                  onPick={(v) => updateSettings({ clock24h: v })}
                   trueLabel={t("24時間")}
                   falseLabel={t("12時間")}
                 />
                 <label className="mb-2 mt-6 block text-sm font-medium text-slate-300">{t("秒を表示")}</label>
                 <BoolPick
-                  value={strict ? pickedSec : settings.showSeconds}
-                  onPick={(v) => {
-                    setPickedSec(v);
-                    updateSettings({ showSeconds: v });
-                  }}
+                  value={settings.showSeconds}
+                  onPick={(v) => updateSettings({ showSeconds: v })}
                   trueLabel={t("表示する")}
                   falseLabel={t("表示しない")}
                 />
@@ -968,7 +919,7 @@ export default function SetupWizard({
             </div>
           )}
 
-          {step === 5 && (
+          {step === STEP_BROWSER && (
             <div className="flex flex-col gap-4">
               <Speech title={t("検索に使うサービスを選んでね")}>
                 {t("ブラウザで言葉を調べるときに使う検索エンジンだよ。あとからブラウザの設定でも変えられるよ。")}</Speech>
@@ -976,7 +927,7 @@ export default function SetupWizard({
                 <label className="mb-2 block text-sm font-medium text-slate-300">{t("既定の検索エンジン")}</label>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {SEARCH_ENGINES.map((e) => {
-                    const selected = pickedEngine === e.id;
+                    const selected = engine === e.id;
                     return (
                       <button
                         key={e.id}
@@ -1000,29 +951,7 @@ export default function SetupWizard({
             </div>
           )}
 
-          {step === 6 && (
-            <div className="flex flex-col gap-4">
-              <Speech title={t("アカウントを作る？")}>
-                {t("アカウントを作ると、名前や設定を他の端末と共有できるよ。このステップだけはスキップできるから、要らないと思ったらそのまま進んでね。あとから「設定」アプリでも作れるよ。")}</Speech>
-              <div className={card}>
-                {/* The existing Settings account section, reused
-                    as-is (same create / sign-in logic, lib/cloudSync)
-                    — no second implementation. */}
-                <AccountSection />
-                <button
-                  type="button"
-                  className="mt-1 text-sm text-slate-300 underline-offset-4 hover:text-white hover:underline"
-                  onClick={() => {
-                    trackOobeSkip(6);
-                    go(7);
-                  }}
-                >
-                  {t("アカウントを作らずに進む（スキップ）")}</button>
-              </div>
-            </div>
-          )}
-
-          {step === 7 && (
+          {step === STEP_PASSWORD && (
             <div className="flex flex-col gap-4">
               <Speech title={t("合言葉を決める？")}>
                 {t("ロック用のパスワードを設定すると、起動したときに合言葉を聞くようになるよ。 ハッシュ化して保存するから、ぼくにも中身は分からない仕組みだよ。")}</Speech>
@@ -1068,7 +997,6 @@ export default function SetupWizard({
                         onChange={(e) => setPw(e.target.value)}
                         placeholder={t("パスワード")}
                         autoComplete="new-password"
-                        autoFocus={!hasPw}
                       />
                     </div>
                     <div>
@@ -1101,7 +1029,7 @@ export default function SetupWizard({
                     </div>
                     {!hasPw && (
                       <p className="text-xs leading-relaxed text-slate-400">
-                        {t("今は決めなくても大丈夫。「次へ」で進めばスキップになるし、あとから「設定」アプリでも作れるよ。 忘れると初期化が必要になるから、覚えられる合言葉にしてね。")}</p>
+                        {t("決めなくても大丈夫。「次へ」で進めばスキップになるし、あとから「設定」アプリでも作れるよ。 忘れると初期化が必要になるから、覚えられる合言葉にしてね。")}</p>
                     )}
                   </div>
                 )}
@@ -1109,7 +1037,7 @@ export default function SetupWizard({
             </div>
           )}
 
-          {step === 8 && (
+          {step === STEP_FOLDER && (
             <div className="flex flex-col gap-4">
               <Speech title={t("ダウンロードの置き場所を決めよう")}>
                 {t("ブラウザでダウンロードしたファイルは、選んだフォルダと Web OS の中のファイル置き場の両方に保存されるよ。")}</Speech>
@@ -1153,7 +1081,7 @@ export default function SetupWizard({
             </div>
           )}
 
-          {step === 9 && (
+          {step === STEP_DONE && (
             <div className="flex flex-col items-center gap-4 pt-2 sm:pt-6">
               <div className="oobe-pop">
                 <FaceMark size={72} animated />
@@ -1161,93 +1089,40 @@ export default function SetupWizard({
               <Speech title={t("じゅんび完了！")}>
                 {t("これで準備はばっちり。デスクトップで待ってるね — 楽しんでいって！")}</Speech>
               <div className={`${card} w-full`}>
-                <dl className="flex flex-col divide-y divide-white/10 text-sm">
-                  <div className="flex items-center gap-3 py-2.5">
-                    <dt className="w-24 shrink-0 text-slate-400">{t("ユーザー")}</dt>
-                    <dd className="flex min-w-0 items-center gap-2 font-medium">
-                      <span className="text-xl">{activeUser.icon}</span>
-                      <span className="truncate">{activeUser.name}</span>
-                    </dd>
-                  </div>
-                  <div className="flex items-center gap-3 py-2.5">
-                    <dt className="w-24 shrink-0 text-slate-400">{t("壁紙")}</dt>
-                    <dd className="flex min-w-0 items-center gap-2 font-medium">
-                      <span className={`h-5 w-9 shrink-0 rounded ${wallpaper.className} ring-1 ring-white/25`} />
-                      <span className="truncate">{settings.wallpaperImage ? t("カスタム画像") : t(wallpaper.name)}</span>
-                    </dd>
-                  </div>
-                  <div className="flex items-center gap-3 py-2.5">
-                    <dt className="w-24 shrink-0 text-slate-400">{t("テーマ色")}</dt>
-                    <dd className="flex items-center gap-2 font-medium">
-                      <span className="h-5 w-5 rounded-full ring-1 ring-white/40" style={{ backgroundColor: accent }} />
-                      {accent}
-                    </dd>
-                  </div>
-                  <div className="flex items-center gap-3 py-2.5">
-                    <dt className="w-24 shrink-0 text-slate-400">{t("デザイン")}</dt>
-                    <dd className="font-medium">
-                      {SHELL_THEMES.find((th) => th.id === shellThemeOf(settings))?.name ?? "Windows 10"}
-                    </dd>
-                  </div>
-                  <div className="flex items-center gap-3 py-2.5">
-                    <dt className="w-24 shrink-0 text-slate-400">{t("検索")}</dt>
-                    <dd className="font-medium">
-                      {SEARCH_ENGINES.find((e) => e.id === (pickedEngine ?? loadSearchEngine()))?.label ?? "DuckDuckGo"}
-                    </dd>
-                  </div>
-                  <div className="flex items-center gap-3 py-2.5">
-                    <dt className="w-24 shrink-0 text-slate-400">{t("パスワード")}</dt>
-                    <dd className="font-medium">
-                      {hasPw ? t("設定済み（ロックできるよ）") : t("なし（あとから設定できるよ）")}
-                    </dd>
-                  </div>
-                  <div className="flex items-center gap-3 py-2.5">
-                    <dt className="w-24 shrink-0 text-slate-400">{t("保存先")}</dt>
-                    <dd className="min-w-0 truncate font-medium">
-                      {folderName ? t("フォルダ「{folderName}」＋ Web OS 内", { "folderName": folderName }) : t("ブラウザ標準の保存先 ＋ Web OS 内")}
-                    </dd>
-                  </div>
-                </dl>
+                {summary}
               </div>
               <button
-                className={`${primaryBtn} mt-2 w-full py-4 text-lg sm:w-auto sm:px-14 ${strict && !allDone ? "opacity-60" : ""}`}
+                className={`${primaryBtn} mt-2 w-full py-4 text-lg sm:w-auto sm:px-14`}
                 style={{ backgroundColor: accent }}
-                aria-disabled={strict && !allDone}
-                onClick={() => (strict && !allDone ? setNudgeStep(99) : finish())}
+                onClick={finish}
               >
                 {t("使い始める")}</button>
-              {strict && !allDone && (
-                <p role="status" className="text-sm text-amber-200">
-                  {nudgeStep === 99
-                    ? t("まだ選んでいない項目があるよ：{items}", {
-                        items: STEPS.flatMap((_, i) => missingLabels(i)).join("、"),
-                      })
-                    : t("まだ選んでいない項目があるよ")}
-                </p>
-              )}
             </div>
           )}
         </main>
 
-        {/* Footer navigation (welcome and finish carry their own CTAs) */}
-        {step > 1 && step < STEPS.length - 1 && (
+        {/* Footer navigation (language and できあがり carry their own CTAs) */}
+        {step >= STEP_NAME && step !== STEP_FINISH && step !== STEP_DONE && (
           <footer className="mt-6 flex items-center gap-3">
             <button className={ghostBtn} onClick={() => go(step - 1)}>
               {t("もどる")}</button>
             <div className="flex-1" />
-            {/* Per-step skip exists only on the account step
-                (rendered in-step) in first mode — every other step
-                must be walked through with 次へ (2026-12-02). The
-                rerun wizard keeps the old step-skip link. */}
+            {/* Settings re-run keeps its old step-skip link. */}
             {mode === "rerun" && (
               <button
-                className="px-2 py-3 text-base text-slate-300 underline-offset-4 transition hover:text-white hover:underline"
+                className={linkBtn}
                 onClick={() => {
                   trackOobeSkip(step);
                   go(step + 1);
                 }}
               >
                 {t("スキップ")}</button>
+            )}
+            {/* Detail path (first run): stop configuring and start now
+                with what is already set. */}
+            {mode === "first" && step >= STEP_DETAIL_START && (
+              <button className={linkBtn} onClick={finish}>
+                {t("ここまでで使い始める")}</button>
             )}
             {strict && !stepDone(step) && (
               <span role="status" className="max-w-56 text-right text-sm text-amber-200">
@@ -1265,7 +1140,7 @@ export default function SetupWizard({
               {t("次へ")}</button>
           </footer>
         )}
-        {step === STEPS.length - 1 && (
+        {(step === STEP_FINISH || step === STEP_DONE) && (
           <footer className="mt-6">
             <button className={ghostBtn} onClick={() => go(step - 1)}>
               {t("もどる")}</button>
@@ -1273,11 +1148,6 @@ export default function SetupWizard({
         )}
       </div>
       </div>
-      {/* Quick-start bar (steps 0–1, first run only): a real
-          flex row at the wizard's bottom edge, always on
-          screen and never covering the step content — see
-          quickStartPinned above. */}
-      {quickStartPinned}
     </div>
   );
 }
