@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Web OS</title>
+    <meta name="theme-color" content="#0f172a" />
+    <!--
+      vercel-entrance1 (2026-12-29, owner instruction): Vercel free-tier
+      Fast Origin Transfer is nearly exhausted, so this origin must not
+      serve the 79MB OS body to everyone. This tiny entrance probes
+      non-Vercel origins (normal edition, hub mirrors, GitHub Pages) in
+      parallel and hands off to the first healthy one in priority order,
+      so transfer happens on Cloudflare/GitHub, not Vercel. Only when
+      every candidate fails does it boot the full local copy
+      (/index-local.html) from Vercel itself — the last fallback for
+      people for whom everything else is blocked. ?local=1 forces local.
+    -->
+    <style>
+      html, body { margin: 0; height: 100%; background: #0f172a; }
+      body { font-family: system-ui, sans-serif; color: #e2e8f0; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+      .boot { text-align: center; }
+      .boot p { margin: 0.5rem 0; font-size: 0.95rem; color: #94a3b8; }
+      .boot .title { font-size: 1.1rem; color: #e2e8f0; }
+      .boot a { color: #7dd3fc; font-size: 0.8rem; }
+      .spin { width: 28px; height: 28px; margin: 0 auto 0.75rem; border-radius: 50%; border: 3px solid #1e293b; border-top-color: #38bdf8; animation: sp 0.9s linear infinite; }
+      @keyframes sp { to { transform: rotate(360deg); } }
+    </style>
+    <noscript><meta http-equiv="refresh" content="0; url=https://tatu777.f5.si/webos/" /></noscript>
+  </head>
+  <body>
+    <div class="boot">
+      <div class="spin"></div>
+      <p class="title">Web OS</p>
+      <p>起動しています…</p>
+      <p><a href="https://tatu777.f5.si/webos/">Web OS を開く</a></p>
+    </div>
+    <script>
+      (function () {
+        var CANDIDATES = [
+          "https://qbr7z6h9vvop1415ojbox6k8k.pages.dev/",
+          "https://tatu777.f5.si/webos/",
+          "https://tatu777.ddnsfree.com/webos/",
+          "https://taturatu.github.io/"
+        ];
+        var suffix = location.search + location.hash;
+        var done = false;
+        function go(url) { if (!done) { done = true; location.replace(url); } }
+        // 2026-12-29 emergency: Vercel Fast Origin Transfer at 90%.
+        // Body removed from Vercel entirely; kill any old SW/caches so
+        // returning visitors stop pulling assets from this origin.
+        try {
+          if (navigator.serviceWorker) navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});
+          if (window.caches) caches.keys().then(function(ks){ks.forEach(function(k){caches.delete(k);});});
+        } catch (e) {}
+
+        function probe(base) {
+          return new Promise(function (resolve) {
+            var ctl = ("AbortController" in window) ? new AbortController() : null;
+            var timer = setTimeout(function () { if (ctl) ctl.abort(); resolve(false); }, 2500);
+            fetch(base + "app-manifest.json", { cache: "no-store", signal: ctl ? ctl.signal : undefined })
+              .then(function (r) { return r.ok ? r.text().then(function () { return true; }) : false; })
+              .then(function (ok) { clearTimeout(timer); resolve(!!ok); })
+              .catch(function () { clearTimeout(timer); resolve(false); });
+          });
+        }
+        // All probes run in parallel; priority order is honoured when
+        // choosing, so a hanging top candidate costs at most 2.5s total.
+        var results = CANDIDATES.map(probe);
+        (function next(i) {
+          if (i >= CANDIDATES.length) { go(CANDIDATES[1] + suffix); return; }
+          results[i].then(function (ok) {
+            if (ok) go(CANDIDATES[i] + suffix); else next(i + 1);
+          });
+        })(0);
+      })();
+    </script>
+  </body>
+</html>

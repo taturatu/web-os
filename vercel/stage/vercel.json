@@ -1,0 +1,68 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "cleanUrls": false,
+  "trailingSlash": false,
+  "headers": [
+    {
+      "source": "/",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    },
+    {
+      "source": "/index.html",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Service-Worker-Allowed",
+          "value": "/"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/index-local.html",
+      "destination": "https://qbr7z6h9vvop1415ojbox6k8k.pages.dev/",
+      "permanent": false
+    },
+    {
+      "source": "/:prefix(assets|icons|images|uv|epoxy|libcurl|baremux|v86|relay|survivor)/:path*",
+      "destination": "https://qbr7z6h9vvop1415ojbox6k8k.pages.dev/:prefix/:path*",
+      "permanent": false
+    },
+    {
+      "source": "/:file(app-manifest.json|manifest.webmanifest|favicon.svg|favicon.ico)",
+      "destination": "https://qbr7z6h9vvop1415ojbox6k8k.pages.dev/:file",
+      "permanent": false
+    },
+    {
+      "source": "/:path((?!sw\\.js$|index\\.html$).+)",
+      "destination": "https://qbr7z6h9vvop1415ojbox6k8k.pages.dev/:path",
+      "permanent": false
+    }
+  ]
+}
