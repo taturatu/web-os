@@ -36,6 +36,7 @@
  * and does nothing at import time (vite.config loads the tree in Node).
  */
 import { gateFetch, relayEndpoint } from "./proxyGate";
+import { mirrorActivityToGa, mirrorDwellToGa } from "./gaAnalytics";
 import {
   IS_CF_FLAVOR,
   IS_CHROMEOS_FLAVOR,
@@ -700,6 +701,8 @@ export function activityLocalSummary(): LocalActivitySummary {
 /* ------------------------------ tracking ------------------------------ */
 
 function pushEvent(ev: ActivityEvent): void {
+  // GA4 mirror (additive, never changes the /activity pipeline below).
+  mirrorActivityToGa(ev);
   if (relayDisabled && queue.length >= MAX_QUEUE_EVENTS) return;
   queue.push(ev);
   if (queue.length > MAX_QUEUE_EVENTS) queue = queue.slice(-MAX_QUEUE_EVENTS);
@@ -1230,10 +1233,14 @@ async function sendBatch(batch: Batch, keepalive: boolean): Promise<void> {
 
 function flush(keepalive = false, terminal = false): void {
   try {
+    const now = Date.now();
     // Local aggregation is independent of the relay: always record
     // the active time / dwell first (also while the relay route is missing).
-    recordLocalActiveNow();
-    recordLocalDwellNow();
+    recordLocalActiveNow(now);
+    recordLocalDwellNow(now);
+    // GA4 dwell mirror (additive, sent even when the relay is disabled or
+    // a relay flush is in flight; one webos_dwell per flush batch).
+    mirrorDwellToGa(currentActiveMs(now), currentAppDwellMap(now), terminal);
     if (terminal) localRecordExit();
     if (relayDisabled || flushing) return;
     const batch = takeBatch();
