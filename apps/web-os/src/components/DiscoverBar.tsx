@@ -57,9 +57,11 @@ export default function DiscoverBar({ inline = false }: DiscoverBarProps) {
   const theme = shellThemeOf(settings);
   const phoneWidth = useIsMobile() || useIsNarrowPhone();
   // Clear each theme's own bottom chrome (bar / dock / shelf).
+  // iPadOS also draws its own 「検索」 pill just above the Dock
+  // (bottom 104px, ~32px tall) — sit above that pill (2026-12-30).
   const bottomByTheme: Record<string, number> = {
     macos: 92,
-    ios: 92,
+    ios: 148,
     androidtab: 64,
     ubuntu: 14,
   };

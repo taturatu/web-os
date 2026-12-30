@@ -2687,7 +2687,9 @@ function DesktopInner() {
           isMobile
             ? { maxHeight: "calc(100% - 3rem)" }
             : theme === "ios" || theme === "androidtab"
-              ? { maxHeight: "calc(100% - 3rem)" }
+              ? // Tablet home grids: leave room for the DiscoverBar
+                // (bottom 128px below 2xl where it clears the Pro banner).
+                { maxHeight: wide2xl ? "calc(100% - 3rem)" : "calc(100% - 12rem)" }
               : isShort
                 ? {
                     gridTemplateColumns: "repeat(auto-fill, 6rem)",
