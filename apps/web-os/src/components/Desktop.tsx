@@ -53,6 +53,7 @@ import StartMenu from "./StartMenu";
 import PinMenuHost from "./PinMenu";
 import CustomIconPickerHost from "./CustomIconPicker";
 import QuickDock from "./QuickDock";
+import DiscoverBar from "./DiscoverBar";
 import { requestIconPicker } from "../lib/customIcons";
 import WindowOverview from "./WindowOverview";
 import DesksOverview from "./DesksOverview";
@@ -2705,7 +2706,7 @@ function DesktopInner() {
                         maxWidth: "calc(100% - 4.5rem)",
                         maxHeight: "calc(100% - 3rem)",
                       }
-                    : { maxHeight: "calc(100% - 4rem)" }),
+                    : { maxHeight: "calc(100% - 6.5rem)" }),
               }
         }
       >
@@ -3570,6 +3571,10 @@ function DesktopInner() {
       <SnapAssist />
       {theme === "ios" && !isMobile && <StageManagerStrip />}
       <Taskbar />
+      {/* Discover bar (2026-12-30): always-visible Spotlight search pill +
+          tour / feedback / games entries (components/DiscoverBar).
+          Windowed shell only; the phone shell keeps its own search. */}
+      <DiscoverBar />
 
       {/* night light: warm tint over the whole OS (pointer-transparent) */}
       {settings.nightLight && (

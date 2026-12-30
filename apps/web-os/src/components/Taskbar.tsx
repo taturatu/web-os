@@ -12,6 +12,7 @@ import BatteryIndicator from "./BatteryIndicator";
 import { useChromebookMode } from "../lib/chromebookMode";
 import { useOnlineStatus } from "../lib/useOnline";
 import MacMenuBar from "./MacMenuBar";
+import { requestSpotlight } from "./ShellHotkeys";
 import { toggleWindowOverview, useWindowOverviewOpen } from "./WindowOverview";
 import { closeThemedPanel, setPanelView, toggleThemedPanel, useThemedPanelOpen, useShadePullGesture } from "./ThemedPanel";
 import { closeCbCalendar, toggleCbCalendar, useCbCalendarOpen } from "./CbCalendarPanel";
@@ -417,10 +418,13 @@ export default function Taskbar() {
           </button>
           <button
             className="hidden h-8 w-44 shrink-0 items-center gap-2 rounded-full bg-white/10 px-3 text-xs text-slate-300 ring-1 ring-white/10 transition hover:bg-white/15 md:flex"
-            onClick={toggleStart}
+            onClick={() => requestSpotlight()}
+            title={t("Spotlight検索を開く（Ctrl+K）")}
+            aria-label={t("Spotlight検索を開く（Ctrl+K）")}
           >
             <LucideGlyph name="search" size={13} />
-            <span>{t("検索")}</span>
+            <span className="flex-1 truncate text-left">{t("アプリや機能を検索…")}</span>
+            <kbd className="rounded bg-white/10 px-1 py-0.5 text-[10px] text-slate-300">Ctrl+K</kbd>
           </button>
           <OverviewButton className="h-10 w-10 rounded-lg" />
           <div className="flex min-w-0 items-center gap-1 overflow-x-auto">

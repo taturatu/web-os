@@ -25,27 +25,29 @@ import {
 import { LucideGlyph } from "./AppIcon";
 import QrView from "./QrView";
 import { trackShareClick } from "../lib/activityAnalytics";
+import "../lib/i18n/discover";
 
 const BTN = "rounded-full bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500";
 const BTN2 =
   "rounded-full bg-black/[0.07] dark:bg-white/10 px-3 py-1.5 text-xs text-slate-800 dark:text-slate-100 transition hover:bg-black/10 dark:hover:bg-white/20";
 
 /**
- * OS skin one-click switch (2026-12-28): 4 skin cards (macOS風 /
- * Windows 11風 / レトロWin95風 / サイバーパンク風) that set shell
- * theme + wallpaper + accent + glass together (lib/osSkins), plus
- * the window-glass toggle and the system sound switch.
+ * Appearance skins (2026-12-28, moved up into 外観 on 2026-12-30):
+ * 4 skin cards (macOS風 / Windows 11風 / レトロWin95風 / サイバー
+ * パンク風) that set shell theme + wallpaper + accent + glass together
+ * (lib/osSkins). They used to sit buried inside 「デザイン（レイアウト）」;
+ * now they open the 外観 section as a card grid so the whole look can be
+ * compared and switched in one tap. The glass / sound / tour controls
+ * that used to live in this block moved to AppearanceExtrasBlock below.
  */
 export function OsSkinBlock() {
   const settings = useOsSettings();
   const currentTheme = shellThemeOf(settings);
-  const sfxOn = useSfxEnabled();
-  const glassOn = windowGlassOf(settings);
   return (
-    <div className="mb-4 rounded-2xl bg-black/[0.04] dark:bg-white/5 p-3 ring-1 ring-black/10 dark:ring-white/10">
+    <div className="mb-3 rounded-2xl bg-black/[0.04] p-3 ring-1 ring-black/10 dark:bg-white/5 dark:ring-white/10">
       <div className="flex flex-wrap items-baseline gap-2">
         <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-          {t("OSスキン（一括切替）")}
+          {t("外観スキン（ワンタップで一括切替）")}
         </h3>
         <span className="text-[11px] text-slate-500 dark:text-slate-400">
           {t("テーマ・壁紙・アクセント・ガラス効果をまとめて切り替えます")}
@@ -60,6 +62,7 @@ export function OsSkinBlock() {
               key={skin.id}
               type="button"
               aria-pressed={active}
+              title={`${t(skin.name)} — ${t(skin.description)}`}
               onClick={() => {
                 applyOsSkin(skin.id);
                 playSfx("click");
@@ -69,7 +72,7 @@ export function OsSkinBlock() {
               }`}
             >
               <span
-                className="flex h-14 items-end justify-between px-2.5 pb-1.5 text-lg"
+                className="relative flex h-16 items-end justify-between px-2.5 pb-1.5 text-lg"
                 style={{
                   background:
                     skin.id === "win95"
@@ -90,6 +93,12 @@ export function OsSkinBlock() {
                     borderRadius: skin.id === "win95" ? 0 : 6,
                   }}
                 />
+                {active && (
+                  <span className="absolute right-1.5 top-1.5 flex items-center gap-0.5 rounded-full bg-sky-500 px-1.5 py-0.5 text-[9px] font-bold text-white shadow">
+                    <LucideGlyph name="check" size={9} color="#fff" />
+                    {t("使用中")}
+                  </span>
+                )}
               </span>
               <span className="block bg-white/60 px-2.5 py-1.5 dark:bg-slate-900/60">
                 <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -103,7 +112,25 @@ export function OsSkinBlock() {
           );
         })}
       </div>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+      <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+        {t("ほかのテーマは「デザイン（レイアウト）」の一覧からも選べます（Windows 95・Cyberpunk など）")}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Window glass, system sounds and the guided-tour restart (the rest of
+ * the old OsSkinBlock, split out 2026-12-30 so the skins themselves sit
+ * on top of the 外観 section).
+ */
+export function AppearanceExtrasBlock() {
+  const settings = useOsSettings();
+  const sfxOn = useSfxEnabled();
+  const glassOn = windowGlassOf(settings);
+  return (
+    <div className="mt-3">
+      <div className="grid gap-2 sm:grid-cols-2">
         <label className="flex items-center justify-between gap-3 rounded-lg bg-black/[0.04] px-3 py-2 text-sm dark:bg-black/20">
           <span>
             {t("ウィンドウのすりガラス（半透明ぼかし）")}
@@ -146,9 +173,6 @@ export function OsSkinBlock() {
             <LucideGlyph name="compass" size={12} /> {t("30秒ガイドツアーをもう一度見る")}
           </span>
         </button>
-        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-          {t("Windows 95 と Cyberpunk は下のデザイン一覧からも選べます")}
-        </span>
       </div>
     </div>
   );

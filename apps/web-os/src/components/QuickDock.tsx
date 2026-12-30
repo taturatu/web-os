@@ -113,7 +113,7 @@ export default function QuickDock() {
             {balance.toLocaleString()}pt
           </span>
           {!isMobile && (
-            <span className="whitespace-nowrap text-[10px] font-medium text-slate-500 dark:text-slate-400">
+            <span className="hidden whitespace-nowrap text-[10px] font-medium text-slate-500 dark:text-slate-400 lg:inline">
               {t("あと{n}回で上位賞確定", { n: remaining })}
             </span>
           )}
