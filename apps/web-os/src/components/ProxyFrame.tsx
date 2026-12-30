@@ -115,6 +115,11 @@ export interface ProxyFrameProps {
   probeSelectors?: string[];
   probeTexts?: string[];
   probeIntervalMs?: number;
+  /** perf-client5 (2026-12-30): only run the body-text probe (bot-wall
+   *  phrases) on search-engine hosts — normal pages get the lightweight
+   *  title / #errorTrace / readyState probe. Unset = body text on every
+   *  host (apps that pass their own boot texts). */
+  probeTextOnSearchOnly?: boolean;
   autoHeal?: boolean;
   allow?: string;
   title: string;
@@ -239,6 +244,7 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
         probeSelectors: p.probeSelectors ?? [],
         probeTexts: p.probeTexts ?? [],
         probeIntervalMs: p.probeIntervalMs ?? 2000,
+        probeTextOnSearchOnly: p.probeTextOnSearchOnly ?? false,
         autoHeal: p.autoHeal ?? false,
         allow: p.allow ?? "",
         initialUrl: p.initialUrl,

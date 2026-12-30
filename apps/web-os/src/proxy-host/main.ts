@@ -26,6 +26,11 @@
  */
 import { BareMuxConnection } from "@mercuryworkshop/bare-mux";
 import { ensureGate, gateConnectUrl, getGateToken } from "../lib/proxyGate";
+import {
+  isBackToBackProbe,
+  nextProbeDelayMs,
+  wantBodyTextProbe,
+} from "./probePolicy";
 
 interface UvConfig {
   prefix: string;
@@ -66,6 +71,13 @@ interface HostConfig {
   probeSelectors: string[];
   probeTexts: string[];
   probeIntervalMs: number;
+  /** perf-client5 (2026-12-30): when true, the body-text probe (which
+   *  reads body.innerText and forces a document-wide layout) runs only
+   *  on search-engine hosts (the Browser's bot-wall probe); every other
+   *  page gets the lightweight probe (title / #errorTrace / readyState
+   *  only). Apps that pass boot texts for their own host leave this
+   *  unset and keep the body-text probe everywhere. */
+  probeTextOnSearchOnly?: boolean;
   autoHeal: boolean;
   allow: string;
   initialUrl: string;
@@ -140,6 +152,10 @@ let navEpoch = 0;
 let lastHookedDoc: Document | null = null;
 let probeTimer = 0;
 let navPollTimer = 0;
+/** perf-client5 probe pacing state (see runProbe / scheduleProbe). */
+let lastProbeAt = 0;
+let lastProbeEpoch = -1;
+let lastProbeReadyState = "";
 
 function post(msg: Record<string, unknown>): void {
   if (!parentOrigin) return;
@@ -742,7 +758,8 @@ function reportNav(commanded: boolean): void {
     href = win.location.href;
     const doc = innerDoc();
     title = doc?.title ?? "";
-    textLen = doc?.body?.innerText?.length ?? 0;
+    // perf-client5: textContent does not force a layout (innerText did).
+    textLen = doc?.body?.textContent?.length ?? 0;
   } catch {
     return;
   }
@@ -752,6 +769,14 @@ function reportNav(commanded: boolean): void {
   lastHref = href;
   lastTitle = title;
   post({ type: "nav", href, realUrl, title, textLen, commanded });
+}
+
+function innerTextOf(doc: Document): string {
+  try {
+    return doc.body?.innerText ?? "";
+  } catch {
+    return "";
+  }
 }
 
 function buildProbe(): Record<string, unknown> | null {
@@ -765,13 +790,60 @@ function buildProbe(): Record<string, unknown> | null {
     return null;
   }
   if (!href || href === "about:blank") return null;
-  const text = (() => {
+  const realUrl = decodeProxied(href);
+  const title = doc.title ?? "";
+  let hasErrorTrace = false;
+  try {
+    hasErrorTrace = !!doc.querySelector("#errorTrace");
+  } catch {
+    /* unreadable */
+  }
+  // Error pages only: the UV error page carries #errorTrace (a
+  // textarea holding the trace) and the SW timeout page is titled
+  // "Error". Both documents are tiny, so reading their trace/body
+  // text here is cheap — and it is the only place portDeath
+  // ("no bare clients" / "invalid MessagePort") is looked for.
+  const looksLikeError = hasErrorTrace || title === "Error";
+  let errorText = "";
+  if (looksLikeError) {
     try {
-      return doc.body?.innerText ?? "";
+      const traceEl = doc.querySelector("#errorTrace") as HTMLTextAreaElement | null;
+      if (traceEl) errorText += `${traceEl.value ?? ""}\n${traceEl.textContent ?? ""}`;
+      if (doc.body) errorText += `\n${doc.body.textContent ?? ""}`;
     } catch {
-      return "";
+      errorText = "";
     }
-  })();
+  }
+  const portDeath = looksLikeError ? TRANSPORT_DEATH_RE.test(errorText) : false;
+  const isUvError = looksLikeError || portDeath;
+  // Body-text probe (bot-wall phrases / app boot text): only when the
+  // host was given probeTexts AND — with the Browser's search-only
+  // scope — the page is a search-engine host. body.innerText forces a
+  // full-document layout, so ordinary pages never reach it now.
+  const wantTexts = wantBodyTextProbe({
+    probeTextCount: config!.probeTexts.length,
+    searchOnly: !!config!.probeTextOnSearchOnly,
+    realUrl,
+  });
+  let text = "";
+  let textLen = 0;
+  if (wantTexts) {
+    text = innerTextOf(doc);
+    textLen = text.length;
+  } else if (!config!.probeTextOnSearchOnly) {
+    // Legacy apps (service / scratch / ocha / niconico / instagram)
+    // keep their previous behaviour: textLen comes from innerText.
+    textLen = innerTextOf(doc).length;
+  } else if (!title) {
+    // Browser lightweight probe: the shell's empty-page checks already
+    // short-circuit on a title; only when there is none measure the
+    // text (textContent does not force a layout).
+    try {
+      textLen = doc.body?.textContent?.length ?? 0;
+    } catch {
+      textLen = 0;
+    }
+  }
   const selectors: Record<string, boolean> = {};
   for (const sel of config!.probeSelectors) {
     try {
@@ -781,22 +853,15 @@ function buildProbe(): Record<string, unknown> | null {
     }
   }
   const texts: Record<string, boolean> = {};
-  for (const t of config!.probeTexts) texts[t] = text.includes(t);
-  let hasErrorTrace = false;
-  try {
-    hasErrorTrace = !!doc.querySelector("#errorTrace");
-  } catch {
-    /* unreadable */
+  if (wantTexts) {
+    for (const t of config!.probeTexts) texts[t] = text.includes(t);
   }
-  const portDeath = TRANSPORT_DEATH_RE.test(text);
-  const isUvError =
-    hasErrorTrace || doc.title === "Error" || text.includes("Error processing your request") || portDeath;
   return {
     href,
-    realUrl: decodeProxied(href),
+    realUrl,
     readyState: doc.readyState,
-    title: doc.title ?? "",
-    textLen: text.length,
+    title,
+    textLen,
     hasErrorTrace,
     isUvError,
     portDeath,
@@ -806,16 +871,41 @@ function buildProbe(): Record<string, unknown> | null {
   };
 }
 
+function nextProbeDelay(readyState: string): number {
+  return nextProbeDelayMs(config?.probeIntervalMs ?? 2000, readyState);
+}
+
+function scheduleProbe(delayMs: number): void {
+  if (probeTimer) window.clearTimeout(probeTimer);
+  probeTimer = window.setTimeout(() => {
+    probeTimer = 0;
+    runProbe();
+  }, Math.max(250, delayMs));
+}
+
 function runProbe(): void {
+  const now = Date.now();
+  // Same-document de-dupe: the iframe load event and the probe timer
+  // can land within a few hundred ms — skip the back-to-back second
+  // probe and keep the existing cadence instead.
+  if (isBackToBackProbe(now, lastProbeAt, navEpoch, lastProbeEpoch)) {
+    scheduleProbe(nextProbeDelay(lastProbeReadyState));
+    return;
+  }
+  lastProbeAt = now;
+  lastProbeEpoch = navEpoch;
   const probe = buildProbe();
-  if (!probe) return;
+  if (!probe) {
+    scheduleProbe(nextProbeDelay(""));
+    return;
+  }
+  lastProbeReadyState = String(probe.readyState ?? "");
   post({ type: "probe", probe });
   // Lifetime auto-heal (service / scratch modes): a UV error page
   // appearing mid-session heals the transport and reloads the frame
   // in place, with a 30 s cooldown (mirrors the shell-side watch
   // these apps used to run themselves).
   if (config!.autoHeal && probe.hasErrorTrace) {
-    const now = Date.now();
     if (now - healAt >= 30000) {
       healAt = now;
       void refreshTransport()
@@ -830,6 +920,7 @@ function runProbe(): void {
         });
     }
   }
+  scheduleProbe(nextProbeDelay(lastProbeReadyState));
 }
 
 /* --- escape-navigation interception (all modes) ---
@@ -1084,9 +1175,13 @@ function navigateInner(url: string): void {
 }
 
 function startObservers(): void {
-  if (probeTimer) window.clearInterval(probeTimer);
+  if (probeTimer) window.clearTimeout(probeTimer);
   if (navPollTimer) window.clearInterval(navPollTimer);
-  probeTimer = window.setInterval(runProbe, Math.max(500, config!.probeIntervalMs));
+  probeTimer = 0;
+  lastProbeAt = 0;
+  lastProbeEpoch = -1;
+  lastProbeReadyState = "";
+  scheduleProbe(Math.max(500, config!.probeIntervalMs));
   navPollTimer = window.setInterval(() => {
     hookInnerDoc();
     const win = innerWin();
@@ -1358,6 +1453,8 @@ function createInnerFrame(): void {
     const commanded = pendingCommanded;
     pendingCommanded = false;
     reportNav(commanded);
+    // Fresh document: probe now. runProbe reschedules the paced timer
+    // and skips a back-to-back probe when one just ran for this doc.
     runProbe();
   });
   app.appendChild(inner);

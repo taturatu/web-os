@@ -430,6 +430,8 @@ export default defineConfig({
   },
   build: {
     target: "es2022",
+    // Temporary (perf5 build verification): skip gzip-size reporting.
+    reportCompressedSize: false,
     // v86 + xterm are large; keep the warning threshold realistic.
     chunkSizeWarningLimit: 4096,
     // Emit .vite/manifest.json so the release plugin can map dynamic

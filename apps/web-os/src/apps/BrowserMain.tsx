@@ -75,6 +75,13 @@ import { t as tr } from "../lib/i18n";
 import "./i18n/BrowserApp";
 import { ENGINE_STORAGE_KEY, SEARCH_ENGINES, loadSearchEngine, normalizeInput, START_PAGE_URL, type SearchEngineId } from "./browserShared";
 import { I18nText } from "../components/I18nText";
+import {
+  SESSION_SAVE_DEBOUNCE_MS,
+  capHistoryPair,
+  createDebouncedSaver,
+  pushHistoryEntry,
+  type DebouncedSaver,
+} from "./browserSessionPolicy";
 interface DownloadRecord {
   id: number;
   filename: string;
@@ -437,11 +444,12 @@ function isPersistedTab(v: unknown): v is PersistedTab {
 }
 
 function tabFromPersisted(p: PersistedTab): Tab {
-  const url = p.history[p.index];
+  const capped = capHistoryPair([...p.history], p.index);
+  const url = capped.history[capped.index];
   return {
     id: ++tabCounter,
-    history: [...p.history],
-    index: p.index,
+    history: capped.history,
+    index: capped.index,
     input: url === START_PAGE_URL ? "" : url,
     reloadKey: 0,
     title: p.title,
@@ -484,12 +492,15 @@ function saveBrowserSession(tabs: Tab[], activeTabId: number): void {
       visible.findIndex((t) => t.id === activeTabId),
     );
     const session: BrowserSession = {
-      tabs: visible.map((t) => ({
-        history: t.history,
-        index: t.index,
-        title: t.title,
-        ...(t.pinned ? { pinned: true } : {}),
-      })),
+      tabs: visible.map((t) => {
+        const capped = capHistoryPair(t.history, t.index);
+        return {
+          history: capped.history,
+          index: capped.index,
+          title: t.title,
+          ...(t.pinned ? { pinned: true } : {}),
+        };
+      }),
       activeIndex,
     };
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
@@ -1103,12 +1114,34 @@ export default function BrowserApp() {
     void refreshDlDir();
   }, [refreshDlDir]);
 
-  // Wave 3: persist the tab session (tabs + active tab) on every
-  // change so the next Browser launch restores it. Private tabs are
-  // filtered out inside saveBrowserSession.
+  // Wave 3: persist the tab session (tabs + active tab) so the next
+  // Browser launch restores it. Private tabs are filtered out inside
+  // saveBrowserSession. perf-client5 (2026-12-30): the write is debounced
+  // (bursts of tab/title changes collapse into one JSON.stringify) and
+  // flushed when the page goes away, so a change just before closing
+  // the window is not lost.
+  const sessionSaverRef = useRef<DebouncedSaver<{ tabs: Tab[]; activeTabId: number }> | null>(null);
+  if (!sessionSaverRef.current) {
+    sessionSaverRef.current = createDebouncedSaver(
+      (pending) => saveBrowserSession(pending.tabs, pending.activeTabId),
+      SESSION_SAVE_DEBOUNCE_MS,
+      {
+        set: (fn, ms) => window.setTimeout(fn, ms),
+        clear: (id) => window.clearTimeout(id),
+      },
+    );
+  }
   useEffect(() => {
-    saveBrowserSession(tabs, activeTabId);
+    sessionSaverRef.current?.schedule({ tabs, activeTabId });
   }, [tabs, activeTabId]);
+  useEffect(() => {
+    const flush = () => sessionSaverRef.current?.flush();
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
 
   // Wave 3: keep this window's pinned-sites view in sync with
   // lib/pinnedSites (the ⋮ menu's pin toggle reads from this).
@@ -1391,14 +1424,17 @@ export default function BrowserApp() {
     if (homepage) navigate(homepage);
     else {
       expectingRef.current.add(activeTabId);
-      updateTab(activeTabId, (t) => ({
-        ...t,
-        history: [...t.history.slice(0, t.index + 1), START_PAGE_URL],
-        index: t.index + 1,
-        input: "",
-        title: "",
-        srcUrl: START_PAGE_URL,
-      }));
+      updateTab(activeTabId, (t) => {
+        const pushed = pushHistoryEntry(t.history, t.index, START_PAGE_URL);
+        return {
+          ...t,
+          history: pushed.history,
+          index: pushed.index,
+          input: "",
+          title: "",
+          srcUrl: START_PAGE_URL,
+        };
+      });
     }
   };
 
@@ -1562,6 +1598,38 @@ export default function BrowserApp() {
   const expectingRef = useRef<Set<number>>(new Set());
   /** True while the user is editing the address bar (sync must not clobber). */
   const inputFocusedRef = useRef(false);
+
+  /**
+   * Address-bar draft (perf-client5, 2026-12-30): while the user
+   * types, the omnibox edits only this local string — the active tab's
+   * stored `input` (and with it the whole `tabs` state → Browser
+   * re-render → session save) is written on commit (Enter / blur /
+   * clear), not on every keystroke.
+   */
+  const activeTabInput = activeTab?.input ?? "";
+  const [inputDraft, setInputDraft] = useState<string>(activeTabInput);
+  /** True once the draft diverges from the tab's stored input. */
+  const inputDirtyRef = useRef(false);
+  const draftTabIdRef = useRef(activeTabId);
+  useEffect(() => {
+    // A tab switch always drops an unfinished edit (the new tab's own
+    // input takes over). Within the same tab, leave the draft alone
+    // while the user is mid-edit; otherwise mirror the stored input
+    // (navigation, back/forward, host nav sync).
+    const tabChanged = draftTabIdRef.current !== activeTabId;
+    draftTabIdRef.current = activeTabId;
+    if (tabChanged) inputDirtyRef.current = false;
+    if (!tabChanged && inputFocusedRef.current && inputDirtyRef.current) return;
+    setInputDraft(activeTabInput);
+  }, [activeTabId, activeTabInput]);
+  /** Commit a typed value into the active tab's stored input. */
+  const commitInputValue = useCallback(
+    (value: string) => {
+      inputDirtyRef.current = false;
+      updateTab(activeTabIdRef.current, (t) => (t.input === value ? t : { ...t, input: value }));
+    },
+    [updateTab],
+  );
 
   /**
    * Switch the APPLIED engine without changing the user's persisted
@@ -1746,14 +1814,17 @@ export default function BrowserApp() {
       trackUrlOpen(url);
       alignEngineThen(url, () => {
         expectingRef.current.add(activeTabId);
-        updateTab(activeTabId, (t) => ({
-          ...t,
-          history: [...t.history.slice(0, t.index + 1), url],
-          index: t.index + 1,
-          input: url,
-          title: "",
-          srcUrl: url,
-        }));
+        updateTab(activeTabId, (t) => {
+          const pushed = pushHistoryEntry(t.history, t.index, url);
+          return {
+            ...t,
+            history: pushed.history,
+            index: pushed.index,
+            input: url,
+            title: "",
+            srcUrl: url,
+          };
+        });
       });
     },
     [activeTabId, updateTab, engine, alignEngineThen, allowBrowse],
@@ -1979,8 +2050,8 @@ export default function BrowserApp() {
           history[t.index] = real;
           next = { ...next, history };
         } else {
-          const history = [...t.history.slice(0, t.index + 1), real];
-          next = { ...next, history, index: history.length - 1 };
+          const pushed = pushHistoryEntry(t.history, t.index, real);
+          next = { ...next, history: pushed.history, index: pushed.index };
         }
         if (!inputFocusedRef.current) next = { ...next, input: real };
         return next;
@@ -2021,8 +2092,8 @@ export default function BrowserApp() {
             history[t.index] = real;
             next = { ...next, history };
           } else {
-            const history = [...t.history.slice(0, t.index + 1), real];
-            next = { ...next, history, index: history.length - 1 };
+            const pushed = pushHistoryEntry(t.history, t.index, real);
+            next = { ...next, history: pushed.history, index: pushed.index };
           }
           next = { ...next, input: real };
           return next;
@@ -2349,14 +2420,17 @@ export default function BrowserApp() {
     setLoadStuck(false);
     loadSinceRef.current = Date.now();
     expectingRef.current.add(activeTabIdRef.current);
-    updateTab(activeTabIdRef.current, (t) => ({
-      ...t,
-      history: [...t.history.slice(0, t.index + 1), START_PAGE_URL],
-      index: t.index + 1,
-      input: "",
-      title: "",
-      srcUrl: START_PAGE_URL,
-    }));
+    updateTab(activeTabIdRef.current, (t) => {
+      const pushed = pushHistoryEntry(t.history, t.index, START_PAGE_URL);
+      return {
+        ...t,
+        history: pushed.history,
+        index: pushed.index,
+        input: "",
+        title: "",
+        srcUrl: START_PAGE_URL,
+      };
+    });
   }, [updateTab]);
 
   /**
@@ -3142,7 +3216,12 @@ export default function BrowserApp() {
           className={omniboxCls}
           onSubmit={(e) => {
             e.preventDefault();
-            navigate(activeTab?.input ?? "");
+            const value = inputDraft;
+            inputDirtyRef.current = false;
+            // One commit per submit (not per keystroke); navigate()
+            // then writes the resolved URL into the tab's input.
+            updateTab(activeTabId, (t) => (t.input === value ? t : { ...t, input: value }));
+            navigate(value);
           }}
         >
           {currentUrl && currentUrl !== START_PAGE_URL ? (
@@ -3152,12 +3231,14 @@ export default function BrowserApp() {
           )}
           <input
             ref={inputRef}
-            value={activeTab?.input ?? ""}
-            onChange={(e) =>
-              updateTab(activeTabId, (t) => ({ ...t, input: e.target.value }))
-            }
+            value={inputDraft}
+            onChange={(e) => {
+              inputDirtyRef.current = true;
+              setInputDraft(e.target.value);
+            }}
             onFocus={(e) => {
               inputFocusedRef.current = true;
+              inputDirtyRef.current = false;
               e.target.select();
             }}
             onKeyDown={(e) => {
@@ -3166,24 +3247,28 @@ export default function BrowserApp() {
               // leaving a half-typed address in the bar.
               if (e.key === "Escape") {
                 e.preventDefault();
-                updateTab(activeTabId, (t) => ({
-                  ...t,
-                  input: currentUrl === START_PAGE_URL ? "" : currentUrl,
-                }));
+                const restored = currentUrl === START_PAGE_URL ? "" : currentUrl;
+                inputDirtyRef.current = false;
+                setInputDraft(restored);
+                updateTab(activeTabId, (t) => (t.input === restored ? t : { ...t, input: restored }));
                 e.currentTarget.select();
               }
             }}
-            onBlur={() => {
+            onBlur={(e) => {
               inputFocusedRef.current = false;
+              // Commit the draft once when focus leaves the omnibox.
+              commitInputValue(e.currentTarget.value);
             }}
             placeholder={tr("検索するか、URL を入力してください")}
             className={cb ? "min-w-0 flex-1 bg-transparent py-1 text-sm text-[#202124] outline-none placeholder:text-[#5f6368]" : "min-w-0 flex-1 bg-transparent py-1 text-sm text-slate-900 outline-none placeholder:text-slate-500 dark:text-slate-100 dark:placeholder:text-slate-500"}
           />
-          {(activeTab?.input ?? "") !== "" && (
+          {inputDraft !== "" && (
             <button
               type="button"
               onClick={() => {
-                updateTab(activeTabId, (t) => ({ ...t, input: "" }));
+                inputDirtyRef.current = false;
+                setInputDraft("");
+                updateTab(activeTabId, (t) => (t.input === "" ? t : { ...t, input: "" }));
                 inputRef.current?.focus();
               }}
               className={cb ? "shrink-0 rounded-full p-1 text-[#5f6368] hover:bg-black/[0.06]" : "shrink-0 rounded-full p-1 text-slate-500 hover:bg-black/[0.06] dark:text-slate-400 dark:hover:bg-white/10"}
@@ -3962,6 +4047,7 @@ export default function BrowserApp() {
               allow="autoplay; fullscreen; clipboard-write; microphone; camera; encrypted-media"
               probeTexts={BOT_WALL_PROBE_TEXTS}
               probeIntervalMs={2000}
+              probeTextOnSearchOnly
               title="browser"
               style={{
                 zoom,
