@@ -97,7 +97,20 @@ export type GaActivityType =
   | "oobe_complete"
   | "tour_step"
   | "tour_complete"
-  | "entry_gate";
+  | "entry_gate"
+  // 2026-12-30 analytics gaps batch (boot / proxy / gate / search / share /
+  // ad-gate / Pro / app-load / error classification).
+  | "boot_result"
+  | "gate_issue"
+  | "proxy_ready"
+  | "web_search"
+  | "share_done"
+  | "ad_gate_intro"
+  | "ad_gate_pass"
+  | "pro_activate"
+  | "app_load_retry"
+  | "app_load_fail"
+  | "error";
 
 const ACTIVITY_TYPES: readonly GaActivityType[] = [
   "app_open",
@@ -125,6 +138,17 @@ const ACTIVITY_TYPES: readonly GaActivityType[] = [
   "tour_step",
   "tour_complete",
   "entry_gate",
+  "boot_result",
+  "gate_issue",
+  "proxy_ready",
+  "web_search",
+  "share_done",
+  "ad_gate_intro",
+  "ad_gate_pass",
+  "pro_activate",
+  "app_load_retry",
+  "app_load_fail",
+  "error",
 ];
 
 /** Actions whose appId is a registry app id and is sent as `app_id`. */
@@ -153,6 +177,8 @@ const COALESCE_WINDOW_MS: Record<string, number> = {
   file_action: 5_000,
   spotlight_search: 5_000,
   settings_change: 5_000,
+  error: 5_000,
+  web_search: 3_000,
 };
 
 // Dwell mirror thresholds (accumulated active time since the last GA send).
@@ -389,6 +415,182 @@ function currentTheme(): string {
   return "win10";
 }
 
+/* ------------------------------ context (2026-12-30) ------------------------------ */
+
+/**
+ * Anonymous device/environment context sent both as GA4 event params
+ * (device_class, screen_class, browser_class, os_class, lang,
+ * pro_state, browse_pass) and as the /activity batch context fields.
+ * Coarse classes only — never a raw UA string, screen pixel pair or id.
+ */
+export interface GaContext {
+  lang: string;
+  dev: string;
+  scr: string;
+  br: string;
+  os: string;
+  ent: string;
+  bp: number;
+}
+
+function uaText(): string {
+  try {
+    return typeof navigator !== "undefined" && navigator ? navigator.userAgent || "" : "";
+  } catch {
+    return "";
+  }
+}
+
+function deviceClassOf(ua: string): string {
+  if (/iPad|Tablet/i.test(ua)) return "tablet";
+  if (/Mobi|Android|iPhone/i.test(ua)) return "mobile";
+  return "desktop";
+}
+
+function browserClassOf(ua: string): string {
+  if (/Edg\//.test(ua)) return "Edge";
+  if (/OPR\/|Opera/.test(ua)) return "Opera";
+  if (/Firefox\//.test(ua)) return "Firefox";
+  if (/CriOS|Chrome\//.test(ua)) return "Chrome";
+  if (/Safari\//.test(ua)) return "Safari";
+  return "other";
+}
+
+function osClassOf(ua: string): string {
+  if (/CrOS/.test(ua)) return "ChromeOS";
+  if (/Windows/.test(ua)) return "Windows";
+  if (/Android/.test(ua)) return "Android";
+  if (/iPhone|iPad|iPod/.test(ua)) return "iOS";
+  if (/Mac OS X|Macintosh/.test(ua)) return "macOS";
+  if (/Linux/.test(ua)) return "Linux";
+  return "other";
+}
+
+function screenClassOf(): string {
+  try {
+    const s = typeof screen !== "undefined" ? screen : undefined;
+    let w = s ? Math.max(Number(s.width) || 0, Number(s.height) || 0) : 0;
+    if (!w && typeof window !== "undefined") {
+      w = Math.max(Number(window.innerWidth) || 0, Number(window.innerHeight) || 0);
+    }
+    if (!w) return "";
+    if (w < 768) return "small";
+    if (w < 1280) return "medium";
+    if (w < 1920) return "large";
+    return "xlarge";
+  } catch {
+    return "";
+  }
+}
+
+function langTagOf(): string {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const m = localStorage.getItem("webos.sys.lang.v1");
+      if (typeof m === "string" && /^[a-z]{2}(-[A-Za-z]{2})?$/.test(m)) return m.toLowerCase();
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    const dl = typeof document !== "undefined" && document.documentElement ? document.documentElement.lang : "";
+    if (typeof dl === "string" && /^[a-z]{2}/i.test(dl)) return dl.slice(0, 2).toLowerCase();
+  } catch {
+    /* ignore */
+  }
+  try {
+    const nl = typeof navigator !== "undefined" && navigator ? navigator.language : "";
+    if (typeof nl === "string" && /^[a-z]{2}/i.test(nl)) return nl.slice(0, 2).toLowerCase();
+  } catch {
+    /* ignore */
+  }
+  return "unknown";
+}
+
+/** exp (epoch ms) inside a signed v1.<payload>.<sig> token, or null. */
+function tokenExpMs(raw: string | null): number | null {
+  if (!raw) return null;
+  const parts = raw.split(".");
+  if (parts.length < 3 || parts[0] !== "v1") return null;
+  try {
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+    const json = atob(b64 + pad);
+    const p = JSON.parse(json) as { exp?: unknown };
+    if (p && typeof p.exp === "number" && Number.isFinite(p.exp)) {
+      return p.exp < 1e12 ? p.exp * 1000 : p.exp;
+    }
+  } catch {
+    /* unparseable: treat as unknown expiry */
+  }
+  return null;
+}
+
+/** Highest live device entitlement: pro | adgate | free. */
+function entitlementState(): string {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const rx = localStorage.getItem("webos.sys.rx.v1");
+      if (typeof rx === "string" && rx.length > 0) {
+        const exp = tokenExpMs(rx);
+        if (exp === null || exp > Date.now()) return "pro";
+      }
+      const ag = localStorage.getItem("webos.sys.rx.adgate.v1");
+      if (typeof ag === "string" && ag.length > 0) {
+        const exp = tokenExpMs(ag);
+        if (exp === null || exp > Date.now()) return "adgate";
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return "free";
+}
+
+function browsePassFlag(): number {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const raw = localStorage.getItem("webos.sys.browsePass.v1");
+      if (raw) {
+        const p = JSON.parse(raw) as { exp?: unknown };
+        if (p && typeof p.exp === "number" && p.exp > Date.now()) return 1;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return 0;
+}
+
+let ctxCache: { at: number; ctx: GaContext } | null = null;
+
+/** Current anonymous context snapshot (UA-derived classes cached 15 s). */
+export function gaContextSnapshot(): GaContext {
+  const now = Date.now();
+  if (ctxCache && now - ctxCache.at < 15_000) {
+    const c = ctxCache.ctx;
+    return { ...c, ent: entitlementState(), bp: browsePassFlag() };
+  }
+  const ua = uaText();
+  const ctx: GaContext = {
+    lang: langTagOf(),
+    dev: deviceClassOf(ua),
+    scr: screenClassOf(),
+    br: browserClassOf(ua),
+    os: osClassOf(ua),
+    ent: entitlementState(),
+    bp: browsePassFlag(),
+  };
+  ctxCache = { at: now, ctx };
+  return { ...ctx };
+}
+
+/** Entry referrer classification (same table as ref_flavour / ref_domain). */
+export function gaReferrerInfo(): { flavour: string; domain?: string } {
+  const r = resolveRefInfo();
+  return { flavour: r.flavour, ...(r.domain ? { domain: r.domain } : {}) };
+}
+
 /* ------------------------------ state ------------------------------ */
 
 let eventsSent = 0;
@@ -416,12 +618,20 @@ const lastSentAt = new Map<string, number>();
 
 function commonParams(): GaParams {
   const ref = resolveRefInfo();
+  const ctx = gaContextSnapshot();
   const p: GaParams = {
     webos_flavour: currentFlavour(),
     theme: currentTheme(),
     ref_flavour: ref.flavour,
+    lang: ctx.lang,
+    device_class: ctx.dev,
+    browser_class: ctx.br,
+    os_class: ctx.os,
+    pro_state: ctx.ent,
   };
   if (ref.domain) p.ref_domain = ref.domain;
+  if (ctx.scr) p.screen_class = ctx.scr;
+  if (ctx.bp) p.browse_pass = 1;
   const prev = getPrevSite();
   if (prev) p.prev_site = prev;
   return p;
@@ -467,10 +677,23 @@ function actionParams(type: GaActivityType, appId?: string, host?: string): GaPa
       p.kind = appId;
       return p;
     case "share_click":
+    case "share_done":
       p.channel = appId;
       return p;
     case "ad_gate_open":
       p.tier_id = appId;
+      return p;
+    case "boot_result":
+    case "gate_issue":
+    case "proxy_ready":
+    case "web_search":
+    case "ad_gate_intro":
+    case "ad_gate_pass":
+    case "pro_activate":
+    case "app_load_retry":
+    case "app_load_fail":
+    case "error":
+      p.kind = appId;
       return p;
     case "oobe_step":
     case "tour_step":

@@ -539,13 +539,49 @@ function broadcastTransport(msg: Record<string, unknown>): void {
 
 let refreshListenerInstalled = false;
 
+/* 2026-12-30 analytics gaps: relay leg counters. relay-core posts
+ * { type: "webos-relay", ok, via } on the "bare-mux" channel for every
+ * relayed request leg; the host aggregates the counts and posts
+ * { type: "relay-stats", legs, fails } to the shell every 15 s.
+ * Numbers only — the host name in the event is never forwarded. */
+const relayStatBuf: { legs: Record<string, number>; fails: number; timer: number } = {
+  legs: {},
+  fails: 0,
+  timer: 0,
+};
+
+function noteRelayEvent(d: { ok?: boolean; via?: string }): void {
+  if (d.ok === true) {
+    const raw = String(d.via ?? "other");
+    const key =
+      raw === "browse-hedge" ? "hedge" : raw === "wisp" || raw === "browse" || raw === "fetch" ? raw : "other";
+    relayStatBuf.legs[key] = (relayStatBuf.legs[key] ?? 0) + 1;
+  } else {
+    relayStatBuf.fails += 1;
+  }
+  if (relayStatBuf.timer) return;
+  relayStatBuf.timer = window.setTimeout(() => {
+    relayStatBuf.timer = 0;
+    const legs = relayStatBuf.legs;
+    const fails = relayStatBuf.fails;
+    if (Object.keys(legs).length === 0 && fails === 0) return;
+    relayStatBuf.legs = {};
+    relayStatBuf.fails = 0;
+    post({ type: "relay-stats", legs, fails });
+  }, 15000);
+}
+
 function installTransportRefreshListener(): void {
   if (refreshListenerInstalled || typeof BroadcastChannel === "undefined") return;
   refreshListenerInstalled = true;
   const channel = new BroadcastChannel("bare-mux");
   let reapplying = false;
   channel.onmessage = (event) => {
-    const data = event.data as { type?: string } | null;
+    const data = event.data as { type?: string; ok?: boolean; via?: string } | null;
+    if (data?.type === "webos-relay") {
+      noteRelayEvent(data);
+      return;
+    }
     if (data?.type !== "refreshPort" || reapplying) return;
     reapplying = true;
     applyTransport(currentEngine)

@@ -319,7 +319,7 @@ export function wrapWithRelay(InnerClient) {
       for (const leg of legs) {
         if (leg === "wisp") {
           try {
-            return await this.client.request(
+            const res = await this.client.request(
               remote,
               method,
               // A null body stays null (GET/HEAD): the buffered form
@@ -329,6 +329,10 @@ export function wrapWithRelay(InnerClient) {
               headers,
               signal,
             );
+            // 2026-12-30 analytics gaps: report the wisp leg success too so
+            // relay leg counts can tell wisp from browse/fetch fallbacks.
+            reportRelay({ host, ok: true, status: res && res.status, via: "wisp" });
+            return res;
           } catch (err) {
             lastError = err;
           }
@@ -386,11 +390,13 @@ export function wrapWithRelay(InnerClient) {
       const hedgeTimer = setTimeout(startBrowse, HEDGE_DELAY_MS);
       const wispP = (async () => {
         try {
-          return await this.client.request(
+          const res = await this.client.request(
             remote, method,
             bytes !== null && body != null ? bytesToArrayBuffer(bytes) : body,
             headers, wispCtl.signal,
           );
+          reportRelay({ host, ok: true, status: res && res.status, via: "wisp" });
+          return res;
         } catch (err) {
           startBrowse(); // fast failure: don't wait out the hedge delay
           throw err;

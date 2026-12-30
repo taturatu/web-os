@@ -10,7 +10,7 @@ import { LucideGlyph, NamedIcon } from "./AppIcon";
 import QrView from "./QrView";
 import { getSettings, shellThemeOf } from "../lib/settings";
 import { issueInviteLink, markShareIssued } from "../lib/shareRewards";
-import { trackShareClick } from "../lib/activityAnalytics";
+import { trackShareClick, trackShareDone } from "../lib/activityAnalytics";
 import "../lib/i18n/wave8";
 
 /**
@@ -78,6 +78,7 @@ export default function ShareSheet({
       // the share reward (limited wallpapers, lib/shareRewards).
       markShareIssued();
       trackShareClick("share_sheet");
+      trackShareDone("share_sheet");
       onClose();
     } catch (e) {
       // A dismissed native share sheet is a cancel, not an error.
@@ -170,6 +171,7 @@ export default function ShareSheet({
               try {
                 await navigator.clipboard.writeText(link);
                 setInviteCopied(true);
+                trackShareDone("invite_link");
                 window.setTimeout(() => setInviteCopied(false), 1800);
               } catch {
                 /* clipboard unavailable: the link field stays selectable */

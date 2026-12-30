@@ -62,7 +62,7 @@ export default function LazyRetryApp({
   useEffect(() => {
     let alive = true;
     setFailed(false);
-    loadPackComponent(load, exportName)
+    loadPackComponent(load, exportName, label)
       .then((c) => {
         if (alive) setComp(() => c as ComponentType<Record<string, unknown>>);
       })

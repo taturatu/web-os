@@ -85,6 +85,17 @@ const ACTION_LABELS: Record<string, string> = {
   tour_step: "ツアー進行",
   tour_complete: "ツアー完了",
   entry_gate: "入口ゲート",
+  boot_result: "起動結果",
+  gate_issue: "ゲート発行",
+  proxy_ready: "プロキシ準備完了",
+  web_search: "ブラウザ検索",
+  share_done: "共有完了",
+  ad_gate_intro: "広告ゲート案内",
+  ad_gate_pass: "広告ゲート通過",
+  pro_activate: "Pro有効化",
+  app_load_retry: "アプリ再読込成功",
+  app_load_fail: "アプリ読込失敗",
+  error: "エラー（分類別）",
 };
 
 const ACTION_ORDER: ActivityType[] = [
@@ -113,6 +124,17 @@ const ACTION_ORDER: ActivityType[] = [
   "tour_step",
   "tour_complete",
   "entry_gate",
+  "boot_result",
+  "gate_issue",
+  "proxy_ready",
+  "web_search",
+  "share_done",
+  "ad_gate_intro",
+  "ad_gate_pass",
+  "pro_activate",
+  "app_load_retry",
+  "app_load_fail",
+  "error",
 ];
 
 const OOBE_STEPS = [
@@ -593,6 +615,276 @@ function ThemeSection({ data }: { data: ThemeData }) {
   );
 }
 
+/* ------------------- 2026-12-30: context / environment ------------------- */
+
+interface ContextData {
+  langs: Record<string, number>;
+  devices: Record<string, number>;
+  screens: Record<string, number>;
+  browsers: Record<string, number>;
+  oses: Record<string, number>;
+  refs: Record<string, number>;
+  proStates: Record<string, number>;
+  browsePassSessions: number;
+}
+
+const DEVICE_LABELS: Record<string, string> = { desktop: "パソコン", mobile: "スマホ", tablet: "タブレット" };
+const SCREEN_LABELS: Record<string, string> = {
+  small: "小（〜767px）",
+  medium: "中（768〜1279px）",
+  large: "大（1280〜1919px）",
+  xlarge: "特大（1920px〜）",
+};
+const PRO_LABELS: Record<string, string> = { pro: "Pro 有効", adgate: "広告ゲート通過のみ", free: "無料" };
+const BOOT_STAGE_LABELS: Record<string, string> = {
+  core: "core（描画）",
+  settings: "settings（設定復元）",
+  session: "session（ユーザー）",
+  apps: "apps（アプリ・マニフェスト）",
+  storage: "storage（ストレージ確認）",
+  cache: "cache（オフラインキャッシュ）",
+  network: "network（マニフェスト通信）",
+  desktop: "desktop（デスクトップ）",
+};
+const PROXY_EP_LABELS: Record<string, string> = {
+  primary: "本線（self-hosted）",
+  fallback: "予備（Cloudflare）",
+  same: "単一経路",
+  none: "両方不通",
+};
+const PROXY_LEG_LABELS: Record<string, string> = {
+  wisp: "Wisp 経由",
+  browse: "/browse 経由",
+  fetch: "/fetch 経由",
+  hedge: "hedge（並走）勝利",
+  other: "その他",
+};
+const ERROR_LABELS: Record<string, string> = {
+  runtime: "実行時エラー",
+  unhandledrejection: "未処理の Promise 拒否",
+  react: "React 描画クラッシュ",
+  resource: "スクリプト読込失敗",
+  chunk_load: "チャンク読込失敗",
+  proxy_ws: "プロキシ WS エラー",
+  gate: "ゲートエラー",
+  network: "ネットワークエラー",
+  storage: "ストレージエラー",
+  other: "その他",
+};
+
+function DimBlock({
+  title,
+  rec,
+  labelFn,
+}: {
+  title: string;
+  rec: Record<string, number> | undefined;
+  labelFn?: (k: string) => string;
+}) {
+  const entries = sortedEntries(rec ?? {}).slice(0, 8);
+  return (
+    <div>
+      <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{title}</h4>
+      {entries.length === 0 ? (
+        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{t("記録なし")}</p>
+      ) : (
+        <BarRows rows={entries.map(([k, v]) => ({ label: labelFn ? labelFn(k) : k, value: v, sub: t("セッション") }))} />
+      )}
+    </div>
+  );
+}
+
+function ContextSection({ data }: { data: ContextData }) {
+  const total = sortedEntries(data.proStates).reduce((s, [, v]) => s + v, 0);
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">
+        {t("利用環境・言語・画面サイズ・入口・Pro状態（セッション数）")}
+        {data.browsePassSessions > 0 && (
+          <span className="ml-2 font-normal text-slate-500 dark:text-slate-400">
+            {t("閲覧パス有効")} {fmtNum(data.browsePassSessions)} {t("セッション")}
+          </span>
+        )}
+      </h3>
+      {total === 0 && sortedEntries(data.langs).length === 0 ? (
+        <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("まだ記録がありません。")}</p>
+      ) : (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <DimBlock title={t("言語")} rec={data.langs} />
+          <DimBlock title={t("端末種別")} rec={data.devices} labelFn={(k) => DEVICE_LABELS[k] ?? k} />
+          <DimBlock title={t("画面サイズ")} rec={data.screens} labelFn={(k) => SCREEN_LABELS[k] ?? k} />
+          <DimBlock title={t("ブラウザ")} rec={data.browsers} />
+          <DimBlock title={t("OS")} rec={data.oses} />
+          <DimBlock title={t("入口（参照元）")} rec={data.refs} />
+          <DimBlock title={t("Pro状態")} rec={data.proStates} labelFn={(k) => PRO_LABELS[k] ?? k} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BootSection({ data }: { data: ActivityStats["boot"] }) {
+  const deferred = sortedEntries(data.deferred);
+  const total = data.sessions;
+  const rate = total > 0 ? Math.round((data.ok / total) * 100) : 0;
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">
+        {t("起動の成功率・失敗段階（ステップが間に合わず保留になったセッション）")}
+      </h3>
+      {total === 0 ? (
+        <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("まだ起動の記録がありません。")}</p>
+      ) : (
+        <>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Kpi icon="rocket" label={t("起動成功")} value={`${fmtNum(data.ok)}${t("セッション")}`} sub={`${t("成功率")} ${rate}%`} />
+            <Kpi icon="triangle-alert" label={t("一部失敗（保留あり）")} value={`${fmtNum(data.fail)}${t("セッション")}`} />
+            <Kpi icon="timer" label={t("平均起動時間")} value={fmtShortDuration(data.avgMs)} />
+            <Kpi icon="list" label={t("最初の失敗段階")} value={deferred[0] ? (BOOT_STAGE_LABELS[deferred[0][0]] ?? deferred[0][0]) : "—"} />
+          </div>
+          {deferred.length > 0 && (
+            <div className="mt-3">
+              <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("保留・タイムアウトした段階")}</h4>
+              <BarRows
+                rows={deferred.map(([k, v]) => ({ label: BOOT_STAGE_LABELS[k] ?? k, value: v, sub: t("セッション") }))}
+              />
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ProxySection({ data }: { data: ActivityStats["proxy"] }) {
+  const initTotal = data.initOk + data.initFail;
+  const hostTotal = data.hostOk + data.hostFail;
+  const legs = sortedEntries(data.legs);
+  const isEmpty =
+    initTotal === 0 &&
+    hostTotal === 0 &&
+    sortedEntries(data.endpoints).length === 0 &&
+    sortedEntries(data.engines).length === 0 &&
+    legs.length === 0;
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">
+        {t("プロキシ経路（どれで繋がったか・フォールバック・初期化時間）")}
+      </h3>
+      {isEmpty ? (
+        <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("まだプロキシの記録がありません。")}</p>
+      ) : (
+        <>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Kpi icon="wifi" label={t("シェル初期化 成功/失敗")} value={`${fmtNum(data.initOk)} / ${fmtNum(data.initFail)}`} sub={`${t("平均")} ${fmtShortDuration(data.avgInitMs)}`} />
+            <Kpi icon="monitor" label={t("ブラウザ側ホスト 成功/失敗")} value={`${fmtNum(data.hostOk)} / ${fmtNum(data.hostFail)}`} sub={`${t("平均")} ${fmtShortDuration(data.avgHostMs)}`} />
+            <Kpi icon="repeat" label={t("再プローブ・再接続")} value={fmtNum(data.reselect)} sub={t("回")} />
+            <Kpi icon="triangle-alert" label={t("経路の失敗")} value={fmtNum(data.fails)} sub={t("回")} />
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <DimBlock title={t("選ばれた経路（Wisp）")} rec={data.endpoints} labelFn={(k) => PROXY_EP_LABELS[k] ?? k} />
+            <DimBlock title={t("転送エンジン")} rec={data.engines} />
+            <DimBlock title={t("経路モード")} rec={data.modes} />
+            <DimBlock title={t("実際の転送経路（回数）")} rec={data.legs} labelFn={(k) => PROXY_LEG_LABELS[k] ?? k} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function GateSection({ data }: { data: ActivityStats["gate"] }) {
+  const failStages = sortedEntries(data.failStages);
+  const isEmpty = data.ok === 0 && data.fail === 0 && data.retry === 0 && data.sessions === 0;
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">
+        {t("ゲート発行（PoW挑戦・トークン発行の成否と所要時間）")}
+      </h3>
+      {isEmpty ? (
+        <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("まだゲートの記録がありません。")}</p>
+      ) : (
+        <>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Kpi icon="key" label={t("発行成功 / 失敗")} value={`${fmtNum(data.ok)} / ${fmtNum(data.fail)}`} />
+            <Kpi icon="timer" label={t("平均所要時間")} value={fmtShortDuration(data.avgMs)} />
+            <Kpi icon="refresh-cw" label={t("401 再発行")} value={fmtNum(data.retry)} sub={t("回")} />
+            <Kpi icon="users" label={t("対象セッション")} value={fmtNum(data.sessions)} sub={`${t("成功")} ${fmtNum(data.okSessions)} / ${t("失敗")} ${fmtNum(data.failSessions)}`} />
+          </div>
+          {failStages.length > 0 && (
+            <div className="mt-3">
+              <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("失敗した段階")}</h4>
+              <BarRows rows={failStages.map(([k, v]) => ({ label: k, value: v, sub: t("回") }))} />
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function ErrorSection({ errors }: { errors: Record<string, number> }) {
+  const entries = sortedEntries(errors);
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">{t("エラー分類（自動送信されたエラーの分類別件数）")}</h3>
+      {entries.length === 0 ? (
+        <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("まだエラーの記録がありません。")}</p>
+      ) : (
+        <BarRows rows={entries.map(([k, v]) => ({ label: ERROR_LABELS[k] ?? k, value: v, sub: t("件") }))} />
+      )}
+    </div>
+  );
+}
+
+function FunnelSection({ funnels }: { funnels: ActivityStats["funnels"] }) {
+  const ad = funnels.adGate;
+  const sh = funnels.share;
+  const se = funnels.search;
+  const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 100)}%` : "—");
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">
+        {t("共有・広告ゲート→Pro・検索のファネル")}
+      </h3>
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <div>
+          <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("広告ゲート → Pro")}</h4>
+          <BarRows
+            rows={[
+              { label: t("案内モーダル表示"), value: ad.intro, sub: t("回") },
+              { label: t("ロッカーを開く"), value: ad.open, sub: `${t("回")} · ${pct(ad.open, ad.intro)}` },
+              { label: t("通過（?rxpass= 受理）"), value: ad.pass, sub: `${t("回")} · ${pct(ad.pass, ad.open)}` },
+              { label: t("Pro 有効化（claim）"), value: ad.claim, sub: `${t("回")} · ${pct(ad.claim, ad.pass)}` },
+            ]}
+          />
+          {ad.invalid > 0 && (
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              {t("無効な通過トークン")}: {fmtNum(ad.invalid)} {t("回")}
+            </p>
+          )}
+        </div>
+        <div>
+          <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("共有")}</h4>
+          <BarRows
+            rows={[
+              { label: t("共有ボタン押下"), value: sh.click, sub: t("回") },
+              { label: t("共有完了"), value: sh.done, sub: `${t("回")} · ${pct(sh.done, sh.click)}` },
+            ]}
+          />
+          <h4 className="mt-3 text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("検索")}</h4>
+          <BarRows
+            rows={[
+              { label: t("Spotlight（アプリ・機能検索）"), value: se.spotlight, sub: t("回") },
+              { label: t("ブラウザ Web 検索"), value: se.web, sub: t("回") },
+            ]}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ------------------------------- local ------------------------------- */
 
 function LocalFallback({ local }: { local: LocalActivitySummary }) {
@@ -716,6 +1008,12 @@ function Dashboard({ stats }: { stats: ActivityStats }) {
       <ReturnSection data={stats} />
       <AppDwellSection data={stats} />
       <ThemeSection data={{ themes: stats.themes, themeChange: stats.byApp?.theme_change }} />
+      <ContextSection data={stats} />
+      <BootSection data={stats.boot} />
+      <ProxySection data={stats.proxy} />
+      <GateSection data={stats.gate} />
+      <FunnelSection funnels={stats.funnels} />
+      <ErrorSection errors={stats.errors} />
 
       <div className={`${CARD} p-4`}>
         <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">{t("滞在時間の分布（アクティブ時間・セッション単位）")}</h3>

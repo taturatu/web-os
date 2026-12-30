@@ -23,6 +23,7 @@ import {
 } from "../lib/proxy";
 import { IS_INSTABOX_FLAVOR } from "../lib/flavor";
 import { ensureGate } from "../lib/proxyGate";
+import { trackProxyHostResult, trackProxyLeg } from "../lib/activityAnalytics";
 
 /**
  * ProxyFrame — the shell-side half of the origin-isolated proxy
@@ -193,6 +194,15 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
   /** One silent host reload per error episode (see the state
    *  handler). */
   const errorRetriedRef = useRef(false);
+  /** 2026-12-30 analytics gaps: proxy-host start time / once-per-episode flag. */
+  const hostStartRef = useRef(0);
+  const hostReportedRef = useRef(false);
+  const reportHostOutcome = (ok: boolean) => {
+    if (hostReportedRef.current) return;
+    hostReportedRef.current = true;
+    const start = hostStartRef.current || Date.now();
+    trackProxyHostResult(ok, Math.max(0, Date.now() - start));
+  };
 
   const post = (msg: HostMessage) => {
     const win = iframeRef.current?.contentWindow;
@@ -282,6 +292,8 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
   useEffect(() => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
+    hostStartRef.current = Date.now();
+    hostReportedRef.current = false;
     const detach = attachHostChannel(win, nonceRef.current, (msg) => {
       const p = propsRef.current;
       switch (msg.type) {
@@ -301,6 +313,10 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
             initSentRef.current = false;
             phaseRef.current = "starting";
             p.onState?.("starting");
+            reportHostOutcome(false);
+            // Next attempt gets its own timing window.
+            hostStartRef.current = Date.now();
+            hostReportedRef.current = false;
             const frame = iframeRef.current;
             if (frame) frame.src = PROXY_HOST_URL;
             break;
@@ -308,6 +324,7 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
           phaseRef.current = phase;
           p.onState?.(phase, typeof msg.error === "string" ? msg.error : undefined);
           if (phase === "ready") {
+            reportHostOutcome(true);
             errorRetriedRef.current = false;
             const waiters = readyWaitersRef.current;
             readyWaitersRef.current = [];
@@ -374,6 +391,22 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
             );
           }
           break;
+        case "relay-stats": {
+          // 2026-12-30 analytics gaps: aggregated relay leg counts from the
+          // proxy host (wisp / browse / fetch / hedge / fails). Numbers only.
+          const legs = msg.legs;
+          if (legs && typeof legs === "object") {
+            for (const [k, v] of Object.entries(legs as Record<string, unknown>)) {
+              if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+                trackProxyLeg(k, true, v);
+              }
+            }
+          }
+          if (typeof msg.fails === "number" && Number.isFinite(msg.fails) && msg.fails > 0) {
+            trackProxyLeg("other", false, msg.fails);
+          }
+          break;
+        }
         case "engine":
           if (msg.engine === "epoxy" || msg.engine === "libcurl") {
             const ep = msg.endpoint as ProxyEndpointInfo | undefined;

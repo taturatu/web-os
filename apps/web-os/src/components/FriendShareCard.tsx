@@ -4,7 +4,7 @@ import QrView from "./QrView";
 import { t } from "../lib/i18n";
 import { getSettings, shellThemeOf } from "../lib/settings";
 import { issueInviteLink } from "../lib/shareRewards";
-import { trackShareClick } from "../lib/activityAnalytics";
+import { trackShareClick, trackShareDone } from "../lib/activityAnalytics";
 import "../lib/i18n/quickDock";
 
 /**
@@ -69,6 +69,7 @@ export default function FriendShareCard({
       }
       setCopied(true);
       trackShareClick("friend_copy");
+      trackShareDone("friend_copy");
       window.setTimeout(() => setCopied(false), 2000);
       onDone?.();
     } finally {
@@ -88,6 +89,7 @@ export default function FriendShareCard({
           : `https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(url)}`;
       trackShareClick(kind === "line" ? "friend_line" : "friend_x");
       window.open(target, "_blank", "noopener,noreferrer");
+      trackShareDone(kind === "line" ? "friend_line" : "friend_x");
       onDone?.();
     } finally {
       setBusy(null);
@@ -101,6 +103,7 @@ export default function FriendShareCard({
       const url = ensureLink();
       await navigator.share({ title: "Web OS", text: shareText, url });
       trackShareClick("friend_native");
+      trackShareDone("friend_native");
       onDone?.();
     } catch {
       /* dismissed / unsupported: nothing to report */

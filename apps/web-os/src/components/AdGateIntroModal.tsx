@@ -4,7 +4,7 @@ import { LucideGlyph } from "./AppIcon";
 import { t } from "../lib/i18n";
 import type { AdGateTier } from "../lib/rx";
 import { noteAdGateTier } from "../lib/supporterRewards";
-import { trackAdGateOpen } from "../lib/activityAnalytics";
+import { trackAdGateIntro, trackAdGateOpen } from "../lib/activityAnalytics";
 import { AdGateSteps } from "./AdGateSteps";
 
 /**
@@ -71,6 +71,8 @@ export function AdGateIntroModal({
   useEffect(() => {
     prevFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Ad-gate funnel (2026-12-30 analytics gaps): intro shown.
+    trackAdGateIntro("show");
     return () => {
       prevFocusRef.current?.focus();
       prevFocusRef.current = null;
@@ -100,6 +102,7 @@ export function AdGateIntroModal({
 
   const proceed = () => {
     markAdGateIntroSeen();
+    trackAdGateIntro("proceed");
     openAdGate(tier);
     onClose();
   };
@@ -135,7 +138,10 @@ export function AdGateIntroModal({
               </button>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => {
+                  trackAdGateIntro("cancel");
+                  onClose();
+                }}
                 className="min-h-11 rounded-full bg-black/[0.04] px-5 py-2.5 text-base font-medium text-slate-600 transition hover:bg-black/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:bg-white/10 dark:text-slate-300 dark:hover:bg-white/15"
               >
                 {t("やめる")}

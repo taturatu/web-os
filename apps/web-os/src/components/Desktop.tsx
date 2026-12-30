@@ -256,7 +256,7 @@ function lazyPack<M extends Record<string, unknown>>(
   const load = (): Promise<ComponentType> => {
     if (cached) return Promise.resolve(cached);
     if (!inflight) {
-      inflight = loadPackComponent(loader, name)
+      inflight = loadPackComponent(loader, name, String(name))
         .then((c) => {
           cached = c;
           return c;
@@ -335,7 +335,7 @@ function lazyDefault(
   const load = (): Promise<ComponentType> => {
     if (cached) return Promise.resolve(cached);
     if (!inflight) {
-      inflight = loadPackComponent(loader, "default")
+      inflight = loadPackComponent(loader, "default", "default")
         .then((c) => {
           cached = c;
           return c;

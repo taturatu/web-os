@@ -54,6 +54,7 @@ import {
   lastChunkErrorUrl,
 } from "./chunkRecovery";
 import { fetchAppManifest } from "./manifestFetch";
+import { trackAppLoad } from "./activityAnalytics";
 
 const MAX_ATTEMPTS = 3;
 const BACKOFF_MS = [600, 1600];
@@ -130,6 +131,7 @@ function pokeServiceWorkerUpdate(): void {
 export async function retryLoad<T>(
   fn: (attempt: number) => Promise<T>,
   isValid: (value: T) => boolean,
+  label = "app",
 ): Promise<T> {
   beginManagedChunkLoad();
   let lastErr: unknown = null;
@@ -137,7 +139,11 @@ export async function retryLoad<T>(
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
         const value = await fn(attempt);
-        if (isValid(value)) return value;
+        if (isValid(value)) {
+          // 2026-12-30 analytics gaps: recovered after a retry (count only).
+          if (attempt > 1) trackAppLoad("retry", label, attempt - 1);
+          return value;
+        }
         // Resolved but unusable — the swallowed chunk-error shape
         // (module undefined / export missing). Counts as a failure.
         lastErr = new Error("load resolved with an unusable module");
@@ -160,6 +166,7 @@ export async function retryLoad<T>(
         await sleep(BACKOFF_MS[attempt - 1] ?? BACKOFF_MS[BACKOFF_MS.length - 1]);
       }
     }
+    trackAppLoad("fail", label);
     throw lastErr ?? new Error("load failed");
   } finally {
     endManagedChunkLoad();
@@ -173,12 +180,17 @@ export async function retryLoad<T>(
 export async function loadPackComponent<M extends Record<string, unknown>>(
   loader: () => Promise<M>,
   exportName: keyof M,
+  label = "app",
 ): Promise<ComponentType> {
-  const mod = await retryLoad(loader, (m) => {
-    const comp = (m as Record<string, unknown> | null | undefined)?.[
-      exportName as string
-    ];
-    return typeof comp === "function" || (typeof comp === "object" && comp !== null);
-  });
+  const mod = await retryLoad(
+    loader,
+    (m) => {
+      const comp = (m as Record<string, unknown> | null | undefined)?.[
+        exportName as string
+      ];
+      return typeof comp === "function" || (typeof comp === "object" && comp !== null);
+    },
+    label,
+  );
   return (mod as Record<string, unknown>)[exportName as string] as ComponentType;
 }

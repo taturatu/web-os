@@ -770,6 +770,9 @@ export default function Spotlight({ onClose }: { onClose: () => void }) {
         // Activity analytics: only that a search was executed + its kind (never the query text).
         if (query.trim()) trackSpotlightSearch(it.kind || "action");
         it.run();
+      } else if (query.trim()) {
+        // Search with no result (kind "none" only — still never the query text).
+        trackSpotlightSearch("none");
       }
     } else if (e.key === "Escape") {
       e.preventDefault();

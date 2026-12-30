@@ -1,6 +1,7 @@
 
 import { t } from "./i18n";
 import { ensureGate, gateConnectUrl, getGateEndpoints } from "./proxyGate";
+import { trackProxyReselect, trackProxySelection } from "./activityAnalytics";
 /**
  * Wisp endpoint resolution shared by the browser proxy and v86 networking.
  *
@@ -291,17 +292,21 @@ async function runSelection(): Promise<WispEndpoint> {
     ]);
     if (primaryOk) {
       setActive(primary);
+      trackProxySelection("primary");
       return activeEndpoint;
     }
     if (fallbackOk) {
       setActive(fallback);
+      trackProxySelection("fallback");
       return activeEndpoint;
     }
     // Both unreachable: keep the current endpoint (its error messages
     // are the meaningful ones) and let the caller's retry logic run.
+    trackProxySelection("none");
     return activeEndpoint;
   }
   setActive(primary);
+  trackProxySelection("same");
   return activeEndpoint;
 }
 
@@ -317,6 +322,7 @@ export function selectWispEndpoint(opts?: { force?: boolean }): Promise<WispEndp
     return Promise.resolve(activeEndpoint);
   }
   if (selectionInFlight) return selectionInFlight;
+  if (opts?.force) trackProxyReselect();
   selectionInFlight = runSelection()
     .catch(() => activeEndpoint)
     .finally(() => {

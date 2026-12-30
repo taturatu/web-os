@@ -6,7 +6,12 @@
  * action counts — with NO personal data.
  *
  * What is sent (POST <relay>/activity via gateFetch, batched):
- *   { v: 2, sid, flavor, theme, activeMs, wallMs,
+ *   { v: 3, sid, flavor, theme, activeMs, wallMs,
+ *     lang, dev, scr, br, os, ref, refd?, ent, bp?,   // 2026-12-30 context
+ *     boot?: { ok, stage?, stages?, ms? },           // boot outcome/stages
+ *     proxy?: { ep?, eng?, mode?, ok?, ms?, hok?, hms?, legs?, fails?, reselect? },
+ *     gate?: { ok, fail, ms, n, retry, stage? },     // gate issuance counters
+ *     errs?: { [category]: count },                  // classified errors
  *     events: [{ t: "app_open"|"url_open"|..., appId?, host?, n? }],
  *     ret?: { interval, bucket, visitCount },
  *     exit: { phase, app?, booted, bootMs, oobeStep?, entryGate? },
@@ -40,7 +45,13 @@
  * and does nothing at import time (vite.config loads the tree in Node).
  */
 import { gateFetch, relayEndpoint } from "./proxyGate";
-import { mirrorActivityToGa, mirrorDwellToGa, setGaTheme } from "./gaAnalytics";
+import {
+  gaContextSnapshot,
+  gaReferrerInfo,
+  mirrorActivityToGa,
+  mirrorDwellToGa,
+  setGaTheme,
+} from "./gaAnalytics";
 import {
   IS_CF_FLAVOR,
   IS_CHROMEOS_FLAVOR,
@@ -66,6 +77,7 @@ const TOUR_SEEN_KEY = "webos.activity.tourSeen.v1"; // sessionStorage
 const ENTRY_SEEN_KEY = "webos.activity.entrySeen.v1"; // sessionStorage
 const THEME_SEEN_KEY = "webos.activity.themeSeen.v1"; // sessionStorage (themes used this tab session)
 const THEME_KEY = "webos.activity.theme.v1"; // sessionStorage (active theme id)
+const CTX_SEEN_KEY = "webos.activity.ctxSeen.v1"; // sessionStorage (context dims already counted this tab session)
 
 const FLUSH_INTERVAL_MS = 30_000;
 const MAX_BATCH_EVENTS = 120;
@@ -99,7 +111,19 @@ export type ActivityType =
   | "oobe_complete"
   | "tour_step"
   | "tour_complete"
-  | "entry_gate";
+  | "entry_gate"
+  // 2026-12-30 analytics gaps batch
+  | "boot_result"
+  | "gate_issue"
+  | "proxy_ready"
+  | "web_search"
+  | "share_done"
+  | "ad_gate_intro"
+  | "ad_gate_pass"
+  | "pro_activate"
+  | "app_load_retry"
+  | "app_load_fail"
+  | "error";
 
 export interface ActivityEvent {
   t: ActivityType;
@@ -123,6 +147,56 @@ export interface ExitContext {
   bootMs: number;
   oobeStep?: number;
   entryGate?: "locked" | "passed";
+}
+
+/**
+ * Anonymous session context (2026-12-30): coarse device/environment
+ * classes attached to every /activity batch. No raw UA, no screen
+ * pixels, no identifiers — only fixed class labels.
+ */
+export interface ActivityContext {
+  lang?: string;
+  dev?: string;
+  scr?: string;
+  br?: string;
+  os?: string;
+  ref?: string;
+  refd?: string;
+  ent?: string;
+  bp?: number;
+}
+
+/** Boot outcome: did boot complete without a deferred/failed stage, which
+ *  stage (first) was deferred, and how long it took. */
+export interface ActivityBootBlock {
+  ok: boolean;
+  stage?: string;
+  stages?: string[];
+  ms?: number;
+}
+
+/** Proxy path/route block (wisp endpoint chosen, engine, timings, relay legs). */
+export interface ActivityProxyBlock {
+  ep?: string;
+  eng?: string;
+  mode?: string;
+  ok?: boolean;
+  ms?: number;
+  hok?: boolean;
+  hms?: number;
+  legs?: Record<string, number>;
+  fails?: number;
+  reselect?: number;
+}
+
+/** Gate issuance counters for one batch window. */
+export interface ActivityGateBlock {
+  ok: number;
+  fail: number;
+  ms: number;
+  n: number;
+  retry: number;
+  stage?: string;
 }
 
 export interface LocalActivityDay {
@@ -157,6 +231,8 @@ export interface LocalActivitySummary {
   tourFunnel: Record<string, number>;
   oobeComplete: Record<string, number>;
   entryGate: { show: number; pass: number };
+  /** Session context counts per dimension (lang/dev/scr/br/os/ref/ent). */
+  context: Record<string, Record<string, number>>;
   updatedAt: number;
 }
 
@@ -183,6 +259,7 @@ interface LocalStore {
   tourSteps: Record<string, number>;
   oobeComplete: Record<string, number>;
   entryGate: Record<string, number>;
+  context: Record<string, Record<string, number>>;
   updatedAt: number;
 }
 
@@ -210,6 +287,7 @@ function emptyLocal(): LocalStore {
     tourSteps: {},
     oobeComplete: {},
     entryGate: {},
+    context: {},
     updatedAt: 0,
   };
 }
@@ -240,6 +318,17 @@ const ACTIVITY_TYPES: ActivityType[] = [
   "tour_step",
   "tour_complete",
   "entry_gate",
+  "boot_result",
+  "gate_issue",
+  "proxy_ready",
+  "web_search",
+  "share_done",
+  "ad_gate_intro",
+  "ad_gate_pass",
+  "pro_activate",
+  "app_load_retry",
+  "app_load_fail",
+  "error",
 ];
 
 const RETURN_INTERVALS: ReturnInterval[] = ["first", "lt1h", "same_day", "1to3d", "4to7d", "8to30d", "31d_plus"];
@@ -290,6 +379,17 @@ function numRecord(p: unknown): Record<string, number> {
   return out;
 }
 
+function ctxRecord(p: unknown): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {};
+  if (p && typeof p === "object" && !Array.isArray(p)) {
+    for (const [dim, v] of Object.entries(p as Record<string, unknown>)) {
+      const rec = numRecord(v);
+      if (Object.keys(rec).length > 0) out[dim] = rec;
+    }
+  }
+  return out;
+}
+
 /* ------------------------------- state ------------------------------- */
 
 let started = false;
@@ -310,6 +410,25 @@ const lastTrackedAt = new Map<string, number>();
 
 // Active shell theme id (setActivityTheme) — reported with every batch.
 let currentTheme: string | null = null;
+
+// 2026-12-30 analytics gaps batch: pending boot outcome + proxy/gate/error
+// counters. All plain anonymous numbers/labels; sent in the next batch.
+let bootPending = false;
+let bootBlock: ActivityBootBlock | null = null;
+const proxyBlock: {
+  ep?: string;
+  eng?: string;
+  mode?: string;
+  ok?: boolean;
+  ms?: number;
+  hok?: boolean;
+  hms?: number;
+  legs: Record<string, number>;
+  fails: number;
+  reselect: number;
+} = { legs: {}, fails: 0, reselect: 0 };
+const gateBlock: ActivityGateBlock = { ok: 0, fail: 0, ms: 0, n: 0, retry: 0 };
+const errBlock: Record<string, number> = {};
 
 // Phase / exit context
 let phase = "boot_splash";
@@ -484,6 +603,7 @@ function loadLocal(): LocalStore {
       tourSteps: numRecord(p.tourSteps),
       oobeComplete: numRecord(p.oobeComplete),
       entryGate: numRecord(p.entryGate),
+      context: ctxRecord(p.context),
       updatedAt: typeof p.updatedAt === "number" ? p.updatedAt : 0,
     };
   } catch {
@@ -618,6 +738,45 @@ function localRecordTheme(theme: string): void {
   }
 }
 
+/** Session context counts (local fallback): once per dimension+value per tab session. */
+function localRecordContext(dim: string, value: string | number | undefined): void {
+  if (value === undefined || value === null || value === "") return;
+  const val = String(value);
+  if (!/^[A-Za-z0-9_.:-]{1,32}$/.test(val)) return;
+  try {
+    let seen: Record<string, string[]> = {};
+    try {
+      const raw = sessionStorage.getItem(CTX_SEEN_KEY);
+      if (raw) {
+        const p = JSON.parse(raw) as unknown;
+        if (p && typeof p === "object" && !Array.isArray(p)) {
+          for (const [k, v] of Object.entries(p as Record<string, unknown>)) {
+            if (Array.isArray(v)) seen[k] = v.filter((x): x is string => typeof x === "string");
+          }
+        }
+      }
+    } catch {
+      seen = {};
+    }
+    const arr = seen[dim] ?? [];
+    if (arr.includes(val)) return;
+    arr.push(val);
+    seen[dim] = arr.slice(-16);
+    try {
+      sessionStorage.setItem(CTX_SEEN_KEY, JSON.stringify(seen));
+    } catch {
+      /* ignore */
+    }
+    const s = loadLocal();
+    const bucket = (s.context[dim] ??= {});
+    bucket[val] = (bucket[val] ?? 0) + 1;
+    s.updatedAt = Date.now();
+    saveLocal(s);
+  } catch {
+    /* ignore */
+  }
+}
+
 function localRecordDwell(deltas: Record<string, number>): void {
   const apps = Object.keys(deltas);
   if (apps.length === 0) return;
@@ -734,6 +893,7 @@ export function activityLocalSummary(): LocalActivitySummary {
     tourFunnel: { ...s.tourSteps },
     oobeComplete: s.oobeComplete,
     entryGate: { show: s.entryGate.show ?? 0, pass: s.entryGate.pass ?? 0 },
+    context: s.context,
     updatedAt: s.updatedAt,
   };
 }
@@ -1021,6 +1181,213 @@ export function trackEntryGate(event: "show" | "pass"): void {
   }
 }
 
+/* ------------------- 2026-12-30 analytics gaps batch ------------------- */
+
+/** Boot outcome (lib/boot): completed without a deferred stage, or the
+ *  stage(s) that timed out / failed. Reported once per boot attempt. */
+export function trackBootOutcome(input: { ok: boolean; stage?: string; stages?: string[]; ms?: number }): void {
+  try {
+    const stages: string[] = [];
+    if (Array.isArray(input.stages)) {
+      for (const raw of input.stages) {
+        const id = sanitizeAppKey(raw);
+        if (id && !stages.includes(id)) stages.push(id);
+        if (stages.length >= 12) break;
+      }
+    }
+    const stage = sanitizeAppKey(input.stage ?? "") ?? stages[0] ?? null;
+    const ms =
+      typeof input.ms === "number" && Number.isFinite(input.ms) && input.ms >= 0
+        ? Math.round(Math.min(input.ms, 60 * 60 * 1000))
+        : undefined;
+    bootBlock = {
+      ok: input.ok === true,
+      ...(stage ? { stage } : {}),
+      ...(stages.length > 0 ? { stages } : {}),
+      ...(ms !== undefined ? { ms } : {}),
+    };
+    bootPending = true;
+    trackAction("boot_result", { appId: input.ok === true ? "ok" : `fail_${stage ?? "unknown"}` });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Wisp endpoint selection result: "primary" | "fallback" | "same" | "none". */
+export function trackProxySelection(endpoint: string): void {
+  try {
+    if (endpoint === "primary" || endpoint === "fallback" || endpoint === "same" || endpoint === "none") {
+      proxyBlock.ep = endpoint;
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+/** A forced re-probe / transport re-apply (refreshTransport health heal). */
+export function trackProxyReselect(): void {
+  try {
+    proxyBlock.reselect += 1;
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Transport engine + path mode actually applied. */
+export function trackProxyEngine(engine: string, mode?: string): void {
+  try {
+    if (engine === "epoxy" || engine === "libcurl") proxyBlock.eng = engine;
+    if (mode === "auto" || mode === "wisp" || mode === "relay") proxyBlock.mode = mode;
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Shell-side proxy init (lib/proxy initProxy) outcome + duration. */
+export function trackProxyInitResult(ok: boolean, ms: number): void {
+  try {
+    proxyBlock.ok = ok === true;
+    if (Number.isFinite(ms) && ms >= 0) proxyBlock.ms = Math.round(Math.min(ms, 120_000));
+    trackAction("proxy_ready", { appId: ok ? "shell_ok" : "shell_fail" });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Browsing proxy-host (ProxyFrame iframe) ready/error outcome + duration. */
+export function trackProxyHostResult(ok: boolean, ms: number): void {
+  try {
+    proxyBlock.hok = ok === true;
+    if (Number.isFinite(ms) && ms >= 0) proxyBlock.hms = Math.round(Math.min(ms, 120_000));
+    trackAction("proxy_ready", { appId: ok ? "host_ok" : "host_fail" });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Relay request leg outcome (aggregated only, never a host/URL).
+ *  via: "wisp" | "browse" | "fetch" | "browse-hedge" (→ hedge). */
+export function trackProxyLeg(via: string, ok: boolean, n = 1): void {
+  try {
+    const count = Math.max(1, Math.min(1000, Math.round(n)));
+    if (!ok) {
+      proxyBlock.fails += count;
+      return;
+    }
+    const key =
+      via === "browse-hedge" || via === "hedge"
+        ? "hedge"
+        : via === "wisp" || via === "browse" || via === "fetch"
+          ? via
+          : "other";
+    proxyBlock.legs[key] = (proxyBlock.legs[key] ?? 0) + count;
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Gate issuance outcome (proxyGate → CustomEvent "webos-gate-metric"). */
+export function trackGateIssueResult(input: { ok?: boolean; ms?: number; stage?: string; retry?: boolean }): void {
+  try {
+    if (input.retry === true) {
+      gateBlock.retry += 1;
+      return;
+    }
+    if (typeof input.ok !== "boolean") return;
+    gateBlock.n += 1;
+    if (input.ok) {
+      gateBlock.ok += 1;
+    } else {
+      gateBlock.fail += 1;
+      const st = sanitizeAppKey(input.stage ?? "other");
+      if (st) gateBlock.stage = st;
+    }
+    if (typeof input.ms === "number" && Number.isFinite(input.ms) && input.ms >= 0) {
+      gateBlock.ms += Math.min(Math.round(input.ms), 120_000);
+    }
+    trackAction("gate_issue", {
+      appId: input.ok ? "ok" : `fail_${sanitizeAppKey(input.stage ?? "other") ?? "other"}`,
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Classified error count (category key only — never a message). */
+export function trackErrorCategory(rawCategory: string, n = 1): void {
+  try {
+    const cat = sanitizeAppKey(rawCategory) ?? "other";
+    const count = Math.max(1, Math.min(100, Math.round(n)));
+    errBlock[cat] = (errBlock[cat] ?? 0) + count;
+    if (throttled(`err:${cat}`, 5000)) trackAction("error", { appId: cat });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Share completed (action succeeded), channel key only. */
+export function trackShareDone(channel = "share"): void {
+  try {
+    trackAction("share_done", { appId: sanitizeAppKey(channel) ?? "share" });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Browser web search executed (engine id only — never the query). */
+export function trackWebSearch(engineId: string): void {
+  try {
+    const id = sanitizeAppKey(engineId) ?? "other";
+    if (!throttled(`wsearch:${id}`, 1500)) return;
+    trackAction("web_search", { appId: id });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Ad-gate intro modal stages: shown / proceed (locker opened) / cancel. */
+export function trackAdGateIntro(kind: "show" | "proceed" | "cancel"): void {
+  try {
+    if (!throttled(`adgi:${kind}`, 800)) return;
+    trackAction("ad_gate_intro", { appId: kind });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Ad-gate pass landing result: accepted / invalid / already longer pass. */
+export function trackAdGatePass(kind: "pass" | "invalid" | "dup"): void {
+  try {
+    trackAction("ad_gate_pass", { appId: kind });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Pro activation: claim (ad-gate + Scratch task) | owner | localpass. */
+export function trackProActivate(kind: "claim" | "owner" | "localpass"): void {
+  try {
+    if (!throttled(`pro:${kind}`, 1000)) return;
+    trackAction("pro_activate", { appId: kind });
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Lazy app load: recovered after a retry (n = retries) or failed. */
+export function trackAppLoad(kind: "retry" | "fail", appOrLabel?: string, retries = 1): void {
+  try {
+    const id = sanitizeAppKey(appOrLabel) ?? "app";
+    if (kind === "retry") {
+      trackAction("app_load_retry", { appId: id, n: Math.max(1, Math.min(10, Math.round(retries))) });
+    } else {
+      trackAction("app_load_fail", { appId: id });
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 /* --------------------------- phase & dwell --------------------------- */
 
 /**
@@ -1185,6 +1552,11 @@ interface Batch {
   ret?: ReturnInfo;
   exit: ExitContext;
   appDwellMs?: Record<string, number>;
+  ctx?: ActivityContext;
+  boot?: ActivityBootBlock;
+  proxy?: ActivityProxyBlock;
+  gate?: ActivityGateBlock;
+  errs?: Record<string, number>;
 }
 
 function recordLocalActiveNow(now = Date.now()): void {
@@ -1217,6 +1589,161 @@ function recordLocalDwellNow(now = Date.now()): void {
   }
 }
 
+function buildContext(): ActivityContext {
+  const ctx: ActivityContext = {};
+  try {
+    const c = gaContextSnapshot();
+    if (c.lang) ctx.lang = c.lang;
+    if (c.dev) ctx.dev = c.dev;
+    if (c.scr) ctx.scr = c.scr;
+    if (c.br) ctx.br = c.br;
+    if (c.os) ctx.os = c.os;
+    if (c.ent) ctx.ent = c.ent;
+    if (c.bp) ctx.bp = c.bp;
+    const ref = gaReferrerInfo();
+    if (ref.flavour) ctx.ref = ref.flavour;
+    if (ref.flavour === "external" && ref.domain) ctx.refd = ref.domain;
+  } catch {
+    /* context is best-effort */
+  }
+  return ctx;
+}
+
+function hasProxyPending(): boolean {
+  return (
+    typeof proxyBlock.ok === "boolean" ||
+    typeof proxyBlock.ms === "number" ||
+    typeof proxyBlock.hok === "boolean" ||
+    typeof proxyBlock.hms === "number" ||
+    proxyBlock.fails > 0 ||
+    proxyBlock.reselect > 0 ||
+    Object.keys(proxyBlock.legs).length > 0
+  );
+}
+
+/** Always includes the persistent route labels (ep/eng/mode) when known; the
+ *  pending counters are cleared by takeProxyPending after the batch is fixed. */
+function buildProxyBlock(): ActivityProxyBlock | null {
+  const b: ActivityProxyBlock = {};
+  let any = false;
+  if (proxyBlock.ep) {
+    b.ep = proxyBlock.ep;
+    any = true;
+  }
+  if (proxyBlock.eng) {
+    b.eng = proxyBlock.eng;
+    any = true;
+  }
+  if (proxyBlock.mode) {
+    b.mode = proxyBlock.mode;
+    any = true;
+  }
+  if (typeof proxyBlock.ok === "boolean") {
+    b.ok = proxyBlock.ok;
+    any = true;
+  }
+  if (typeof proxyBlock.ms === "number") {
+    b.ms = proxyBlock.ms;
+    any = true;
+  }
+  if (typeof proxyBlock.hok === "boolean") {
+    b.hok = proxyBlock.hok;
+    any = true;
+  }
+  if (typeof proxyBlock.hms === "number") {
+    b.hms = proxyBlock.hms;
+    any = true;
+  }
+  if (Object.keys(proxyBlock.legs).length > 0) {
+    b.legs = { ...proxyBlock.legs };
+    any = true;
+  }
+  if (proxyBlock.fails > 0) {
+    b.fails = proxyBlock.fails;
+    any = true;
+  }
+  if (proxyBlock.reselect > 0) {
+    b.reselect = proxyBlock.reselect;
+    any = true;
+  }
+  return any ? b : null;
+}
+
+function takeProxyPending(): void {
+  proxyBlock.ok = undefined;
+  proxyBlock.ms = undefined;
+  proxyBlock.hok = undefined;
+  proxyBlock.hms = undefined;
+  proxyBlock.legs = {};
+  proxyBlock.fails = 0;
+  proxyBlock.reselect = 0;
+}
+
+function restoreProxyPending(b: ActivityProxyBlock): void {
+  if (typeof b.ok === "boolean" && typeof proxyBlock.ok !== "boolean") proxyBlock.ok = b.ok;
+  if (typeof b.ms === "number" && typeof proxyBlock.ms !== "number") proxyBlock.ms = b.ms;
+  if (typeof b.hok === "boolean" && typeof proxyBlock.hok !== "boolean") proxyBlock.hok = b.hok;
+  if (typeof b.hms === "number" && typeof proxyBlock.hms !== "number") proxyBlock.hms = b.hms;
+  if (b.legs) {
+    for (const [k, v] of Object.entries(b.legs)) proxyBlock.legs[k] = (proxyBlock.legs[k] ?? 0) + v;
+  }
+  if (typeof b.fails === "number") proxyBlock.fails += b.fails;
+  if (typeof b.reselect === "number") proxyBlock.reselect += b.reselect;
+}
+
+function hasGatePending(): boolean {
+  return gateBlock.ok > 0 || gateBlock.fail > 0 || gateBlock.retry > 0;
+}
+
+function buildGateBlock(): ActivityGateBlock | null {
+  if (!hasGatePending()) return null;
+  const out: ActivityGateBlock = {
+    ok: gateBlock.ok,
+    fail: gateBlock.fail,
+    ms: gateBlock.ms,
+    n: gateBlock.n,
+    retry: gateBlock.retry,
+  };
+  if (gateBlock.stage) out.stage = gateBlock.stage;
+  return out;
+}
+
+function takeGatePending(): void {
+  gateBlock.ok = 0;
+  gateBlock.fail = 0;
+  gateBlock.ms = 0;
+  gateBlock.n = 0;
+  gateBlock.retry = 0;
+  gateBlock.stage = undefined;
+}
+
+function restoreGatePending(b: ActivityGateBlock): void {
+  gateBlock.ok += b.ok;
+  gateBlock.fail += b.fail;
+  gateBlock.ms += b.ms;
+  gateBlock.n += b.n;
+  gateBlock.retry += b.retry;
+  if (b.stage) gateBlock.stage = b.stage;
+}
+
+function hasErrPending(): boolean {
+  return Object.keys(errBlock).length > 0;
+}
+
+function buildErrBlock(): Record<string, number> | null {
+  const keys = Object.keys(errBlock);
+  if (keys.length === 0) return null;
+  return { ...errBlock };
+}
+
+function takeErrPending(): void {
+  for (const k of Object.keys(errBlock)) delete errBlock[k];
+}
+
+function restoreErrPending(b: Record<string, number>): void {
+  for (const [k, v] of Object.entries(b)) errBlock[k] = (errBlock[k] ?? 0) + v;
+}
+
 function takeBatch(): Batch | null {
   const now = Date.now();
   syncClock(now);
@@ -1237,7 +1764,34 @@ function takeBatch(): Batch | null {
   const hasDwell = Object.keys(appDwellMs).length > 0;
 
   const includeRet = retPending && !!returnInfo;
-  if (queue.length === 0 && activeDelta <= 0 && !hasDwell && !includeRet) return null;
+  const hasBoot = bootPending && !!bootBlock;
+  const hasProxy = hasProxyPending();
+  const hasGate = hasGatePending();
+  const hasErrs = hasErrPending();
+  if (
+    queue.length === 0 &&
+    activeDelta <= 0 &&
+    !hasDwell &&
+    !includeRet &&
+    !hasBoot &&
+    !hasProxy &&
+    !hasGate &&
+    !hasErrs
+  ) {
+    return null;
+  }
+
+  const ctx = buildContext();
+  for (const [dim, val] of Object.entries(ctx as Record<string, unknown>)) {
+    localRecordContext(dim, val as string | number | undefined);
+  }
+  const bootOut = hasBoot ? bootBlock : null;
+  const proxyOut = buildProxyBlock();
+  const gateOut = buildGateBlock();
+  const errOut = buildErrBlock();
+  takeProxyPending();
+  takeGatePending();
+  takeErrPending();
 
   const events = queue.slice(0, MAX_BATCH_EVENTS);
   queue = queue.slice(events.length);
@@ -1254,6 +1808,11 @@ function takeBatch(): Batch | null {
     exit: currentExit(),
     ...(includeRet && returnInfo ? { ret: returnInfo } : {}),
     ...(hasDwell ? { appDwellMs } : {}),
+    ...(Object.keys(ctx).length > 0 ? { ctx } : {}),
+    ...(bootOut ? { boot: bootOut } : {}),
+    ...(proxyOut ? { proxy: proxyOut } : {}),
+    ...(gateOut ? { gate: gateOut } : {}),
+    ...(errOut ? { errs: errOut } : {}),
   };
   return batch;
 }
@@ -1272,23 +1831,41 @@ function requeue(batch: Batch): void {
     }
   }
   if (batch.ret) retPending = true;
+  if (batch.boot) bootPending = true;
+  if (batch.proxy) restoreProxyPending(batch.proxy);
+  if (batch.gate) restoreGatePending(batch.gate);
+  if (batch.errs) restoreErrPending(batch.errs);
 }
 
 async function sendBatch(batch: Batch, keepalive: boolean): Promise<void> {
+  const c = batch.ctx;
   const res = await gateFetch(ACTIVITY_URL, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      v: 2,
+      v: 3,
       sid: getSid(),
       flavor: flavorLabel(),
       ...(batch.theme ? { theme: batch.theme } : {}),
+      ...(c?.lang ? { lang: c.lang } : {}),
+      ...(c?.dev ? { dev: c.dev } : {}),
+      ...(c?.scr ? { scr: c.scr } : {}),
+      ...(c?.br ? { br: c.br } : {}),
+      ...(c?.os ? { os: c.os } : {}),
+      ...(c?.ref ? { ref: c.ref } : {}),
+      ...(c?.refd ? { refd: c.refd } : {}),
+      ...(c?.ent ? { ent: c.ent } : {}),
+      ...(c?.bp ? { bp: c.bp } : {}),
       activeMs: batch.activeMs,
       wallMs: batch.wallMs,
       events: batch.events,
       exit: batch.exit,
       ...(batch.ret ? { ret: batch.ret } : {}),
       ...(batch.appDwellMs ? { appDwellMs: batch.appDwellMs } : {}),
+      ...(batch.boot ? { boot: batch.boot } : {}),
+      ...(batch.proxy ? { proxy: batch.proxy } : {}),
+      ...(batch.gate ? { gate: batch.gate } : {}),
+      ...(batch.errs ? { errs: batch.errs } : {}),
     }),
     ...(keepalive ? { keepalive: true } : {}),
   });
@@ -1327,6 +1904,7 @@ function flush(keepalive = false, terminal = false): void {
             /* ignore */
           }
         }
+        if (batch.boot) bootPending = false;
       })
       .catch(() => {
         requeue(batch);
@@ -1360,6 +1938,35 @@ export function initActivityAnalytics(): void {
   loadQueue();
   initReturnVisit();
   syncClock();
+
+  // Gate issuance metrics from lib/proxyGate (that module cannot import
+  // this one: this module already imports it). Dispatched as a window
+  // CustomEvent "webos-gate-metric" with { ok, ms, stage } or { retry }.
+  try {
+    window.addEventListener("webos-gate-metric", (ev) => {
+      try {
+        const d = (ev as CustomEvent).detail as
+          | { ok?: unknown; ms?: unknown; stage?: unknown; retry?: unknown }
+          | null;
+        if (!d || typeof d !== "object") return;
+        if (d.retry === true) {
+          trackGateIssueResult({ retry: true });
+          return;
+        }
+        if (typeof d.ok === "boolean") {
+          trackGateIssueResult({
+            ok: d.ok,
+            ms: typeof d.ms === "number" ? d.ms : undefined,
+            stage: typeof d.stage === "string" ? d.stage : undefined,
+          });
+        }
+      } catch {
+        /* ignore */
+      }
+    });
+  } catch {
+    /* ignore */
+  }
 
   document.addEventListener("visibilitychange", () => {
     try {
@@ -1409,6 +2016,11 @@ export function activityTrackerState(): {
   theme: string | null;
   booted: boolean;
   bootMs: number;
+  bootPending: boolean;
+  proxy: { ep?: string; eng?: string; mode?: string; legs: Record<string, number>; fails: number; reselect: number };
+  gate: ActivityGateBlock;
+  errs: Record<string, number>;
+  ctx: ActivityContext;
 } {
   return {
     queued: queue.length,
@@ -1419,6 +2031,18 @@ export function activityTrackerState(): {
     theme: currentTheme,
     booted,
     bootMs,
+    bootPending,
+    proxy: {
+      ...(proxyBlock.ep ? { ep: proxyBlock.ep } : {}),
+      ...(proxyBlock.eng ? { eng: proxyBlock.eng } : {}),
+      ...(proxyBlock.mode ? { mode: proxyBlock.mode } : {}),
+      legs: { ...proxyBlock.legs },
+      fails: proxyBlock.fails,
+      reselect: proxyBlock.reselect,
+    },
+    gate: { ...gateBlock },
+    errs: { ...errBlock },
+    ctx: buildContext(),
   };
 }
 

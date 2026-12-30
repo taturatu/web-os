@@ -35,6 +35,23 @@ export const SEARCH_ENGINES: { id: SearchEngineId; label: string; buildUrl: (q: 
 export const ENGINE_STORAGE_KEY = "webos.searchEngine";
 export const START_PAGE_URL = "about:newtab";
 
+/** Search engine id of a search-results URL (null for any other URL).
+ *  Used only for the anonymous "web_search" analytics count (engine id
+ *  only — the query is never read or sent). */
+export function searchEngineIdOfUrl(url: string): SearchEngineId | null {
+  try {
+    const u = new URL(url);
+    const h = u.hostname.toLowerCase().replace(/^www\./, "");
+    if (h === "html.duckduckgo.com" || h === "duckduckgo.com" || h === "lite.duckduckgo.com") return "duckduckgo";
+    if (h === "search.brave.com") return "brave";
+    if (h === "bing.com") return "bing";
+    if (h === "google.com" || /^google\.[a-z.]+$/.test(h)) return "google";
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function loadSearchEngine(): SearchEngineId {
   try {
     const v = localStorage.getItem(ENGINE_STORAGE_KEY);

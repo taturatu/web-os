@@ -4,6 +4,7 @@ import { rawGetItem, rawSetItem, rawRemoveItem } from "./users";
 import { getCloudSession } from "./cloudSync";
 import { recordAdGatePass } from "./supporterRewards";
 import { grantBrowsePassFromAdGate } from "./browsePass";
+import { trackAdGatePass, trackProActivate } from "./activityAnalytics";
 
 /**
  * rx — device-local entitlement, verified on-device.
@@ -388,6 +389,8 @@ export function grantLocalPass(hours = 24): number {
   } catch {
     /* non-browser context */
   }
+  // Analytics (2026-12-30): a local Pro pass was activated by point exchange.
+  trackProActivate("localpass");
   return exp;
 }
 
@@ -427,7 +430,10 @@ async function consumeRxPassParam(): Promise<boolean> {
     return false;
   }
   const info = await verifyAdGatePassToken(pass);
-  if (!info.valid) return false;
+  if (!info.valid) {
+    trackAdGatePass("invalid");
+    return false;
+  }
   const existing = getAdGatePassToken();
   if (existing && existing !== pass) {
     const cur = await verifyAdGatePassToken(existing);
@@ -443,6 +449,7 @@ async function consumeRxPassParam(): Promise<boolean> {
       // The visitor did pass the ad gate: arm the external-site
       // browsing pass too (own storage slot; never touches Pro).
       grantBrowsePassFromAdGate();
+      trackAdGatePass("dup");
       return false;
     }
   }
@@ -454,6 +461,8 @@ async function consumeRxPassParam(): Promise<boolean> {
   // The visitor did pass the ad gate: arm the external-site browsing
   // pass too (own storage slot; never touches Pro).
   grantBrowsePassFromAdGate();
+  // Ad-gate funnel (2026-12-30 analytics gaps): pass accepted.
+  trackAdGatePass("pass");
   return true;
 }
 
@@ -929,6 +938,8 @@ export async function claimRxTasks(names: {
   if (!saved) throw new Error("token_verify_failed");
   // The ad-gate pass has served its purpose with this claim.
   clearAdGatePass();
+  // Pro funnel (2026-12-30 analytics gaps): Pro activated via claim.
+  trackProActivate("claim");
   const exp = typeof res.exp === "number" ? res.exp : (getRxState().exp ?? 0);
   return { token, exp };
 }
@@ -947,7 +958,9 @@ export async function claimRxOwner(): Promise<boolean> {
     const res = await apiPost("/rx/owner", {}, session.token);
     const token = typeof res.token === "string" ? res.token : "";
     if (!token) return false;
-    return setRxToken(token);
+    const ok = await setRxToken(token);
+    if (ok) trackProActivate("owner");
+    return ok;
   } catch {
     return false;
   }
@@ -1210,6 +1223,54 @@ export interface ActivityStats {
   entryGate: { show: number; pass: number };
   /* 2026-12-30: theme usage — distinct sessions per shell theme id */
   themes: Record<string, number>;
+  /* 2026-12-30 analytics gaps batch */
+  langs: Record<string, number>;
+  devices: Record<string, number>;
+  screens: Record<string, number>;
+  browsers: Record<string, number>;
+  oses: Record<string, number>;
+  refs: Record<string, number>;
+  proStates: Record<string, number>;
+  browsePassSessions: number;
+  boot: {
+    sessions: number;
+    ok: number;
+    fail: number;
+    avgMs: number;
+    deferred: Record<string, number>;
+  };
+  proxy: {
+    endpoints: Record<string, number>;
+    engines: Record<string, number>;
+    modes: Record<string, number>;
+    initOk: number;
+    initFail: number;
+    avgInitMs: number;
+    hostOk: number;
+    hostFail: number;
+    avgHostMs: number;
+    legs: Record<string, number>;
+    fails: number;
+    reselect: number;
+  };
+  gate: {
+    ok: number;
+    fail: number;
+    retry: number;
+    avgMs: number;
+    sessions: number;
+    okSessions: number;
+    failSessions: number;
+    failStages: Record<string, number>;
+  };
+  errors: Record<string, number>;
+  appOpenSessions: Record<string, number>;
+  funnels: {
+    adGate: { intro: number; open: number; pass: number; invalid: number; claim: number };
+    share: { click: number; done: number };
+    boot: { ok: number };
+    search: { spotlight: number; web: number };
+  };
 }
 
 /**
@@ -1268,6 +1329,16 @@ export async function fetchActivityStats(signal?: AbortSignal): Promise<Activity
   const eg = json.entryGate && typeof json.entryGate === "object"
     ? (json.entryGate as Record<string, unknown>)
     : {};
+  const obj = (v: unknown): Record<string, unknown> =>
+    v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  const bootRaw = obj(json.boot);
+  const proxyRaw = obj(json.proxy);
+  const gateRaw = obj(json.gate);
+  const funnelsRaw = obj(json.funnels);
+  const funAdGate = obj(funnelsRaw.adGate);
+  const funShare = obj(funnelsRaw.share);
+  const funBoot = obj(funnelsRaw.boot);
+  const funSearch = obj(funnelsRaw.search);
   const stats: ActivityStats = {
     sessions: num(json.sessions),
     batches: num(json.batches),
@@ -1307,6 +1378,59 @@ export async function fetchActivityStats(signal?: AbortSignal): Promise<Activity
     oobeComplete: rec(json.oobeComplete),
     entryGate: { show: num(eg.show), pass: num(eg.pass) },
     themes: rec(json.themes),
+    langs: rec(json.langs),
+    devices: rec(json.devices),
+    screens: rec(json.screens),
+    browsers: rec(json.browsers),
+    oses: rec(json.oses),
+    refs: rec(json.refs),
+    proStates: rec(json.proStates),
+    browsePassSessions: num(json.browsePassSessions),
+    boot: {
+      sessions: num(bootRaw.sessions),
+      ok: num(bootRaw.ok),
+      fail: num(bootRaw.fail),
+      avgMs: num(bootRaw.avgMs),
+      deferred: rec(bootRaw.deferred),
+    },
+    proxy: {
+      endpoints: rec(proxyRaw.endpoints),
+      engines: rec(proxyRaw.engines),
+      modes: rec(proxyRaw.modes),
+      initOk: num(proxyRaw.initOk),
+      initFail: num(proxyRaw.initFail),
+      avgInitMs: num(proxyRaw.avgInitMs),
+      hostOk: num(proxyRaw.hostOk),
+      hostFail: num(proxyRaw.hostFail),
+      avgHostMs: num(proxyRaw.avgHostMs),
+      legs: rec(proxyRaw.legs),
+      fails: num(proxyRaw.fails),
+      reselect: num(proxyRaw.reselect),
+    },
+    gate: {
+      ok: num(gateRaw.ok),
+      fail: num(gateRaw.fail),
+      retry: num(gateRaw.retry),
+      avgMs: num(gateRaw.avgMs),
+      sessions: num(gateRaw.sessions),
+      okSessions: num(gateRaw.okSessions),
+      failSessions: num(gateRaw.failSessions),
+      failStages: rec(gateRaw.failStages),
+    },
+    errors: rec(json.errors),
+    appOpenSessions: rec(json.appOpenSessions),
+    funnels: {
+      adGate: {
+        intro: num(funAdGate.intro),
+        open: num(funAdGate.open),
+        pass: num(funAdGate.pass),
+        invalid: num(funAdGate.invalid),
+        claim: num(funAdGate.claim),
+      },
+      share: { click: num(funShare.click), done: num(funShare.done) },
+      boot: { ok: num(funBoot.ok) },
+      search: { spotlight: num(funSearch.spotlight), web: num(funSearch.web) },
+    },
   };
   memoStats("activity", stats);
   return stats;

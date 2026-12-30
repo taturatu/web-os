@@ -4079,10 +4079,35 @@ const ACTIVITY_EVENT_TYPES = [
   "tour_step",
   "tour_complete",
   "entry_gate",
+  // 2026-12-30 analytics gaps batch
+  "boot_result",
+  "gate_issue",
+  "proxy_ready",
+  "web_search",
+  "share_done",
+  "ad_gate_intro",
+  "ad_gate_pass",
+  "pro_activate",
+  "app_load_retry",
+  "app_load_fail",
+  "error",
 ];
 const MAX_ACTIVITY_EVENTS = 200;
 const ACT_RETURN_INTERVALS = ["first", "lt1h", "same_day", "1to3d", "4to7d", "8to30d", "31d_plus"];
 const ACT_VISIT_BUCKETS = ["v1", "v2_3", "v4_10", "v11_30", "v31_100", "v100_plus"];
+
+/* 2026-12-30 analytics gaps batch: closed whitelists for the session
+ * context + boot/proxy/gate/error blocks (coarse class labels only). */
+const ACT_DEVICE_CLASSES = ["desktop", "mobile", "tablet"];
+const ACT_SCREEN_CLASSES = ["small", "medium", "large", "xlarge"];
+const ACT_BROWSERS = ["Chrome", "Edge", "Safari", "Firefox", "Opera", "other"];
+const ACT_OSES = ["Windows", "macOS", "Android", "iOS", "ChromeOS", "Linux", "other"];
+const ACT_PRO_STATES = ["pro", "adgate", "free"];
+const ACT_BOOT_STAGES = ["core", "settings", "session", "apps", "storage", "cache", "network", "desktop"];
+const ACT_PROXY_EP = ["primary", "fallback", "same", "none"];
+const ACT_PROXY_ENG = ["epoxy", "libcurl"];
+const ACT_PROXY_MODES = ["auto", "wisp", "relay"];
+const ACT_PROXY_LEGS = ["wisp", "browse", "fetch", "hedge", "other"];
 
 function actAppKey(v) {
   return typeof v === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(v) ? v : "";
@@ -4143,6 +4168,125 @@ function actNum(v, max) {
     : 0;
 }
 
+function actEnum(v, list) {
+  return typeof v === "string" && list.includes(v) ? v : "";
+}
+
+function actLangKey(v) {
+  return typeof v === "string" && /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/.test(v) ? v : "";
+}
+
+function actRefKey(v) {
+  return typeof v === "string" && /^[a-z0-9-]{1,32}$/.test(v) ? v : "";
+}
+
+function actRefHost(v) {
+  return typeof v === "string" && /^[a-z0-9](?:[a-z0-9.-]{0,118}[a-z0-9])?$/.test(v) ? v : "";
+}
+
+/** Sanitize the optional "boot" block (boot outcome + deferred stages). */
+export function actSanitizeBoot(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out = { ok: raw.ok === true };
+  const stages = [];
+  if (Array.isArray(raw.stages)) {
+    for (const s of raw.stages.slice(0, 12)) {
+      const v = actEnum(s, ACT_BOOT_STAGES);
+      if (v && !stages.includes(v)) stages.push(v);
+    }
+  }
+  const stage = actEnum(raw.stage, ACT_BOOT_STAGES) || stages[0] || "";
+  if (stage) out.stage = stage;
+  if (stages.length) out.stages = stages;
+  if (typeof raw.ms === "number" && Number.isFinite(raw.ms) && raw.ms >= 0) out.ms = actNum(raw.ms, 3600000);
+  return out;
+}
+
+/** Sanitize the optional "proxy" block (route labels, timings, leg counts). */
+export function actSanitizeProxy(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out = {};
+  const ep = actEnum(raw.ep, ACT_PROXY_EP);
+  if (ep) out.ep = ep;
+  const eng = actEnum(raw.eng, ACT_PROXY_ENG);
+  if (eng) out.eng = eng;
+  const mode = actEnum(raw.mode, ACT_PROXY_MODES);
+  if (mode) out.mode = mode;
+  if (typeof raw.ok === "boolean") out.ok = raw.ok;
+  if (typeof raw.ms === "number" && Number.isFinite(raw.ms)) out.ms = actNum(raw.ms, 120000);
+  if (typeof raw.hok === "boolean") out.hok = raw.hok;
+  if (typeof raw.hms === "number" && Number.isFinite(raw.hms)) out.hms = actNum(raw.hms, 120000);
+  if (raw.legs && typeof raw.legs === "object" && !Array.isArray(raw.legs)) {
+    const legs = {};
+    for (const k of ACT_PROXY_LEGS) {
+      const v = actNum(raw.legs[k], 100000);
+      if (v > 0) legs[k] = v;
+    }
+    if (Object.keys(legs).length) out.legs = legs;
+  }
+  if (typeof raw.fails === "number") out.fails = actNum(raw.fails, 100000);
+  if (typeof raw.reselect === "number") out.reselect = actNum(raw.reselect, 10000);
+  return Object.keys(out).length ? out : null;
+}
+
+/** Sanitize the optional "gate" block (gate issuance counters). */
+export function actSanitizeGate(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out = {
+    ok: actNum(raw.ok, 10000),
+    fail: actNum(raw.fail, 10000),
+    ms: actNum(raw.ms, 3600000),
+    n: actNum(raw.n, 10000),
+    retry: actNum(raw.retry, 10000),
+  };
+  const stage = actAppKey(raw.stage);
+  if (stage) out.stage = stage;
+  if (!out.ok && !out.fail && !out.retry && !out.n) return null;
+  return out;
+}
+
+/** Sanitize the optional "errs" block (classified error counts). */
+export function actSanitizeErrs(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out = {};
+  let cnt = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (cnt >= 24) break;
+    const cat = actAppKey(k);
+    const n = actNum(v, 100000);
+    if (cat && n > 0) {
+      out[cat] = n;
+      cnt += 1;
+    }
+  }
+  return cnt ? out : null;
+}
+
+/** Context fields of one /activity body → sanitized record fields. */
+export function actSanitizeContext(data) {
+  const out = {};
+  const lang = actLangKey(data?.lang);
+  if (lang) out.lang = lang;
+  const dev = actEnum(data?.dev, ACT_DEVICE_CLASSES);
+  if (dev) out.dev = dev;
+  const scr = actEnum(data?.scr, ACT_SCREEN_CLASSES);
+  if (scr) out.scr = scr;
+  const br = actEnum(data?.br, ACT_BROWSERS);
+  if (br) out.br = br;
+  const os = actEnum(data?.os, ACT_OSES);
+  if (os) out.os = os;
+  const ref = actRefKey(data?.ref);
+  if (ref) out.ref = ref;
+  if (ref === "external") {
+    const refd = actRefHost(data?.refd);
+    if (refd) out.refd = refd;
+  }
+  const ent = actEnum(data?.ent, ACT_PRO_STATES);
+  if (ent) out.ent = ent;
+  if (data?.bp === 1 || data?.bp === true) out.bp = 1;
+  return out;
+}
+
 function actJstDateKey(ts) {
   const n = typeof ts === "number" && Number.isFinite(ts) ? ts : Date.now();
   const d = new Date(n + 9 * 60 * 60 * 1000);
@@ -4197,6 +4341,21 @@ export async function readActivityStats(kv) {
   const entryGatePass = new Set();
   // 2026-12-30: theme usage — distinct sessions per shell theme id.
   const themeSessionSets = new Map(); // theme -> Set(sid)
+  // 2026-12-30 analytics gaps batch aggregation state.
+  const sessionCtx = new Map(); // sid -> { lang?, dev?, scr?, br?, os?, ref?, ent? } (latest wins)
+  const bpSessions = new Set();
+  const sessionBoot = new Map(); // sid -> latest boot block
+  const sessionProxy = new Map(); // sid -> merged proxy route/timing labels
+  const proxyLegTotals = {}; // leg -> requests
+  let proxyFails = 0;
+  let proxyReselect = 0;
+  const gateTotals = { ok: 0, fail: 0, ms: 0, n: 0, retry: 0 };
+  const gateSessions = new Set();
+  const gateOkSessions = new Set();
+  const gateFailSessions = new Set();
+  const gateFailStages = {};
+  const errorTotals = {}; // category -> count
+  const appOpenSessionSets = new Map(); // app -> Set(sid)
 
   for (const r of records) {
     const sid = typeof r.sid === "string" && r.sid ? r.sid : "unknown";
@@ -4209,6 +4368,61 @@ export async function readActivityStats(kv) {
         themeSessionSets.set(recTheme, tset);
       }
       tset.add(sid);
+    }
+    // 2026-12-30 analytics gaps: session context + boot/proxy/gate/error blocks.
+    {
+      const rc = actSanitizeContext(r);
+      if (Object.keys(rc).length) {
+        if (rc.bp) bpSessions.add(sid);
+        delete rc.bp;
+        const cur = sessionCtx.get(sid) ?? {};
+        Object.assign(cur, rc);
+        sessionCtx.set(sid, cur);
+      }
+      const boot = actSanitizeBoot(r.boot);
+      if (boot) sessionBoot.set(sid, boot);
+      const px = actSanitizeProxy(r.proxy);
+      if (px) {
+        const sp = sessionProxy.get(sid) ?? {};
+        if (px.ep) sp.ep = px.ep;
+        if (px.eng) sp.eng = px.eng;
+        if (px.mode) sp.mode = px.mode;
+        if (typeof px.ok === "boolean") {
+          sp.initOk = px.ok;
+          if (typeof px.ms === "number") sp.initMs = px.ms;
+        }
+        if (typeof px.hok === "boolean") {
+          sp.hostOk = px.hok;
+          if (typeof px.hms === "number") sp.hostMs = px.hms;
+        }
+        sessionProxy.set(sid, sp);
+        if (px.legs) {
+          for (const [k, v] of Object.entries(px.legs)) {
+            proxyLegTotals[k] = (proxyLegTotals[k] ?? 0) + v;
+          }
+        }
+        if (typeof px.fails === "number") proxyFails += px.fails;
+        if (typeof px.reselect === "number") proxyReselect += px.reselect;
+      }
+      const gt = actSanitizeGate(r.gate);
+      if (gt) {
+        gateTotals.ok += gt.ok;
+        gateTotals.fail += gt.fail;
+        gateTotals.ms += gt.ms;
+        gateTotals.n += gt.n;
+        gateTotals.retry += gt.retry;
+        gateSessions.add(sid);
+        if (gt.ok > 0) gateOkSessions.add(sid);
+        if (gt.fail > 0) {
+          gateFailSessions.add(sid);
+          const st = gt.stage || "other";
+          gateFailStages[st] = (gateFailStages[st] ?? 0) + 1;
+        }
+      }
+      const er = actSanitizeErrs(r.errs);
+      if (er) {
+        for (const [k, v] of Object.entries(er)) errorTotals[k] = (errorTotals[k] ?? 0) + v;
+      }
     }
     const wall = actNum(r.wallMs, 86400000);
     const ts = Number(r.ts) || Date.now();
@@ -4261,6 +4475,14 @@ export async function readActivityStats(kv) {
       if (typeof e.appId === "string" && e.appId) {
         const bucket = appTotals[t] ?? (appTotals[t] = {});
         bucket[e.appId] = (bucket[e.appId] ?? 0) + n;
+        if (t === "app_open") {
+          let set = appOpenSessionSets.get(e.appId);
+          if (!set) {
+            set = new Set();
+            appOpenSessionSets.set(e.appId, set);
+          }
+          set.add(sid);
+        }
       }
       if (typeof e.host === "string" && e.host) {
         hostTotals[e.host] = (hostTotals[e.host] ?? 0) + n;
@@ -4382,6 +4604,126 @@ export async function readActivityStats(kv) {
     appDwellAvgMs[app] = n > 0 ? Math.round(appDwellTotals[app] / n) : 0;
   }
 
+  // 2026-12-30 analytics gaps batch outputs.
+  const ctxCounts = { lang: {}, dev: {}, scr: {}, br: {}, os: {}, ref: {}, ent: {} };
+  for (const c of sessionCtx.values()) {
+    for (const dim of Object.keys(ctxCounts)) {
+      const val = c[dim];
+      if (val) ctxCounts[dim][val] = (ctxCounts[dim][val] ?? 0) + 1;
+    }
+  }
+  const langs = topEntries(ctxCounts.lang, 20, (v) => v);
+  const devices = topEntries(ctxCounts.dev, 10, (v) => v);
+  const screens = topEntries(ctxCounts.scr, 10, (v) => v);
+  const browsers = topEntries(ctxCounts.br, 12, (v) => v);
+  const oses = topEntries(ctxCounts.os, 12, (v) => v);
+  const refs = topEntries(ctxCounts.ref, 20, (v) => v);
+  const proStates = topEntries(ctxCounts.ent, 10, (v) => v);
+
+  const bootDeferred = {};
+  let bootOkSessions = 0;
+  let bootFailSessions = 0;
+  let bootSumMs = 0;
+  let bootNMs = 0;
+  for (const b of sessionBoot.values()) {
+    if (b.ok) {
+      bootOkSessions += 1;
+    } else {
+      bootFailSessions += 1;
+      const stages = Array.isArray(b.stages) && b.stages.length ? b.stages : b.stage ? [b.stage] : ["unknown"];
+      for (const st of stages) bootDeferred[st] = (bootDeferred[st] ?? 0) + 1;
+    }
+    if (typeof b.ms === "number" && b.ms > 0) {
+      bootSumMs += b.ms;
+      bootNMs += 1;
+    }
+  }
+  const bootStats = {
+    sessions: sessionBoot.size,
+    ok: bootOkSessions,
+    fail: bootFailSessions,
+    avgMs: bootNMs > 0 ? Math.round(bootSumMs / bootNMs) : 0,
+    deferred: topEntries(bootDeferred, 12, (v) => v),
+  };
+
+  const epCounts = {};
+  const engCounts = {};
+  const modeCounts = {};
+  const initStats = { ok: 0, fail: 0, msSum: 0, msN: 0 };
+  const hostStats = { ok: 0, fail: 0, msSum: 0, msN: 0 };
+  for (const sp of sessionProxy.values()) {
+    if (sp.ep) epCounts[sp.ep] = (epCounts[sp.ep] ?? 0) + 1;
+    if (sp.eng) engCounts[sp.eng] = (engCounts[sp.eng] ?? 0) + 1;
+    if (sp.mode) modeCounts[sp.mode] = (modeCounts[sp.mode] ?? 0) + 1;
+    if (typeof sp.initOk === "boolean") {
+      if (sp.initOk) initStats.ok += 1;
+      else initStats.fail += 1;
+      if (typeof sp.initMs === "number") {
+        initStats.msSum += sp.initMs;
+        initStats.msN += 1;
+      }
+    }
+    if (typeof sp.hostOk === "boolean") {
+      if (sp.hostOk) hostStats.ok += 1;
+      else hostStats.fail += 1;
+      if (typeof sp.hostMs === "number") {
+        hostStats.msSum += sp.hostMs;
+        hostStats.msN += 1;
+      }
+    }
+  }
+  const proxyStats = {
+    endpoints: topEntries(epCounts, 8, (v) => v),
+    engines: topEntries(engCounts, 8, (v) => v),
+    modes: topEntries(modeCounts, 8, (v) => v),
+    initOk: initStats.ok,
+    initFail: initStats.fail,
+    avgInitMs: initStats.msN > 0 ? Math.round(initStats.msSum / initStats.msN) : 0,
+    hostOk: hostStats.ok,
+    hostFail: hostStats.fail,
+    avgHostMs: hostStats.msN > 0 ? Math.round(hostStats.msSum / hostStats.msN) : 0,
+    legs: topEntries(proxyLegTotals, 8, (v) => v),
+    fails: proxyFails,
+    reselect: proxyReselect,
+  };
+
+  const gateStats = {
+    ok: gateTotals.ok,
+    fail: gateTotals.fail,
+    retry: gateTotals.retry,
+    avgMs: gateTotals.n > 0 ? Math.round(gateTotals.ms / gateTotals.n) : 0,
+    sessions: gateSessions.size,
+    okSessions: gateOkSessions.size,
+    failSessions: gateFailSessions.size,
+    failStages: topEntries(gateFailStages, 8, (v) => v),
+  };
+
+  const appOpenSessionTotals = {};
+  for (const [app, set] of appOpenSessionSets) appOpenSessionTotals[app] = set.size;
+
+  // Funnels (2026-12-30): share + ad-gate → Pro, built from the action
+  // counts already aggregated (intro → open → pass → claim).
+  const funnels = {
+    adGate: {
+      intro: actions.ad_gate_intro ?? 0,
+      open: actions.ad_gate_open ?? 0,
+      pass: byApp.ad_gate_pass?.pass ?? 0,
+      invalid: byApp.ad_gate_pass?.invalid ?? 0,
+      claim: byApp.pro_activate?.claim ?? 0,
+    },
+    share: {
+      click: actions.share_click ?? 0,
+      done: actions.share_done ?? 0,
+    },
+    boot: {
+      ok: byApp.boot_result?.ok ?? 0,
+    },
+    search: {
+      spotlight: actions.spotlight_search ?? 0,
+      web: actions.web_search ?? 0,
+    },
+  };
+
   return {
     sessions,
     batches: records.length,
@@ -4410,6 +4752,21 @@ export async function readActivityStats(kv) {
     oobeComplete,
     entryGate: { show: entryGateShow.size, pass: entryGatePass.size },
     themes,
+    /* 2026-12-30 analytics gaps batch */
+    langs,
+    devices,
+    screens,
+    browsers,
+    oses,
+    refs,
+    proStates,
+    browsePassSessions: bpSessions.size,
+    boot: bootStats,
+    proxy: proxyStats,
+    gate: gateStats,
+    errors: topEntries(errorTotals, 24, (v) => v),
+    appOpenSessions: topEntries(appOpenSessionTotals, 30, (v) => v),
+    funnels,
   };
 }
 
@@ -4713,7 +5070,26 @@ export default {
       const exit = actSanitizeExit(data?.exit);
       const appDwellMs = actSanitizeDwell(data?.appDwellMs);
       const hasDwell = Object.keys(appDwellMs).length > 0;
-      if (events.length === 0 && activeMs <= 0 && !ret && !exit && !hasDwell && !theme) {
+      // 2026-12-30 analytics gaps batch: context fields + boot/proxy/gate/errs.
+      const ctxFields = actSanitizeContext(data);
+      const hasCtx = Object.keys(ctxFields).length > 0;
+      const boot = actSanitizeBoot(data?.boot);
+      const proxy = actSanitizeProxy(data?.proxy);
+      const gate = actSanitizeGate(data?.gate);
+      const errs = actSanitizeErrs(data?.errs);
+      if (
+        events.length === 0 &&
+        activeMs <= 0 &&
+        !ret &&
+        !exit &&
+        !hasDwell &&
+        !theme &&
+        !hasCtx &&
+        !boot &&
+        !proxy &&
+        !gate &&
+        !errs
+      ) {
         return new Response(JSON.stringify({ ok: true, stored: false }), {
           headers: { "content-type": "application/json", ...cors },
         });
@@ -4725,6 +5101,11 @@ export default {
       if (ret) record.ret = ret;
       if (exit) record.exit = exit;
       if (hasDwell) record.appDwellMs = appDwellMs;
+      if (hasCtx) Object.assign(record, ctxFields);
+      if (boot) record.boot = boot;
+      if (proxy) record.proxy = proxy;
+      if (gate) record.gate = gate;
+      if (errs) record.errs = errs;
       try {
         await kv.put(id, JSON.stringify(record), { expirationTtl: 90 * 24 * 60 * 60 });
       } catch {

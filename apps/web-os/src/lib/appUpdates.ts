@@ -334,7 +334,7 @@ export function loadDynamicComponent(appId: string, version: string): Promise<Co
       }
     }
     return comp;
-  }, () => true);
+  }, () => true, appId);
   componentCache.set(key, promise);
   // Don't cache failures forever — a later retry may succeed once the
   // manifest arrives.

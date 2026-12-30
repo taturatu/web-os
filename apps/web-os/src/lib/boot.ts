@@ -3,6 +3,7 @@ import { getActiveUser, isUnlockedForSession } from "./users";
 import { loadInstalledApps } from "./installedApps";
 import { bootManifestCheck, latestManifest } from "./appUpdates";
 import { refreshStorageInfo } from "./storagePersist";
+import { trackBootOutcome } from "./activityAnalytics";
 
 /**
  * Real boot sequence (2026-11-28, user request: 「起動画面は、ガチの
@@ -141,6 +142,26 @@ let steps: BootStepState[] = STEP_DEFS.map((d) => ({
   status: "pending" as BootStepStatus,
 }));
 let startedAt = 0;
+let bootReported = false;
+
+/** 2026-12-30 analytics gaps: report the boot outcome once (anonymous):
+ *  whether every step settled and which stage(s) were deferred. */
+function reportBootOutcome(): void {
+  if (bootReported) return;
+  bootReported = true;
+  try {
+    const deferred = steps.filter((s) => s.status === "deferred").map((s) => s.id);
+    const ms = startedAt > 0 ? Math.max(0, Math.round(performance.now() - startedAt)) : undefined;
+    trackBootOutcome({
+      ok: deferred.length === 0,
+      stages: deferred,
+      ...(deferred[0] ? { stage: deferred[0] } : {}),
+      ...(ms !== undefined ? { ms } : {}),
+    });
+  } catch {
+    /* analytics must never break boot */
+  }
+}
 let sequencePromise: { readyForGate: Promise<void>; complete: Promise<void> } | null = null;
 let forceResolve: (() => void) | null = null;
 
@@ -221,6 +242,7 @@ export function startBootSequence(): { readyForGate: Promise<void>; complete: Pr
     if (elapsed < MIN_BOOT_MS) {
       await new Promise((r) => setTimeout(r, MIN_BOOT_MS - elapsed));
     }
+    reportBootOutcome();
     completeResolve();
   })();
   sequencePromise = { readyForGate, complete };
@@ -236,6 +258,7 @@ export function forceBootComplete(): void {
       ? { ...s, status: "deferred" as BootStepStatus }
       : s,
   );
+  reportBootOutcome();
   emit();
   signalShellReady();
   if (forceResolve) forceResolve();

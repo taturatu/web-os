@@ -61,6 +61,11 @@ import { getWispUrl, selectWispEndpoint } from "./wisp";
 import { getGateToken, relayEndpoint } from "./proxyGate";
 import { IS_INSTABOX_FLAVOR } from "./flavor";
 import { PROXY_ORIGIN } from "./proxyBridge";
+import {
+  trackProxyEngine,
+  trackProxyInitResult,
+  trackProxyLeg,
+} from "./activityAnalytics";
 
 interface UvConfig {
   prefix: string;
@@ -528,7 +533,10 @@ async function applyTransport(): Promise<void> {
         20000,
         "applying the proxy transport",
       );
-      if (name === transportPath) return;
+      if (name === transportPath) {
+        trackProxyEngine(transportEngine, pathMode);
+        return;
+      }
       lastError = new Error(`transport verification failed (got ${name || "none"})`);
     } catch (err) {
       lastError = err;
@@ -552,7 +560,7 @@ function installTransportRefreshListener(): void {
   const channel = new BroadcastChannel("bare-mux");
   let reapplying = false;
   channel.onmessage = (event) => {
-    const data = event.data as { type?: string; host?: string; ok?: boolean; error?: string } | null;
+    const data = event.data as { type?: string; host?: string; ok?: boolean; error?: string; via?: string } | null;
     // Relay transport diagnostics (posted by public/relay/relay-core.mjs
     // from inside the mux worker, whose console/network the page cannot
     // see). Keep the recent events on a window array for tests/support.
@@ -560,6 +568,10 @@ function installTransportRefreshListener(): void {
       const w = window as unknown as { __webosRelayEvents?: unknown[] };
       (w.__webosRelayEvents ??= []).push({ ...data, at: Date.now() });
       if (w.__webosRelayEvents.length > 100) w.__webosRelayEvents.splice(0, w.__webosRelayEvents.length - 100);
+      // 2026-12-30 analytics gaps: aggregate which relay leg served a request
+      // (wisp / browse / fetch / browse-hedge → hedge) and how many failed.
+      // Counts only — the host name in the event is never forwarded.
+      trackProxyLeg(typeof data.via === "string" ? data.via : "other", data.ok === true);
       if (!data.ok) console.warn(`[webos] relay failed for ${data.host}: ${data.error}`);
       return;
     }
@@ -765,16 +777,24 @@ export function prestageProxy(): void {
 
 export function initProxy(): Promise<void> {
   if (initPromise) return initPromise;
+  const startedAt = Date.now();
   const p = (async () => {
     try {
       await initProxyOnce();
+      trackProxyInitResult(true, Date.now() - startedAt);
     } catch (firstError) {
       // One full retry: a failed first attempt right after a service-worker
       // update (old SW / SharedWorker being replaced under us) usually
       // succeeds on the second pass once the new workers have settled.
       console.warn("proxy init failed, retrying once:", firstError);
       await new Promise((r) => setTimeout(r, 500));
-      await initProxyOnce();
+      try {
+        await initProxyOnce();
+        trackProxyInitResult(true, Date.now() - startedAt);
+      } catch (secondError) {
+        trackProxyInitResult(false, Date.now() - startedAt);
+        throw secondError;
+      }
     }
   })();
   initPromise = p;

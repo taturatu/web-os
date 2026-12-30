@@ -32,6 +32,7 @@
 import { gateFetch, relayEndpoint } from "./proxyGate";
 import { runningBuildId } from "./appUpdates";
 import { IS_INSTABOX_FLAVOR } from "./flavor";
+import { trackErrorCategory } from "./activityAnalytics";
 
 const REPORT_PATH = "/feedback";
 const SESSION_KEY = "webos.errReport.v1";
@@ -206,6 +207,30 @@ async function sendReport(text: string, buildId: string | null): Promise<void> {
 export type ReportKind = "error" | "unhandledrejection" | "react" | "resource";
 
 /**
+ * Coarse error classification for the anonymous activity analytics
+ * (2026-12-30 analytics gaps): a fixed category key only — the message
+ * text and stack never leave this module for the analytics path.
+ */
+export function classifyError(kind: string, source: string, message: string): string {
+  const hay = `${source} ${message}`.toLowerCase();
+  if (kind === "react") return "react";
+  if (kind === "resource") return "resource";
+  if (hay.includes("dynamically imported") || hay.includes("importing a module") || hay.includes("chunkloaderror") || hay.includes("loading chunk") || hay.includes("failed to load chunk")) {
+    return "chunk_load";
+  }
+  if (kind === "unhandledrejection") return "unhandledrejection";
+  if (hay.includes("websocket") || hay.includes("wisp") || hay.includes("mux")) return "proxy_ws";
+  if (hay.includes("gate") || hay.includes("issuance") || hay.includes("challenge")) return "gate";
+  if (hay.includes("failed to fetch") || hay.includes("networkerror") || hay.includes("load failed") || hay.includes("network")) {
+    return "network";
+  }
+  if (hay.includes("quota") || hay.includes("localstorage") || hay.includes("indexeddb") || hay.includes("storage")) {
+    return "storage";
+  }
+  return kind === "error" ? "runtime" : "other";
+}
+
+/**
  * Report one uncaught error. Safe to call from anywhere (event
  * listeners, React error boundaries): never throws, never loops,
  * never sends more than MAX_PER_SESSION per session.
@@ -249,6 +274,13 @@ export function reportCaughtError(
     // the cap while earlier reports are still queued.
     counters.sent += 1;
     writeCounters(counters);
+    // Anonymous error classification for the activity analytics (category
+    // key only — the message/stack never go on this path).
+    try {
+      trackErrorCategory(classifyError(kind, source, message));
+    } catch {
+      /* analytics must never break reporting */
+    }
     // Light pacing: at most one report per ~1.2 s so a cascade of
     // different errors still arrives in order.
     const wait = Math.max(SEND_DELAY_MS, lastSentAt + 1200 - now);

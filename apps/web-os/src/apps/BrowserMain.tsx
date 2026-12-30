@@ -55,7 +55,7 @@ import {
   type PinnedSite,
 } from "../lib/pinnedSites";
 import { isRxNow, useRx } from "../lib/rx";
-import { trackUrlOpen } from "../lib/activityAnalytics";
+import { trackUrlOpen, trackWebSearch } from "../lib/activityAnalytics";
 import { RxUnlockPanel } from "./RxPanel";
 import { BrowsePassGate } from "./BrowsePassGate";
 import { consumeBrowseAccess, wouldBlockBrowse } from "../lib/browsePass";
@@ -73,7 +73,7 @@ import {
 } from "../lib/botWall";
 import { t as tr } from "../lib/i18n";
 import "./i18n/BrowserApp";
-import { ENGINE_STORAGE_KEY, SEARCH_ENGINES, loadSearchEngine, normalizeInput, START_PAGE_URL, type SearchEngineId } from "./browserShared";
+import { ENGINE_STORAGE_KEY, SEARCH_ENGINES, loadSearchEngine, normalizeInput, searchEngineIdOfUrl, START_PAGE_URL, type SearchEngineId } from "./browserShared";
 import { I18nText } from "../components/I18nText";
 import {
   SESSION_SAVE_DEBOUNCE_MS,
@@ -1812,6 +1812,9 @@ export default function BrowserApp() {
       if (!allowBrowse(url)) return;
       // Anonymous activity analytics: hostname only, never path/query.
       trackUrlOpen(url);
+      // Web search executed (engine id only — never the query text).
+      const searchEng = searchEngineIdOfUrl(url);
+      if (searchEng) trackWebSearch(searchEng);
       alignEngineThen(url, () => {
         expectingRef.current.add(activeTabId);
         updateTab(activeTabId, (t) => {
@@ -2766,6 +2769,8 @@ export default function BrowserApp() {
         return;
       }
       if (!allowBrowse(url)) return;
+      const searchEng = searchEngineIdOfUrl(url);
+      if (searchEng) trackWebSearch(searchEng);
       const t = newTab(url);
       setTabs((ts) => [...ts, t]);
       switchTab(t.id);

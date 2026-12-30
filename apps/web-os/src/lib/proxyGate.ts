@@ -504,7 +504,25 @@ function deviceHashHex(): string {
 /* gate session                                                       */
 /* ------------------------------------------------------------------ */
 
+/* Gate issuance metrics (2026-12-30 analytics gaps batch). This module
+ * cannot import lib/activityAnalytics (that module imports this one), so
+ * the outcome is dispatched as a window CustomEvent "webos-gate-metric"
+ * ({ ok, ms, stage } or { retry: true }); lib/activityAnalytics listens
+ * and aggregates the anonymous numbers (no token, no address is ever put
+ * in the event). Fails silently when CustomEvent is unavailable. */
+const GATE_METRIC_EVENT = "webos-gate-metric";
+function reportGateMetric(detail: { ok?: boolean; ms?: number; stage?: string; retry?: boolean }): void {
+  try {
+    if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+    if (typeof CustomEvent !== "function") return;
+    window.dispatchEvent(new CustomEvent(GATE_METRIC_EVENT, { detail }));
+  } catch {
+    /* metrics only */
+  }
+}
+
 async function fetchGateOnce(timeoutMs = 6000): Promise<GateState> {
+  const startedAt = Date.now();
   const unlock = storedUnlockToken();
   const rx = storedRxToken();
   const authHeaders: Record<string, string> = {
@@ -523,26 +541,51 @@ async function fetchGateOnce(timeoutMs = 6000): Promise<GateState> {
       clearTimeout(timer);
     }
   };
-  const chRes = await timedFetch(gateChallengeUrl(), {
-    method: "POST",
-    headers: authHeaders,
-  });
-  if (!chRes.ok) throw new Error(`gate challenge failed: HTTP ${chRes.status}`);
+  let chRes: Response;
+  try {
+    chRes = await timedFetch(gateChallengeUrl(), {
+      method: "POST",
+      headers: authHeaders,
+    });
+  } catch (err) {
+    reportGateMetric({ ok: false, ms: Date.now() - startedAt, stage: "challenge" });
+    throw err;
+  }
+  if (!chRes.ok) {
+    reportGateMetric({ ok: false, ms: Date.now() - startedAt, stage: "challenge" });
+    throw new Error(`gate challenge failed: HTTP ${chRes.status}`);
+  }
   const ch = (await chRes.json()) as Challenge;
-  const nonce = await solveChallenge(ch);
+  let nonce: number;
+  try {
+    nonce = await solveChallenge(ch);
+  } catch (err) {
+    reportGateMetric({ ok: false, ms: Date.now() - startedAt, stage: "solve" });
+    throw err;
+  }
   const dh = deviceHashHex();
-  const res = await timedFetch(gateIssueUrl(), {
-    method: "POST",
-    headers: { "content-type": "application/json", ...authHeaders },
-    // dh = SHA-256 hex of the persistent device id (never the raw id).
-    body: JSON.stringify({ c: ch.c, nonce, dh }),
-  });
-  if (!res.ok) throw new Error(`gate issue failed: HTTP ${res.status}`);
+  let res: Response;
+  try {
+    res = await timedFetch(gateIssueUrl(), {
+      method: "POST",
+      headers: { "content-type": "application/json", ...authHeaders },
+      // dh = SHA-256 hex of the persistent device id (never the raw id).
+      body: JSON.stringify({ c: ch.c, nonce, dh }),
+    });
+  } catch (err) {
+    reportGateMetric({ ok: false, ms: Date.now() - startedAt, stage: "issue" });
+    throw err;
+  }
+  if (!res.ok) {
+    reportGateMetric({ ok: false, ms: Date.now() - startedAt, stage: "issue" });
+    throw new Error(`gate issue failed: HTTP ${res.status}`);
+  }
   const data = (await res.json()) as {
     token: string;
     exp: number;
     endpoints: GateEndpoints | null;
   };
+  reportGateMetric({ ok: true, ms: Date.now() - startedAt });
   return { token: data.token, exp: data.exp, endpoints: data.endpoints };
 }
 
@@ -640,6 +683,7 @@ export async function gateFetch(url: string, init: RequestInit = {}): Promise<Re
   };
   let res = await attempt();
   if (res.status === 401) {
+    reportGateMetric({ retry: true });
     cached = null;
     clearStoredGateState();
     res = await attempt();

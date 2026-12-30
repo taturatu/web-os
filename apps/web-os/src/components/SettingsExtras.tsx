@@ -24,7 +24,7 @@ import {
 } from "../lib/envExport";
 import { LucideGlyph } from "./AppIcon";
 import QrView from "./QrView";
-import { trackShareClick } from "../lib/activityAnalytics";
+import { trackShareClick, trackShareDone } from "../lib/activityAnalytics";
 import "../lib/i18n/discover";
 
 const BTN = "rounded-full bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-sky-500";
@@ -208,6 +208,7 @@ export function ShareCenterPanel() {
     try {
       void navigator.clipboard?.writeText(l).then(() => {
         setCopied(true);
+        trackShareDone("share_center");
         window.setTimeout(() => setCopied(false), 1800);
       });
     } catch {
