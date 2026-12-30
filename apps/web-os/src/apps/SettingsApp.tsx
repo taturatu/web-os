@@ -48,6 +48,16 @@ import {
   requestStoragePersist,
   useStoragePersistInfo,
 } from "../lib/storagePersist";
+import {
+  collectStorageBreakdown,
+  deleteStorageItem,
+  deleteStorageKind,
+  measureStorageItem,
+  type StorageBreakdown,
+  type StorageBreakdownItem,
+  type StorageDeleteResult,
+  type StorageKind,
+} from "../lib/storageBreakdown";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import AppIcon, { LucideGlyph, NamedIcon } from "../components/AppIcon";
 import { clearAllCustomIcons, clearCustomIcon, useCustomIcons } from "../lib/customIcons";
@@ -651,6 +661,402 @@ function StorageBody() {
           {t("オフラインAIでダウンロードしたモデル（数百MB〜数GB）もここで消え、次に使うときに再ダウンロードになります。モデルだけを消したいときは、オフラインAIアプリの「モデルのキャッシュを削除」からどうぞ。")}</p>
       </div>
     </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* アプリ別・種類別の内訳と消去 (2026-12-30)                               */
+/* Settings > ストレージ: どのアプリが何をどれだけ使っているかを一覧し、      */
+/* 種類別 (キャッシュだけ / localStorage / IndexedDB / OPFS) と              */
+/* アプリ別 (そのアプリのデータだけ) に、確認ダイアログを挟んで消せる。     */
+/* 保護対象 (ゲート・パスワード・Proトークン・OS設定・保管庫…) は           */
+/* lib/storageBreakdown 側で deletable=false として拒否する。               */
+/* ------------------------------------------------------------------ */
+
+type StorageBreakdownDialog =
+  | { kind: "item"; item: StorageBreakdownItem }
+  | { kind: "kind"; storageKind: StorageKind };
+
+const STORAGE_KIND_ORDER: StorageKind[] = ["indexeddb", "cache", "localstorage", "opfs"];
+
+function storageKindTitle(kind: StorageKind): string {
+  switch (kind) {
+    case "indexeddb":
+      return t("IndexedDB（アプリのデータベース）");
+    case "cache":
+      return t("キャッシュ（Cache Storage）");
+    case "localstorage":
+      return t("localStorage（アプリの設定・記録）");
+    default:
+      return t("OPFS（端末内ファイル）");
+  }
+}
+
+function storageKindDeletes(kind: StorageKind): string[] {
+  switch (kind) {
+    case "cache":
+      return [
+        t("オフライン用のキャッシュ（アプリのコード・画面・メディア）"),
+        t("オフラインAIのモデル（ダウンロードし直しになります）"),
+      ];
+    case "localstorage":
+      return [t("localStorage のアプリデータ（メモ・履歴・記録など）")];
+    case "indexeddb":
+      return [t("IndexedDB のデータベース（仮想ファイル・電子書籍・オフラインAIモデルなど）")];
+    default:
+      return [t("OPFS のファイル")];
+  }
+}
+
+function storageKindKeeps(kind: StorageKind): string[] {
+  switch (kind) {
+    case "cache":
+      return [
+        t("保護された鍵（webos-keys-v1 / webos-importmap-v1）"),
+        t("OSの設定・壁紙・パスワード・入口ゲート・Proトークン"),
+        t("アプリの保存データ（localStorage・IndexedDB）"),
+      ];
+    case "localstorage":
+      return [
+        t("OSの設定・壁紙・パスワード・入口ゲート・Proトークン"),
+        t("パスワード・ロック・入口ゲート・Proトークン・保管庫"),
+        t("IndexedDB のデータベース（仮想ファイル・電子書籍・オフラインAIモデルなど）"),
+        t("キャッシュ"),
+      ];
+    case "indexeddb":
+      return [
+        t("OSの設定・壁紙・パスワード・入口ゲート・Proトークン"),
+        t("localStorage のアプリデータ（メモ・履歴・記録など）"),
+        t("キャッシュ"),
+      ];
+    default:
+      return [t("OSの設定・壁紙・パスワード・入口ゲート・Proトークン")];
+  }
+}
+
+function StorageBreakdownBody() {
+  const [data, setData] = useState<StorageBreakdown | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [measuringAll, setMeasuringAll] = useState(false);
+  const [dialog, setDialog] = useState<StorageBreakdownDialog | null>(null);
+  const [running, setRunning] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await collectStorageBreakdown();
+      setData(res);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Escape closes the confirmation dialog.
+  useEffect(() => {
+    if (!dialog) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !running) setDialog(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dialog, running]);
+
+  const measure = async (item: StorageBreakdownItem) => {
+    if (busyId || measuringAll || item.bytes !== null) return;
+    setBusyId(item.id);
+    try {
+      const bytes = await measureStorageItem(item);
+      if (bytes !== null) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                items: prev.items.map((it) =>
+                  it.id === item.id ? { ...it, bytes, bytesSource: "estimated" as const } : it,
+                ),
+              }
+            : prev,
+        );
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const measureAll = async () => {
+    if (!data || measuringAll || busyId) return;
+    setMeasuringAll(true);
+    try {
+      const targets = data.items.filter((it) => it.canMeasure && it.bytes === null);
+      for (const it of targets) {
+        setBusyId(it.id);
+        const bytes = await measureStorageItem(it);
+        if (bytes !== null) {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  items: prev.items.map((x) =>
+                    x.id === it.id ? { ...x, bytes, bytesSource: "estimated" as const } : x,
+                  ),
+                }
+              : prev,
+          );
+        }
+      }
+    } finally {
+      setBusyId(null);
+      setMeasuringAll(false);
+    }
+  };
+
+  const runDialog = async () => {
+    if (!dialog || !data || running) return;
+    setRunning(true);
+    setNote(null);
+    try {
+      let res: StorageDeleteResult;
+      if (dialog.kind === "item") {
+        res = await deleteStorageItem(dialog.item);
+      } else {
+        res = await deleteStorageKind(dialog.storageKind, data.items);
+      }
+      if (res.deleted > 0) {
+        setNote(
+          res.failed > 0
+            ? `${t("削除しました（{count}件）", { count: res.deleted })} / ${t("消せないデータがありました（アプリを開いたままの場合消せません）")}`
+            : t("削除しました（{count}件）", { count: res.deleted }),
+        );
+      } else if (res.failed > 0 || res.refused) {
+        setNote(t("消せないデータがありました（アプリを開いたままの場合消せません）"));
+      } else {
+        setNote(t("消せるデータがありませんでした"));
+      }
+    } finally {
+      setRunning(false);
+      setDialog(null);
+      await load();
+    }
+  };
+
+  const items = data?.items ?? [];
+  const sortItems = (a: StorageBreakdownItem, b: StorageBreakdownItem) =>
+    (b.bytes ?? -1) - (a.bytes ?? -1) || (b.count ?? 0) - (a.count ?? 0) || a.raw.localeCompare(b.raw);
+  const deletableOf = (kind: StorageKind) => items.filter((it) => it.kind === kind && it.deletable).sort(sortItems);
+  const protectedItems = items.filter((it) => !it.deletable).sort(sortItems);
+
+  const countText = (it: StorageBreakdownItem) =>
+    it.count === null ? t("件数取得不可") : t("{count}件", { count: it.count });
+  const bytesText = (it: StorageBreakdownItem) => {
+    if (it.bytes === null) return t("サイズ取得不可");
+    const base = formatBytes(it.bytes);
+    if (it.bytesSource === "estimated") return `${base}（${t("概算（レコードを読んで計算）")}）`;
+    return `${base}（${t("実測")}）`;
+  };
+
+  const dialogTitle = () => {
+    if (!dialog) return "";
+    if (dialog.kind === "item") return t("「{name}」を消しますか？", { name: t(dialog.item.label) });
+    return t("「{name}」をまとめて消しますか？", { name: storageKindTitle(dialog.storageKind) });
+  };
+  const dialogDeletes = (): string[] => {
+    if (!dialog) return [];
+    if (dialog.kind === "item") {
+      return [`${t(dialog.item.label)}（${dialog.item.raw}） — ${countText(dialog.item)} / ${bytesText(dialog.item)}`];
+    }
+    return storageKindDeletes(dialog.storageKind);
+  };
+  const dialogKeeps = (): string[] => {
+    if (!dialog) return [];
+    if (dialog.kind === "item") {
+      return [t("他のアプリのデータ"), t("OSの設定・壁紙・パスワード・入口ゲート・Proトークン")];
+    }
+    return storageKindKeeps(dialog.storageKind);
+  };
+
+  const btn2 =
+    "min-h-10 rounded-full bg-slate-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-slate-500 disabled:opacity-50";
+  const danger =
+    "min-h-10 rounded-full bg-red-100 px-3 py-1.5 text-xs font-bold text-red-700 ring-1 ring-red-300 transition hover:bg-red-200 disabled:opacity-50 dark:bg-red-950 dark:text-red-300 dark:ring-red-800";
+
+  const renderItemRow = (it: StorageBreakdownItem) => (
+    <div
+      key={it.id}
+      className="flex flex-wrap items-start gap-2 rounded-lg bg-white/60 px-2 py-2 dark:bg-white/5"
+    >
+      <div className="min-w-0 flex-1">
+        <p className="break-words font-medium">
+          {t(it.label)}
+          {it.kind !== "opfs" && (
+            <span className="ml-1 break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">{it.raw}</span>
+          )}
+        </p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">{t(it.detail)}</p>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {countText(it)} ・ {bytesText(it)}
+        </p>
+      </div>
+      {it.canMeasure && it.bytes === null && (
+        <button
+          type="button"
+          className={btn2}
+          disabled={busyId !== null || measuringAll}
+          onClick={() => void measure(it)}
+        >
+          {busyId === it.id ? t("実測中…") : t("サイズを実測")}
+        </button>
+      )}
+      {it.deletable && (
+        <button
+          type="button"
+          className={danger}
+          disabled={running}
+          onClick={() => setDialog({ kind: "item", item: it })}
+        >
+          {t("このデータを消す")}
+        </button>
+      )}
+    </div>
+  );
+
+  return (
+    <div>
+      <h3 className="text-sm font-semibold text-slate-600 dark:text-slate-300">{t("アプリ別・種類別の内訳")}</h3>
+      <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+        {t("どのアプリ・種類がどれだけを使っているかを表示しています。ブラウザの仕組み上、自動でサイズを取得できないものは件数だけを表示し、必要なら「サイズを実測」で測れます。")}
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" className={btn2} disabled={loading || measuringAll || busyId !== null} onClick={() => void load()}>
+          {loading ? t("計測しています…") : t("再計測")}
+        </button>
+        <button type="button" className={btn2} disabled={loading || measuringAll || busyId !== null} onClick={() => void measureAll()}>
+          {measuringAll ? t("実測中…") : t("サイズをまとめて実測")}
+        </button>
+      </div>
+      {note && <p className="mt-2 text-xs text-emerald-600 dark:text-emerald-400">{note}</p>}
+      {data && data.notes.length > 0 && (
+        <div className="mt-2 flex flex-col gap-1">
+          {data.notes.map((n) => (
+            <p key={n} className="text-xs text-amber-600 dark:text-amber-300">
+              {t(n)}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {data && STORAGE_KIND_ORDER.map((kind) => {
+        const list = deletableOf(kind);
+        const isOpfs = kind === "opfs";
+        return (
+          <div key={kind} className="mt-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <h4 className="text-xs font-semibold text-slate-600 dark:text-slate-300">{storageKindTitle(kind)}</h4>
+              <button
+                type="button"
+                className={`${danger} ml-auto`}
+                disabled={running || list.length === 0}
+                onClick={() => setDialog({ kind: "kind", storageKind: kind })}
+              >
+                {kind === "cache"
+                  ? t("キャッシュだけ消す")
+                  : kind === "localstorage"
+                    ? t("localStorageのアプリデータを消す")
+                    : kind === "indexeddb"
+                      ? t("IndexedDBのデータを消す")
+                      : t("OPFSを消す")}
+              </button>
+            </div>
+            {list.length === 0 ? (
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                {isOpfs ? t("OPFS には保存されているデータがありません。") : t("この種類のデータはまだありません")}
+              </p>
+            ) : (
+              <div className="mt-1 flex flex-col gap-2">{list.map(renderItemRow)}</div>
+            )}
+          </div>
+        );
+      })}
+
+      {protectedItems.length > 0 && (
+        <div className="mt-4">
+          <h4 className="text-xs font-semibold text-slate-600 dark:text-slate-300">{t("消えないデータ（保護）")}</h4>
+          <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            {t("次のデータは消すとログイン・入口ゲート・設定・保管庫が壊れるため、ここからは消せません。")}
+          </p>
+          <div className="mt-1 flex flex-col gap-2">
+            {protectedItems.map((it) => (
+              <div key={it.id} className="rounded-lg bg-black/[0.03] px-2 py-2 dark:bg-white/5">
+                <p className="flex flex-wrap items-center gap-1 font-medium">
+                  <LucideGlyph name="lock-keyhole" size={12} /> {t(it.label)}
+                  <span className="break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                    {it.kind === "cache" || it.kind === "indexeddb" ? it.raw : ""}
+                  </span>
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">{t(it.detail)}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {t(it.protectedReason)} — {countText(it)} ・ {bytesText(it)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {dialog && (
+        <div
+          className="fixed inset-0 z-[12500] flex items-center justify-center bg-slate-950/55 px-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={dialogTitle()}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !running) setDialog(null);
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 text-slate-800 shadow-2xl dark:bg-slate-900 dark:text-slate-100">
+            <h3 className="text-base font-bold">{dialogTitle()}</h3>
+            <p className="mt-3 text-xs font-semibold text-red-700 dark:text-red-300">{t("消えるもの")}</p>
+            <ul className="mt-1 list-disc pl-5 text-xs">
+              {dialogDeletes().map((s) => (
+                <li key={s}>{s}</li>
+              ))}
+            </ul>
+            <p className="mt-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300">{t("消えないもの（残るもの）")}</p>
+            <ul className="mt-1 list-disc pl-5 text-xs">
+              {dialogKeeps().map((s) => (
+                <li key={s}>{s}</li>
+              ))}
+            </ul>
+            <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+              {t("元に戻せません。必要なデータは先に「アプリごとのデータ」などから書き出してください。")}
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                className="min-h-10 rounded-full bg-slate-200 px-4 py-1.5 text-sm font-bold text-slate-700 transition hover:bg-slate-300 disabled:opacity-50 dark:bg-slate-700 dark:text-slate-100 dark:hover:bg-slate-600"
+                disabled={running}
+                onClick={() => setDialog(null)}
+              >
+                {t("やめる")}
+              </button>
+              <button
+                type="button"
+                className="min-h-10 rounded-full bg-red-600 px-4 py-1.5 text-sm font-bold text-white transition hover:bg-red-500 disabled:opacity-50"
+                disabled={running}
+                onClick={() => void runDialog()}
+              >
+                {t("このまま消す")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1566,6 +1972,9 @@ function StoragePanel() {
       <h2 className="mb-2 text-sm font-semibold text-slate-600 dark:text-slate-300">{t("ストレージ")}</h2>
       <div className="rounded-lg bg-black/[0.04] dark:bg-white/5 px-3 py-3 text-sm">
         <StorageBody />
+      </div>
+      <div className="mt-3 rounded-lg bg-black/[0.04] dark:bg-white/5 px-3 py-3 text-sm">
+        <StorageBreakdownBody />
       </div>
     </section>
   );

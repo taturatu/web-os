@@ -74,6 +74,12 @@ export default function FakeCrash() {
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.isContentEditable);
+      // Some Android keyboards / IMEs dispatch keydown with `key`
+      // undefined or empty (auto error 2026-12-30: TypeError reading
+      // 'length' at the minified `d.key.length` in this listener —
+      // index bundle line 79 col 345885). A missing key is simply "not
+      // a Konami key", never a crash.
+      if (typeof e.key !== "string" || e.key.length === 0) return;
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (typing && (key === "b" || key === "a")) {
         pos = 0;
