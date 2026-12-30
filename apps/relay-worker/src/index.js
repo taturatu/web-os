@@ -4195,10 +4195,21 @@ export async function readActivityStats(kv) {
   const oobeComplete = {}; // kind -> count
   const entryGateShow = new Set();
   const entryGatePass = new Set();
+  // 2026-12-30: theme usage — distinct sessions per shell theme id.
+  const themeSessionSets = new Map(); // theme -> Set(sid)
 
   for (const r of records) {
     const sid = typeof r.sid === "string" && r.sid ? r.sid : "unknown";
     const active = actNum(r.activeMs, 86400000);
+    const recTheme = actAppKey(r.theme);
+    if (recTheme) {
+      let tset = themeSessionSets.get(recTheme);
+      if (!tset) {
+        tset = new Set();
+        themeSessionSets.set(recTheme, tset);
+      }
+      tset.add(sid);
+    }
     const wall = actNum(r.wallMs, 86400000);
     const ts = Number(r.ts) || Date.now();
     const dayKey = actJstDateKey(ts);
@@ -4356,6 +4367,11 @@ export async function readActivityStats(kv) {
   const tourFunnel = {};
   for (const [k, set] of tourStepSets) tourFunnel[k] = set.size;
 
+  // Theme usage: sessions per theme, most used first.
+  const themeTotals = {};
+  for (const [th, set] of themeSessionSets) themeTotals[th] = set.size;
+  const themes = topEntries(themeTotals, 20, (v) => v);
+
   // Per-app dwell totals / average per session using the app.
   const appDwellMs = topEntries(appDwellTotals, 30, (v) => v);
   const appDwellAvgMs = {};
@@ -4393,6 +4409,7 @@ export async function readActivityStats(kv) {
     tourFunnel,
     oobeComplete,
     entryGate: { show: entryGateShow.size, pass: entryGatePass.size },
+    themes,
   };
 }
 
@@ -4689,12 +4706,14 @@ export default {
           events.push(out);
         }
       }
+      // 2026-12-30: active shell theme id (win10, macos, cyber, …).
+      const theme = actAppKey(data?.theme);
       // 2026-12-29 「解析全部入り」: optional anonymous extras.
       const ret = actSanitizeRet(data?.ret);
       const exit = actSanitizeExit(data?.exit);
       const appDwellMs = actSanitizeDwell(data?.appDwellMs);
       const hasDwell = Object.keys(appDwellMs).length > 0;
-      if (events.length === 0 && activeMs <= 0 && !ret && !exit && !hasDwell) {
+      if (events.length === 0 && activeMs <= 0 && !ret && !exit && !hasDwell && !theme) {
         return new Response(JSON.stringify({ ok: true, stored: false }), {
           headers: { "content-type": "application/json", ...cors },
         });
@@ -4702,6 +4721,7 @@ export default {
       const ts = Date.now();
       const id = `act/${ts}-${Math.random().toString(36).slice(2, 10)}`;
       const record = { ts, sid, flavor, activeMs, wallMs, events };
+      if (theme) record.theme = theme;
       if (ret) record.ret = ret;
       if (exit) record.exit = exit;
       if (hasDwell) record.appDwellMs = appDwellMs;

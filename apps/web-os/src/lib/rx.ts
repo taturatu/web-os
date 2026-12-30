@@ -1208,6 +1208,8 @@ export interface ActivityStats {
   tourFunnel: Record<string, number>;
   oobeComplete: Record<string, number>;
   entryGate: { show: number; pass: number };
+  /* 2026-12-30: theme usage — distinct sessions per shell theme id */
+  themes: Record<string, number>;
 }
 
 /**
@@ -1304,6 +1306,7 @@ export async function fetchActivityStats(signal?: AbortSignal): Promise<Activity
     tourFunnel: rec(json.tourFunnel),
     oobeComplete: rec(json.oobeComplete),
     entryGate: { show: num(eg.show), pass: num(eg.pass) },
+    themes: rec(json.themes),
   };
   memoStats("activity", stats);
   return stats;

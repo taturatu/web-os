@@ -22,6 +22,11 @@
  *
  * Event parameters (only sanitized registry keys, hostnames and numbers):
  *   webos_flavour  edition derived from location.hostname
+ *   theme          active shell theme id (win10, win11, macos, ubuntu,
+ *                  chromeos, ios, iphone, android, androidtab, win95,
+ *                  cyber) on EVERY event (2026-12-30) — set by
+ *                  setGaTheme (lib/activityAnalytics setActivityTheme),
+ *                  falls back to the webos.sys.theme.v1 mirror key.
  *   ref_flavour    referrer host mapped to the flavour table ("hub-f5si",
  *                  "hub-pages", ...), "external" for any other referrer
  *                  host, "direct" when there is no external referrer
@@ -354,6 +359,36 @@ function setPrevSite(host: string): void {
   }
 }
 
+/* ------------------------------ theme ------------------------------ */
+
+// Same key lib/settings mirrors the active shell theme into (read cache
+// only; gaAnalytics must not import settings — settings → activityAnalytics
+// → gaAnalytics would be a cycle). setGaTheme keeps it fresh on change.
+const SHELL_THEME_MIRROR_KEY = "webos.sys.theme.v1";
+let themeCache: string | null = null;
+
+/** Record the active shell theme for every GA4 event (PII-free theme id). */
+export function setGaTheme(raw: string): void {
+  const t = sanitizeAppKey(raw);
+  if (t) themeCache = t;
+}
+
+function currentTheme(): string {
+  if (themeCache) return themeCache;
+  try {
+    if (typeof localStorage !== "undefined") {
+      const t = sanitizeAppKey(localStorage.getItem(SHELL_THEME_MIRROR_KEY));
+      if (t) {
+        themeCache = t;
+        return t;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return "win10";
+}
+
 /* ------------------------------ state ------------------------------ */
 
 let eventsSent = 0;
@@ -383,6 +418,7 @@ function commonParams(): GaParams {
   const ref = resolveRefInfo();
   const p: GaParams = {
     webos_flavour: currentFlavour(),
+    theme: currentTheme(),
     ref_flavour: ref.flavour,
   };
   if (ref.domain) p.ref_domain = ref.domain;

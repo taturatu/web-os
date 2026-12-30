@@ -8,6 +8,7 @@ import { useInstalledApps } from "../lib/installedApps";
 import { useSupporterAppUnlocked } from "../lib/supporterRewards";
 import { useInstallFlow } from "../lib/installFlow";
 import AppIcon, { LucideGlyph } from "./AppIcon";
+import DiscoverBar from "./DiscoverBar";
 import BatteryIndicator from "./BatteryIndicator";
 import { toggleThemedPanel, useShadePullGesture } from "./ThemedPanel";
 import { useNotifications } from "../lib/notify";
@@ -602,6 +603,15 @@ export default function PhoneShell({ renderApp, onExitToDesktop, variant = "gene
               <p className="text-[15px] font-medium">
                 {now.getMonth() + 1}月{now.getDate()}日（{["日", "月", "火", "水", "木", "金", "土"][now.getDay()]}）
               </p>
+            </div>
+          )}
+          {/* Generic phone home has no search pill of its own (iOS /
+              Android bring theirs above the dock): the compact theme-
+              matched DiscoverBar sits here, below the status bar and
+              clear of the dock / QuickDock (2026-12-30 owner UI pass). */}
+          {variant === "generic" && (
+            <div className="pt-2">
+              <DiscoverBar inline />
             </div>
           )}
           <div className="mx-auto grid w-full max-w-[30rem] flex-1 grid-cols-4 content-start gap-1 overflow-y-auto px-2 pt-2">

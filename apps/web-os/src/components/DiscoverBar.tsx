@@ -5,7 +5,7 @@ import { appById, appTitle } from "../apps/registry";
 import { useWindowManager } from "../wm/WindowManager";
 import { shellThemeOf, useOsSettings } from "../lib/settings";
 import { IS_INSTABOX_FLAVOR } from "../lib/flavor";
-import { useIsWide2xl } from "../lib/useIsMobile";
+import { useIsMobile, useIsNarrowPhone, useIsWide2xl } from "../lib/useIsMobile";
 import { t } from "../lib/i18n";
 import "../lib/i18n/discover";
 
@@ -28,18 +28,34 @@ import "../lib/i18n/discover";
  * Share and 「広告で特典」 already live in components/QuickDock at the
  * bottom-right; this bar does not repeat them.
  *
- * Deliberately small pills only — no full-screen modal, no auto-popup,
- * nothing that blocks the desktop. Windowed shell only (DesktopInner
- * renders it next to <Taskbar />), so the phone shell keeps its own
- * search pill / drawer. Positioned bottom-left on narrower windows and
- * bottom-centre on wide ones so it never runs into QuickDock at the
- * right; the bottom offset clears each theme's own bar / dock.
+ * 2026-12-30 owner UI pass (「全く画面に同化してない」「見切れて出ない」):
+ *  - The bar is no longer a row of white pills. It is ONE glass strip
+ *    drawn with the active theme's own shell tokens (var(--os-surface)
+ *    / --os-text / --os-border / --os-accent — see `.os-discover` in
+ *    index.css), the same colours the taskbar / dock uses, so it melts
+ *    into every theme (win10/11, macOS, Ubuntu, ChromeOS, iPadOS,
+ *    Android Tablet, Win95 bevels, Cyberpunk neon).
+ *  - It never gets cut off: every width keeps the strip inside the
+ *    viewport (max-w-[100vw] + min-w-0), phone widths switch to the
+ *    compact layout (icon-only secondary entries + a short 「検索」
+ *    label) and sit ABOVE the taskbar / below QuickDock with
+ *    env(safe-area-inset-bottom).
+ *  - Below 2xl the Pro banner shares the bottom-left corner, so the
+ *    strip lifts above it (bottom 128px) — the earlier QA fix kept.
+ *  - `phone` renders the same strip inline (not fixed) for the phone
+ *    shell's home screen, see components/PhoneShell.
  */
-export default function DiscoverBar() {
+interface DiscoverBarProps {
+  /** Inline (phone home) mode: no fixed positioning — the phone home
+   *  column places it above the app grid / dock. */
+  inline?: boolean;
+}
+
+export default function DiscoverBar({ inline = false }: DiscoverBarProps) {
   const wm = useWindowManager();
   const settings = useOsSettings();
   const theme = shellThemeOf(settings);
-
+  const phoneWidth = useIsMobile() || useIsNarrowPhone();
   // Clear each theme's own bottom chrome (bar / dock / shelf).
   const bottomByTheme: Record<string, number> = {
     macos: 92,
@@ -54,7 +70,7 @@ export default function DiscoverBar() {
   // down (2026-12-30 QA). Lift the strip above the banner there;
   // from 2xl up it is centred and the banner cannot reach it.
   const wide2xl = useIsWide2xl();
-  const bottom = wide2xl ? themeBottom : Math.max(themeBottom, 124);
+  const desktopBottom = wide2xl ? themeBottom : Math.max(themeBottom, 128);
   // Ubuntu's dock owns the left edge; start the strip after it.
   const leftPad = theme === "ubuntu" ? 60 : 8;
 
@@ -66,70 +82,121 @@ export default function DiscoverBar() {
     else wm.openWindow(app.id, appTitle(app), app.icon);
   };
 
-  const pill =
-    "pointer-events-auto flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-white/90 px-3 text-[12px] font-semibold text-slate-800 shadow-md ring-1 ring-black/10 backdrop-blur-xl transition hover:bg-white active:scale-[0.97] dark:bg-slate-900/85 dark:text-slate-100 dark:ring-white/15 dark:hover:bg-slate-900";
   const feedbackTitle = IS_INSTABOX_FLAVOR
     ? t("フィードバック（この版では送信できません。下書きは端末に残せます）")
     : t("改善点・不具合を伝える（フィードバック）");
 
-  return (
+  // Phone widths get slightly taller tap targets (h-9 / w-9 = 36px);
+  // desktop keeps the compact 32px row inside the 38px strip.
+  const btn =
+    "os-discover-btn flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-[12px] font-semibold focus-visible:outline-none sm:h-8";
+  const iconBtn = `${btn} w-9 px-0 sm:w-auto sm:px-2.5`;
+
+  const bar = (
     <div
-      className="pointer-events-none fixed inset-x-0 z-[8600] flex items-center justify-start 2xl:justify-center"
-      style={{ bottom, left: leftPad, paddingRight: 8 }}
+      className="os-discover pointer-events-auto flex w-fit max-w-full min-w-0 items-center gap-0.5 rounded-full p-0.5"
+      data-tour="discover-bar"
     >
-      <div className="pointer-events-auto flex max-w-full items-center gap-1.5 overflow-x-auto">
-        <button
-          type="button"
-          onClick={() => requestSpotlight()}
-          title={t("Spotlight検索を開く（Ctrl+K）")}
-          aria-label={t("Spotlight検索を開く（Ctrl+K）")}
-          className={`${pill} ring-sky-500/30 dark:ring-sky-400/30`}
-        >
-          <span className="flex text-sky-600 dark:text-sky-300">
-            <LucideGlyph name="search" size={14} />
-          </span>
-          <span className="whitespace-nowrap font-medium">{t("アプリや機能を検索…")}</span>
-          <kbd className="hidden whitespace-nowrap rounded bg-black/[0.07] px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:bg-white/10 dark:text-slate-300 lg:inline">
+      <button
+        type="button"
+        onClick={() => requestSpotlight()}
+        title={t("Spotlight検索を開く（Ctrl+K）")}
+        aria-label={t("Spotlight検索を開く（Ctrl+K）")}
+        className={`os-discover-btn flex h-9 min-w-0 shrink items-center gap-1.5 rounded-full px-3 text-[12px] font-semibold focus-visible:outline-none sm:h-8 sm:px-2.5`}
+      >
+        <span className="os-discover-icon flex shrink-0">
+          <LucideGlyph name="search" size={14} />
+        </span>
+        <span className="min-w-0 truncate whitespace-nowrap font-medium">
+          {phoneWidth ? t("検索") : t("アプリや機能を検索…")}
+        </span>
+        {!phoneWidth && (
+          <kbd className="os-discover-kbd hidden shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] font-semibold lg:inline">
             Ctrl+K
           </kbd>
-        </button>
-        <button
-          type="button"
-          onClick={() => requestGuidedTour()}
-          title={t("30秒ガイドツアーを見る")}
-          aria-label={t("30秒ガイドツアーを見る")}
-          className={pill}
-        >
-          <span className="flex text-sky-600 dark:text-sky-300">
-            <LucideGlyph name="compass" size={14} />
-          </span>
-          <span className="hidden whitespace-nowrap lg:inline">{t("ツアー")}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => openApp("feedback")}
-          title={feedbackTitle}
-          aria-label={feedbackTitle}
-          className={pill}
-        >
-          <span className="flex text-sky-600 dark:text-sky-300">
-            <LucideGlyph name="messages-square" size={14} />
-          </span>
-          <span className="hidden whitespace-nowrap lg:inline">{t("フィードバック")}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => openApp("hubgame")}
-          title={t("ゲームの棚を開く（ゲーム一覧）")}
-          aria-label={t("ゲームの棚を開く（ゲーム一覧）")}
-          className={pill}
-        >
-          <span className="flex text-sky-600 dark:text-sky-300">
-            <LucideGlyph name="gamepad-2" size={14} />
-          </span>
-          <span className="hidden whitespace-nowrap lg:inline">{t("ゲーム")}</span>
-        </button>
+        )}
+      </button>
+      <span className="os-discover-sep h-4 w-px shrink-0" aria-hidden />
+      <button
+        type="button"
+        onClick={() => requestGuidedTour()}
+        title={t("30秒ガイドツアーを見る")}
+        aria-label={t("30秒ガイドツアーを見る")}
+        className={iconBtn}
+      >
+        <span className="os-discover-icon flex shrink-0">
+          <LucideGlyph name="compass" size={14} />
+        </span>
+        <span className="hidden whitespace-nowrap lg:inline">{t("ツアー")}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => openApp("feedback")}
+        title={feedbackTitle}
+        aria-label={feedbackTitle}
+        className={iconBtn}
+      >
+        <span className="os-discover-icon flex shrink-0">
+          <LucideGlyph name="messages-square" size={14} />
+        </span>
+        <span className="hidden whitespace-nowrap lg:inline">{t("フィードバック")}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => openApp("hubgame")}
+        title={t("ゲームの棚を開く（ゲーム一覧）")}
+        aria-label={t("ゲームの棚を開く（ゲーム一覧）")}
+        className={iconBtn}
+      >
+        <span className="os-discover-icon flex shrink-0">
+          <LucideGlyph name="gamepad-2" size={14} />
+        </span>
+        <span className="hidden whitespace-nowrap lg:inline">{t("ゲーム")}</span>
+      </button>
+    </div>
+  );
+
+  if (inline) {
+    // Phone home: rendered inside the home column (PhoneShell) — just
+    // the strip, centred, sized by the column.
+    return (
+      <div className="pointer-events-none mx-auto mb-1.5 flex w-full max-w-[30rem] justify-center px-3">
+        {bar}
       </div>
+    );
+  }
+
+  if (phoneWidth) {
+    // Phone-width windowed shell: compact layout, centred just above
+    // the taskbar. QuickDock sits higher (bottom 132px on phone) and
+    // the Pro banner is hidden there, so nothing overlaps; the safe
+    // area inset keeps it clear of the home indicator.
+    return (
+      <div
+        className="pointer-events-none fixed z-[8600] flex items-center justify-center"
+        style={{
+          bottom: "calc(3.5rem + env(safe-area-inset-bottom))",
+          left: leftPad,
+          right: 8,
+        }}
+      >
+        {bar}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`pointer-events-none fixed z-[8600] flex items-center ${
+        wide2xl ? "justify-center" : "justify-start"
+      }`}
+      style={{
+        bottom: desktopBottom,
+        left: wide2xl ? 0 : leftPad,
+        right: wide2xl ? 0 : 8,
+      }}
+    >
+      {bar}
     </div>
   );
 }

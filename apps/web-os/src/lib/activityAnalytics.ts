@@ -6,11 +6,15 @@
  * action counts — with NO personal data.
  *
  * What is sent (POST <relay>/activity via gateFetch, batched):
- *   { v: 2, sid, flavor, activeMs, wallMs,
+ *   { v: 2, sid, flavor, theme, activeMs, wallMs,
  *     events: [{ t: "app_open"|"url_open"|..., appId?, host?, n? }],
  *     ret?: { interval, bucket, visitCount },
  *     exit: { phase, app?, booted, bootMs, oobeStep?, entryGate? },
  *     appDwellMs?: { [appId]: ms } }
+ *   - theme: the active shell theme id (win10, macos, cyber, …) set by
+ *     setActivityTheme (Desktop calls it whenever the theme changes);
+ *     the relay counts distinct sessions per theme so the owner panel
+ *     can show テーマ別利用数. theme_change events still fire too.
  *   - sid: a random per-tab session id (sessionStorage, no device id,
  *     no cookie, no IP sent by the client; the relay does not store IP
  *     or UA for these records);
@@ -36,7 +40,7 @@
  * and does nothing at import time (vite.config loads the tree in Node).
  */
 import { gateFetch, relayEndpoint } from "./proxyGate";
-import { mirrorActivityToGa, mirrorDwellToGa } from "./gaAnalytics";
+import { mirrorActivityToGa, mirrorDwellToGa, setGaTheme } from "./gaAnalytics";
 import {
   IS_CF_FLAVOR,
   IS_CHROMEOS_FLAVOR,
@@ -60,6 +64,8 @@ const DWELL_SEEN_KEY = "webos.activity.appDwellSeen.v1"; // sessionStorage
 const OOBE_SEEN_KEY = "webos.activity.oobeSeen.v1"; // sessionStorage
 const TOUR_SEEN_KEY = "webos.activity.tourSeen.v1"; // sessionStorage
 const ENTRY_SEEN_KEY = "webos.activity.entrySeen.v1"; // sessionStorage
+const THEME_SEEN_KEY = "webos.activity.themeSeen.v1"; // sessionStorage (themes used this tab session)
+const THEME_KEY = "webos.activity.theme.v1"; // sessionStorage (active theme id)
 
 const FLUSH_INTERVAL_MS = 30_000;
 const MAX_BATCH_EVENTS = 120;
@@ -131,6 +137,10 @@ export interface LocalActivitySummary {
   actions: Partial<Record<ActivityType, number>>;
   apps: Record<string, number>;
   hosts: Record<string, number>;
+  /** Distinct tab sessions that used each shell theme (2026-12-30). */
+  themes: Record<string, number>;
+  /** theme_change events per theme id (2026-12-30). */
+  themeChanges: Record<string, number>;
   days: Record<string, { activeMs: number; actions: number }>;
   exitPhases: Record<string, number>;
   exitApps: Record<string, number>;
@@ -155,6 +165,8 @@ interface LocalStore {
   actions: Partial<Record<ActivityType, number>>;
   apps: Record<string, number>;
   hosts: Record<string, number>;
+  themes: Record<string, number>;
+  themeChanges: Record<string, number>;
   days: Record<string, LocalActivityDay>;
   exits: Record<string, number>;
   exitApps: Record<string, number>;
@@ -180,6 +192,8 @@ function emptyLocal(): LocalStore {
     actions: {},
     apps: {},
     hosts: {},
+    themes: {},
+    themeChanges: {},
     days: {},
     exits: {},
     exitApps: {},
@@ -293,6 +307,9 @@ let flushing = false;
 let timer: number | null = null;
 const lastHostSeen = new Map<string, number>();
 const lastTrackedAt = new Map<string, number>();
+
+// Active shell theme id (setActivityTheme) — reported with every batch.
+let currentTheme: string | null = null;
 
 // Phase / exit context
 let phase = "boot_splash";
@@ -444,6 +461,8 @@ function loadLocal(): LocalStore {
       actions: p.actions && typeof p.actions === "object" ? (p.actions as LocalStore["actions"]) : {},
       apps: p.apps && typeof p.apps === "object" ? (p.apps as Record<string, number>) : {},
       hosts: p.hosts && typeof p.hosts === "object" ? (p.hosts as Record<string, number>) : {},
+      themes: numRecord(p.themes),
+      themeChanges: numRecord(p.themeChanges),
       days: p.days && typeof p.days === "object" ? (p.days as Record<string, LocalActivityDay>) : {},
       exits: numRecord(p.exits),
       exitApps: numRecord(p.exitApps),
@@ -522,6 +541,9 @@ function localRecordEvents(events: ActivityEvent[]): void {
         day.hosts[ev.host] = (day.hosts[ev.host] ?? 0) + n;
         s.hosts[ev.host] = (s.hosts[ev.host] ?? 0) + n;
       }
+      if (ev.t === "theme_change" && ev.appId) {
+        s.themeChanges[ev.appId] = (s.themeChanges[ev.appId] ?? 0) + n;
+      }
       // Funnel counters (local fallback mirrors the relay aggregation):
       // distinct per tab session so re-visits / back steps don't inflate.
       if (ev.t === "oobe_step" && ev.appId) {
@@ -573,6 +595,22 @@ function localRecordActive(ms: number): void {
     day.activeMs += Math.round(ms);
     s.days[dayKey] = day;
     s.totalActiveMs += Math.round(ms);
+    s.updatedAt = Date.now();
+    saveLocal(s);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Theme usage: count distinct tab sessions per theme (local fallback). */
+function localRecordTheme(theme: string): void {
+  try {
+    const seen = sessionSet(THEME_SEEN_KEY);
+    if (seen.has(theme)) return;
+    seen.add(theme);
+    sessionSetSave(THEME_SEEN_KEY, seen);
+    const s = loadLocal();
+    s.themes[theme] = (s.themes[theme] ?? 0) + 1;
     s.updatedAt = Date.now();
     saveLocal(s);
   } catch {
@@ -678,6 +716,8 @@ export function activityLocalSummary(): LocalActivitySummary {
     actions: s.actions,
     apps: s.apps,
     hosts: s.hosts,
+    themes: s.themes,
+    themeChanges: s.themeChanges,
     days,
     exitPhases: s.exits,
     exitApps: s.exitApps,
@@ -805,7 +845,35 @@ export function trackThemeChange(themeId: string): void {
   try {
     const id = sanitizeAppKey(themeId);
     if (!id || !throttled(`theme:${id}`, 400)) return;
+    // Switch the reported theme first so the theme_change event (and
+    // its GA4 mirror) already carries the new theme id.
+    setActivityTheme(id);
     trackAction("theme_change", { appId: id });
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Record the shell theme currently in use (2026-12-30). Called by the
+ * desktop shell whenever the theme changes; every /activity batch then
+ * carries `theme`, and the GA4 mirror adds `theme` to every event, so
+ * the owner panel and GA4 can show usage per theme. Also counts the
+ * theme once per tab session in the local aggregate.
+ */
+export function setActivityTheme(themeId: string): void {
+  try {
+    const id = sanitizeAppKey(themeId);
+    if (!id) return;
+    if (currentTheme === id) return;
+    currentTheme = id;
+    try {
+      sessionStorage.setItem(THEME_KEY, id);
+    } catch {
+      /* ignore */
+    }
+    setGaTheme(id);
+    localRecordTheme(id);
   } catch {
     /* ignore */
   }
@@ -1113,6 +1181,7 @@ interface Batch {
   activeMs: number;
   events: ActivityEvent[];
   wallMs: number;
+  theme?: string;
   ret?: ReturnInfo;
   exit: ExitContext;
   appDwellMs?: Record<string, number>;
@@ -1181,6 +1250,7 @@ function takeBatch(): Batch | null {
     activeMs: Math.round(activeDelta),
     events,
     wallMs: Math.max(0, Math.min(12 * 60 * 60 * 1000, now - sessionStart)),
+    ...(currentTheme ? { theme: currentTheme } : {}),
     exit: currentExit(),
     ...(includeRet && returnInfo ? { ret: returnInfo } : {}),
     ...(hasDwell ? { appDwellMs } : {}),
@@ -1212,6 +1282,7 @@ async function sendBatch(batch: Batch, keepalive: boolean): Promise<void> {
       v: 2,
       sid: getSid(),
       flavor: flavorLabel(),
+      ...(batch.theme ? { theme: batch.theme } : {}),
       activeMs: batch.activeMs,
       wallMs: batch.wallMs,
       events: batch.events,
@@ -1277,6 +1348,15 @@ export function initActivityAnalytics(): void {
   loadStartedAt = sessionStart;
   lastFlushAt = sessionStart;
   getSid();
+  try {
+    const savedTheme = sanitizeAppKey(sessionStorage.getItem(THEME_KEY));
+    if (savedTheme) {
+      currentTheme = savedTheme;
+      setGaTheme(savedTheme);
+    }
+  } catch {
+    /* ignore */
+  }
   loadQueue();
   initReturnVisit();
   syncClock();
@@ -1326,6 +1406,7 @@ export function activityTrackerState(): {
   relayDisabled: boolean;
   phase: string;
   activeApp: string | null;
+  theme: string | null;
   booted: boolean;
   bootMs: number;
 } {
@@ -1335,6 +1416,7 @@ export function activityTrackerState(): {
     relayDisabled,
     phase,
     activeApp,
+    theme: currentTheme,
     booted,
     bootMs,
   };

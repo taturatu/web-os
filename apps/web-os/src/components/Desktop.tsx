@@ -9,7 +9,7 @@ import {
 import { useDevMode } from "../lib/devMode";
 import { useInstallFlow } from "../lib/installFlow";
 import AppIcon, { LucideGlyph } from "./AppIcon";
-import { useIsMobile, useIsNarrowPhone, useIsShortScreen } from "../lib/useIsMobile";
+import { useIsMobile, useIsNarrowPhone, useIsShortScreen, useIsWide2xl } from "../lib/useIsMobile";
 import {
   EXCLUSIVE_WALLPAPERS,
   SHARE_WALLPAPERS,
@@ -54,6 +54,7 @@ import PinMenuHost from "./PinMenu";
 import CustomIconPickerHost from "./CustomIconPicker";
 import QuickDock from "./QuickDock";
 import DiscoverBar from "./DiscoverBar";
+import { setActivityTheme } from "../lib/activityAnalytics";
 import { requestIconPicker } from "../lib/customIcons";
 import WindowOverview from "./WindowOverview";
 import DesksOverview from "./DesksOverview";
@@ -898,6 +899,11 @@ function DesktopInner() {
   const narrowPhone = useIsNarrowPhone();
   const isMobile = useIsMobile() || narrowPhone;
   const isShort = useIsShortScreen();
+  // DiscoverBar (components/DiscoverBar) lifts above the Pro banner
+  // below 2xl (bottom 128px, ~36px tall) — the desktop icon grid keeps
+  // its last row clear of that strip there (2026-12-30, QA noted the
+  // bottom row could sit ~20px from the raised bar at 1366x768).
+  const wide2xl = useIsWide2xl();
   const userDefs = useUserAppDefs();
   const supporterUnlocked = useSupporterAppUnlocked();
   const devMode = useDevMode();
@@ -1524,6 +1530,12 @@ function DesktopInner() {
   // session only; a reload (or re-picking a shell mode in Settings)
   // returns to the phone shell.
   const theme = shellThemeOf(settings);
+  // Theme analytics (2026-12-30): report the active shell theme with
+  // every /activity batch + GA4 event, and count it in the local
+  // aggregate (theme change also fires trackThemeChange in settings).
+  useEffect(() => {
+    setActivityTheme(theme);
+  }, [theme]);
   /** iOS (iPadOS) / iPhone / Android themes: the theme itself is a mobile shell. */
   const mobileTheme = theme === "ios" || theme === "iphone" || theme === "android" || theme === "androidtab";
   const [sessionDesktop, setSessionDesktop] = useState(false);
@@ -1749,7 +1761,7 @@ function DesktopInner() {
     const fixed = deoverlapIconPositions(
       iconPosRef.current,
       rootSize.w,
-      Math.max(0, rootSize.h - 56),
+      Math.max(0, rootSize.h - deskBarReserve),
       cellW,
       cellH,
       blocked,
@@ -1847,6 +1859,11 @@ function DesktopInner() {
   // reserves, and the row count is pinned explicitly instead of
   // auto-fill against an indefinite height. Classic icon mode
   // keeps its historic geometry (cell = base, rows = 0 = unused).
+  // DiscoverBar (bottom strip): 104px from the bottom edge from 2xl
+  // up (theme bar + the strip) and 176px below 2xl, where the strip
+  // lifts above the Pro banner — the desktop icon field keeps clear
+  // of it on every theme (2026-12-30 UI pass).
+  const deskBarReserve = wide2xl ? 104 : 176;
   const tileFit = (() => {
     const base = cellW;
     if (!tileMode || !pcDesktop || rootSize.w <= 0 || rootSize.h <= 0) {
@@ -1854,7 +1871,7 @@ function DesktopInner() {
     }
     const gap = 8;
     const topReserve = theme === "macos" ? 36 : theme === "ubuntu" ? 40 : 8;
-    const bottomReserve = theme === "macos" ? 136 : 64;
+    const bottomReserve = theme === "macos" ? (wide2xl ? 140 : 176) : deskBarReserve; 
     const availW = Math.max(0, rootSize.w - 16 - reserveL - reserveR);
     const availH = Math.max(0, rootSize.h - topReserve - bottomReserve);
     const count = Math.max(1, gridItems.length);
@@ -1903,9 +1920,9 @@ function DesktopInner() {
   dragCtxRef.current = {
     autoArrange,
     w: rootSize.w,
-    // Keep free icons clear of the bottom bar, like the grid's
-    // maxHeight does; the clamp still keeps them on screen.
-    h: Math.max(0, rootSize.h - 56),
+    // Keep free icons clear of the bottom bar + DiscoverBar, like
+    // the grid's maxHeight does; the clamp still keeps them on screen.
+    h: Math.max(0, rootSize.h - deskBarReserve),
     cellW,
     cellH,
     tile: tileMode,
@@ -2695,7 +2712,7 @@ function DesktopInner() {
                       // pass): anchor the column-flow grid to the
                       // right so new columns grow leftward.
                       top: "2.25rem",
-                      maxHeight: "calc(100% - 8.5rem)",
+                      maxHeight: wide2xl ? "calc(100% - 11rem)" : "calc(100% - 13.5rem)",
                       left: "auto",
                       right: "0.5rem",
                     }
@@ -2704,9 +2721,9 @@ function DesktopInner() {
                         top: "2.5rem",
                         left: "4rem",
                         maxWidth: "calc(100% - 4.5rem)",
-                        maxHeight: "calc(100% - 3rem)",
+                        maxHeight: wide2xl ? "calc(100% - 6.5rem)" : "calc(100% - 13.5rem)",
                       }
-                    : { maxHeight: "calc(100% - 6.5rem)" }),
+                    : { maxHeight: wide2xl ? "calc(100% - 7.25rem)" : "calc(100% - 11.5rem)" }),
               }
         }
       >
@@ -2923,7 +2940,7 @@ function DesktopInner() {
             ...(theme === "macos"
               ? {
                   top: "2.25rem",
-                  maxHeight: "calc(100% - 8.5rem)",
+                  maxHeight: wide2xl ? "calc(100% - 11rem)" : "calc(100% - 13.5rem)",
                   left: "auto",
                   right: `calc(0.5rem + ${reserveR}px)`,
                   maxWidth: `calc(100% - 1rem - ${reserveL + reserveR}px)`,
@@ -2933,12 +2950,12 @@ function DesktopInner() {
                     top: "2.5rem",
                     left: `calc(4rem + ${reserveL}px)`,
                     maxWidth: `calc(100% - 4.5rem - ${reserveL + reserveR}px)`,
-                    maxHeight: "calc(100% - 3rem)",
+                    maxHeight: wide2xl ? "calc(100% - 6.5rem)" : "calc(100% - 13.5rem)",
                   }
                 : {
                     left: `calc(0.5rem + ${reserveL}px)`,
                     maxWidth: `calc(100% - 1rem - ${reserveL + reserveR}px)`,
-                    maxHeight: "calc(100% - 4rem)",
+                    maxHeight: wide2xl ? "calc(100% - 7rem)" : "calc(100% - 11.5rem)",
                   }),
             // Tile mode at the 64px floor with a huge field:
             // scroll inside the grid instead of spilling.
@@ -2969,7 +2986,7 @@ function DesktopInner() {
             clampIconPos(
               iconPos[item.key],
               rootSize.w || 9999,
-              rootSize.h ? Math.max(0, rootSize.h - 56) : 9999,
+              rootSize.h ? Math.max(0, rootSize.h - deskBarReserve) : 9999,
               cellW,
               cellH,
             ),

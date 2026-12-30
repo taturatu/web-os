@@ -14,7 +14,16 @@ import {
   type ActivityType,
   type LocalActivitySummary,
 } from "../lib/activityAnalytics";
+import { SHELL_THEMES } from "../lib/settings";
 import { t } from "../lib/i18n";
+
+/** Theme id -> proper name (win10 -> Windows 10, cyber -> Cyberpunk, …). */
+const THEME_NAMES: Record<string, string> = Object.fromEntries(
+  SHELL_THEMES.map((th) => [th.id, th.name]),
+);
+function themeLabel(id: string): string {
+  return THEME_NAMES[id] ? `${THEME_NAMES[id]} (${id})` : id;
+}
 
 /**
  * Dwell-time + action analytics panel (2026-12-29, owner request).
@@ -530,6 +539,60 @@ function AppDwellSection({ data }: { data: DwellData }) {
   );
 }
 
+/* --------------------------- theme usage --------------------------- */
+
+interface ThemeData {
+  themes?: Record<string, number>;
+  themeChange?: Record<string, number>;
+}
+
+function ThemeSection({ data }: { data: ThemeData }) {
+  const rows = sortedEntries(data.themes ?? {});
+  const changes = sortedEntries(data.themeChange ?? {});
+  const total = rows.reduce((s, [, v]) => s + v, 0);
+  const isEmpty = rows.length === 0 && changes.length === 0;
+  return (
+    <div className={`${CARD} p-4`}>
+      <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">
+        {t("テーマ別の利用数（使用セッション数・テーマ変更回数）")}
+      </h3>
+      {isEmpty ? (
+        <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("まだテーマの記録がありません。")}</p>
+      ) : (
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <div>
+            <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+              {t("使われたテーマ（セッション数）")}
+              {total > 0 && (
+                <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400">
+                  {t("合計")} {fmtNum(total)} {t("セッション")}
+                </span>
+              )}
+            </h4>
+            {rows.length === 0 ? (
+              <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("記録なし")}</p>
+            ) : (
+              <BarRows
+                rows={rows.map(([k, v]) => ({ label: themeLabel(k), value: v, sub: t("セッション") }))}
+              />
+            )}
+          </div>
+          <div>
+            <h4 className="text-[11px] font-bold text-slate-600 dark:text-slate-300">{t("テーマ変更の回数")}</h4>
+            {changes.length === 0 ? (
+              <p className="mt-2 text-[12px] text-slate-500 dark:text-slate-400">{t("記録なし")}</p>
+            ) : (
+              <BarRows
+                rows={changes.map(([k, v]) => ({ label: themeLabel(k), value: v, sub: t("回") }))}
+              />
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ------------------------------- local ------------------------------- */
 
 function LocalFallback({ local }: { local: LocalActivitySummary }) {
@@ -571,6 +634,7 @@ function LocalFallback({ local }: { local: LocalActivitySummary }) {
             <OobeSection data={local} />
             <ReturnSection data={local} />
             <AppDwellSection data={local} />
+            <ThemeSection data={{ themes: local.themes, themeChange: local.themeChanges }} />
             <ActionCounts actions={local.actions} />
           </div>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -651,6 +715,7 @@ function Dashboard({ stats }: { stats: ActivityStats }) {
       <OobeSection data={stats} />
       <ReturnSection data={stats} />
       <AppDwellSection data={stats} />
+      <ThemeSection data={{ themes: stats.themes, themeChange: stats.byApp?.theme_change }} />
 
       <div className={`${CARD} p-4`}>
         <h3 className="text-xs font-bold text-slate-600 dark:text-slate-300">{t("滞在時間の分布（アクティブ時間・セッション単位）")}</h3>
