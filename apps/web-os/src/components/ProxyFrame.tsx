@@ -35,11 +35,14 @@ import { ensureGate } from "../lib/proxyGate";
  * never touches the proxied document, and the proxied document can
  * never touch the shell.
  *
- * The frame remounts (React key) exactly where the old raw iframe
- * did: tab switches and explicit reloads in the Browser, the reload
- * button in the service apps. In-page navigations arrive as onNav
- * events; the initial URL is handed to the host at init and later
- * changes of the `initialUrl` prop are sent as navigate commands.
+ * The frame remounts (React key) only on hard resets (Retry / host
+ * reload); the Browser's frame is persistent across tab switches
+ * (perf-client1, 2026-12-30) and is navigated through initialUrl.
+ * In-page navigations arrive as onNav events; the initial URL is
+ * handed to the host at init and later changes of the `initialUrl`
+ * prop are sent as navigate commands (an empty initialUrl — start
+ * page or a gated URL — sends nothing: the frame just keeps showing
+ * whatever it had, hidden behind the start page).
  */
 
 export type ProxyBridgeMode = "browser" | "service" | "scratch" | "ocha";
@@ -417,10 +420,14 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Later changes of the target URL (address-bar navigation in the
-  // Browser changes srcUrl without remounting) become navigate
-  // commands once the host is up.
+  // Later changes of the target URL (address-bar navigation, or a
+  // tab switch of a persistent frame) become navigate commands once
+  // the host is up. An empty initialUrl (start page / gated URL)
+  // sends nothing and leaves lastInitialUrlRef pointing at the URL
+  // the frame actually holds, so coming back to the same URL does
+  // not reload the page the frame is still showing.
   useEffect(() => {
+    if (!props.initialUrl) return;
     if (props.initialUrl === lastInitialUrlRef.current) return;
     lastInitialUrlRef.current = props.initialUrl;
     if (phaseRef.current === "ready") {

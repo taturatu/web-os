@@ -720,7 +720,7 @@ async function initProxyOnce(): Promise<void> {
 
 export function initProxy(): Promise<void> {
   if (initPromise) return initPromise;
-  initPromise = (async () => {
+  const p = (async () => {
     try {
       await initProxyOnce();
     } catch (firstError) {
@@ -732,7 +732,14 @@ export function initProxy(): Promise<void> {
       await initProxyOnce();
     }
   })();
-  return initPromise;
+  initPromise = p;
+  // Lazy-init (perf-client1, 2026-12-30): downloads now start this on
+  // demand, so a final failure must not leave a permanently rejected
+  // promise behind — the next download attempt gets a fresh try.
+  p.catch(() => {
+    if (initPromise === p) initPromise = null;
+  });
+  return p;
 }
 
 /** Forget a failed init so the UI retry button can start over cleanly. */
@@ -752,6 +759,12 @@ export function resetProxyInit(): void {
  * self-hosted is back the next refresh returns to it.
  */
 export async function refreshTransport(): Promise<void> {
+  // Lazy shell init (perf-client1, 2026-12-30): the shell-origin
+  // transport exists only after a proxied download started initProxy.
+  // Nothing to refresh before that — and calling applyTransport here
+  // would wake the shell Bare-Mux worker / Wisp probe that the lazy
+  // init is meant to keep dormant (e.g. on every visibilitychange).
+  if (!initPromise) return;
   await selectWispEndpoint({ force: true });
   await applyTransport();
 }

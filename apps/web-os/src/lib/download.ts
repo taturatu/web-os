@@ -25,7 +25,7 @@
  * Either way the file is also mirrored into the user's virtual file
  * system (「ダウンロード」 folder — see importDownloadToVfs below).
  */
-import { getBareClient, isProxiedUrl, unproxiedUrl } from "./proxy";
+import { getBareClient, initProxy, isProxiedUrl, unproxiedUrl } from "./proxy";
 import {
   ensureDirWritePermission,
   fsAccessSupported,
@@ -315,6 +315,13 @@ async function fetchBareWithDeathRetry(
   target: string,
   cookie?: string,
 ): Promise<Awaited<ReturnType<ReturnType<typeof getBareClient>["fetch"]>>> {
+  // Lazy shell transport (perf-client1, 2026-12-30): the Browser no
+  // longer runs initProxy at launch (it duplicated the proxy host's
+  // UV bundle + Bare-Mux worker + libcurl WASM on the shell origin).
+  // The first proxied download — from the Browser or an attachment
+  // navigation (lib/attachmentDownloads) — brings it up here. Cached:
+  // repeat calls are a resolved promise.
+  await initProxy();
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= TRANSPORT_DEATH_DELAYS_MS.length; attempt++) {
     try {

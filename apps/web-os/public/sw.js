@@ -2406,6 +2406,282 @@ function rewriteBareSpecifiersInJs(text, entries, cfg) {
     .replace(/(\bimport\s*\(\s*["'])([^"']+)(["'])/g, swap);
 }
 
+/* Streaming import-map repair (perf-client1, 2026-12-30).
+ *
+ * maybeRepairImportMap used to run response.clone().text() on EVERY
+ * HTML/JS response up to 2 MB before even checking for an import
+ * map. Reading the clone to the end makes the tee buffer the whole
+ * body for the untouched branch anyway, so every script and every
+ * navigation paid a full buffer + UTF-8 decode + regex scan for a
+ * repair that almost never applies.
+ *
+ * Both halves now repair as a stream (same latin1 byte-mapping +
+ * holdback technique as makeLabelRepairStream above):
+ *  - JS: bytes pass through untouched unless a "../" specifier (or,
+ *    for a document with a registered import map, a bare specifier
+ *    the map knows) actually appears. Matches crossing a chunk
+ *    boundary are deferred whole with a 1 KB holdback tail.
+ *  - HTML: the document streams through until a
+ *    <script ... type="importmap" ...> tag appears; only that map's
+ *    body (up to its </script>) is buffered, then rewritten.
+ * A document/module without an import map is never buffered. */
+const IMPORTMAP_JS_HOLDBACK = 1024;
+const PARENT_IMPORT_PATTERNS = [
+  /(\bfrom\s*["'])(\.\.\/[^"']*)(["'])/g,
+  /(\bimport\s*["'])(\.\.\/[^"']*)(["'])/g,
+  /(\bimport\s*\(\s*["'])(\.\.\/[^"']*)(["'])/g,
+];
+const BARE_IMPORT_PATTERNS = [
+  /(\bfrom\s*["'])([^"']+)(["'])/g,
+  /(\bimport\s*["'])([^"']+)(["'])/g,
+  /(\bimport\s*\(\s*["'])([^"']+)(["'])/g,
+];
+
+/** The two JS repairs (the same rewrites repairParentImportsInJs and
+ *  rewriteBareSpecifiersInJs did to the whole body before). */
+function applyImportMapJsRepairs(text, moduleUrl, cfg, entries) {
+  let out = text;
+  if (out.includes("../")) out = repairParentImportsInJs(out, moduleUrl, cfg);
+  if (entries) out = rewriteBareSpecifiersInJs(out, entries, cfg);
+  return out;
+}
+
+/** Match ranges in `text` that a repair would change: the stream
+ *  defers any match crossing its emit boundary until it is whole. */
+function importMapRepairRanges(text, entries) {
+  const ranges = [];
+  for (const re of PARENT_IMPORT_PATTERNS) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      ranges.push([m.index, m.index + m[0].length]);
+      if (m[0].length === 0) re.lastIndex++;
+    }
+  }
+  if (entries) {
+    for (const re of BARE_IMPORT_PATTERNS) {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        if (isBareSpecifier(m[2])) ranges.push([m.index, m.index + m[0].length]);
+        if (m[0].length === 0) re.lastIndex++;
+      }
+    }
+  }
+  return ranges;
+}
+
+function makeImportMapJsStream(moduleUrl, cfg, entries, counters) {
+  let carry = "";
+  let passthrough = false;
+  return new TransformStream({
+    transform(chunk, controller) {
+      if (passthrough) {
+        controller.enqueue(chunk);
+        return;
+      }
+      try {
+        carry += bytesToLatin1(chunk);
+        let cut = Math.max(0, carry.length - IMPORTMAP_JS_HOLDBACK);
+        // Defer every match that straddles the emit boundary, whole.
+        const ranges = importMapRepairRanges(carry, entries);
+        for (let guard = 0; guard < 64; guard++) {
+          let moved = false;
+          for (const [st, en] of ranges) {
+            if (st < cut && en > cut) {
+              cut = st;
+              moved = true;
+            }
+          }
+          if (!moved) break;
+        }
+        if (cut > 0) {
+          const head = carry.slice(0, cut);
+          carry = carry.slice(cut);
+          const repaired = applyImportMapJsRepairs(head, moduleUrl, cfg, entries);
+          if (repaired !== head && counters) {
+            counters.jsRewritten = (counters.jsRewritten || 0) + 1;
+          }
+          controller.enqueue(latin1ToBytes(repaired));
+        }
+      } catch {
+        // A repair failure must never break the asset: send what is
+        // left untouched and pass every later chunk straight through.
+        passthrough = true;
+        if (carry) {
+          controller.enqueue(latin1ToBytes(carry));
+          carry = "";
+        }
+        controller.enqueue(chunk);
+      }
+    },
+    flush(controller) {
+      if (passthrough || !carry) return;
+      try {
+        const repaired = applyImportMapJsRepairs(carry, moduleUrl, cfg, entries);
+        if (repaired !== carry && counters) {
+          counters.jsRewritten = (counters.jsRewritten || 0) + 1;
+        }
+        controller.enqueue(latin1ToBytes(repaired));
+      } catch {
+        controller.enqueue(latin1ToBytes(carry));
+      }
+      carry = "";
+    },
+  });
+}
+
+const HTML_IMPORTMAP_OPEN_RE = /\btype\s*=\s*["']importmap["']/i;
+const HTML_STREAM_TAIL = 16;
+
+function makeImportMapHtmlStream(documentUrl, cfg, counters) {
+  const docEntries = new Map();
+  let carry = "";
+  let state = "text"; // text | tag | body | pass
+  let bodyChunks = [];
+  let bodyLen = 0;
+
+  const emitMap = (controller, closeTag) => {
+    // The map body is UTF-8 text: decode, rewrite the JSON, encode.
+    let raw = new Uint8Array(bodyLen);
+    let off = 0;
+    for (const c of bodyChunks) {
+      raw.set(c, off);
+      off += c.length;
+    }
+    bodyChunks = [];
+    bodyLen = 0;
+    let outBytes = raw;
+    try {
+      const text = new TextDecoder().decode(raw);
+      const rewritten = rewriteImportMapJson(text, documentUrl, cfg, docEntries);
+      if (rewritten !== null) outBytes = new TextEncoder().encode(rewritten);
+    } catch {
+      outBytes = raw;
+    }
+    controller.enqueue(outBytes);
+    controller.enqueue(latin1ToBytes(closeTag));
+    if (docEntries.size > 0) rememberImportMap(documentUrl, docEntries);
+  };
+
+  const process = (controller) => {
+    for (;;) {
+      if (state === "pass") {
+        if (carry) {
+          controller.enqueue(latin1ToBytes(carry));
+          carry = "";
+        }
+        return;
+      }
+      if (state === "text") {
+        const idx = carry.toLowerCase().indexOf("<script");
+        if (idx === -1) {
+          const keep = Math.min(carry.length, HTML_STREAM_TAIL);
+          const emitLen = carry.length - keep;
+          if (emitLen > 0) {
+            controller.enqueue(latin1ToBytes(carry.slice(0, emitLen)));
+            carry = carry.slice(emitLen);
+          }
+          return;
+        }
+        if (idx > 0) {
+          controller.enqueue(latin1ToBytes(carry.slice(0, idx)));
+          carry = carry.slice(idx);
+        }
+        state = "tag";
+        continue;
+      }
+      if (state === "tag") {
+        const gt = carry.indexOf(">");
+        if (gt === -1) {
+          if (carry.length > 8192) {
+            // not a real tag opener — release one byte and keep scanning
+            controller.enqueue(latin1ToBytes(carry.slice(0, 1)));
+            carry = carry.slice(1);
+            state = "text";
+            continue;
+          }
+          return;
+        }
+        const tag = carry.slice(0, gt + 1);
+        carry = carry.slice(gt + 1);
+        controller.enqueue(latin1ToBytes(tag));
+        if (HTML_IMPORTMAP_OPEN_RE.test(tag)) {
+          counters.htmlMapSeen = (counters.htmlMapSeen || 0) + 1;
+          state = "body";
+          bodyChunks = [];
+          bodyLen = 0;
+        } else {
+          state = "text";
+        }
+        continue;
+      }
+      // state === "body"
+      const ci = carry.toLowerCase().indexOf("</script");
+      if (ci === -1) {
+        const keep = Math.min(carry.length, HTML_STREAM_TAIL);
+        const take = carry.length - keep;
+        if (take > 0) {
+          const bytes = latin1ToBytes(carry.slice(0, take));
+          bodyChunks.push(bytes);
+          bodyLen += bytes.length;
+          carry = carry.slice(take);
+        }
+        if (bodyLen > IMPORTMAP_JS_MAX_BYTES) {
+          // runaway (unclosed) body — give up and stream the rest as-is
+          for (const b of bodyChunks) controller.enqueue(b);
+          bodyChunks = [];
+          bodyLen = 0;
+          state = "pass";
+        }
+        return;
+      }
+      if (ci > 0) {
+        const bytes = latin1ToBytes(carry.slice(0, ci));
+        bodyChunks.push(bytes);
+        bodyLen += bytes.length;
+        carry = carry.slice(ci);
+      }
+      const gt = carry.indexOf(">");
+      if (gt === -1) return; // wait for the rest of the close tag
+      const closeTag = carry.slice(0, gt + 1);
+      carry = carry.slice(gt + 1);
+      emitMap(controller, closeTag);
+      state = "text";
+    }
+  };
+
+  return new TransformStream({
+    transform(chunk, controller) {
+      try {
+        carry += bytesToLatin1(chunk);
+        process(controller);
+      } catch {
+        // Never break the document for a repair failure.
+        state = "pass";
+        if (carry) {
+          controller.enqueue(latin1ToBytes(carry));
+          carry = "";
+        }
+        controller.enqueue(chunk);
+      }
+    },
+    flush(controller) {
+      if (state === "body") {
+        // unclosed map script: emit the buffered body and tail as-is
+        for (const b of bodyChunks) controller.enqueue(b);
+        bodyChunks = [];
+        bodyLen = 0;
+      }
+      if (carry) {
+        controller.enqueue(latin1ToBytes(carry));
+        carry = "";
+      }
+      if (docEntries.size > 0) rememberImportMap(documentUrl, docEntries);
+    },
+  });
+}
+
 async function maybeRepairImportMap(response, request, knownLength) {
   try {
     const cfg = self.__uv$config;
@@ -2416,48 +2692,39 @@ async function maybeRepairImportMap(response, request, knownLength) {
     if (!isHtml && !isJs) return response;
     // knownLength is the ORIGINAL response's content-length,
     // captured in guardedFetch before the repair chain deleted
-    // the header (importmap-size1). Oversized JS is returned
-    // exactly as received — still streaming — instead of being
-    // buffered whole by the clone().text() below.
+    // the header (importmap-size1). Oversized bodies are returned
+    // exactly as received — still streaming.
     const len = knownLength || Number(response.headers.get("content-length") || 0);
     if (len > IMPORTMAP_JS_MAX_BYTES) return response;
     const target = displayUrl(request.url);
     const counters = (self.__mapCounters = self.__mapCounters || {});
+    if (isHtml) {
+      // Stream the document through the map rewrite (perf-client1):
+      // no clone().text() full buffer — pages without an import map
+      // pass through byte-identical as a stream.
+      const headers = new Headers(response.headers);
+      headers.delete("content-length");
+      headers.delete("content-encoding");
+      return new Response(
+        response.body.pipeThrough(makeImportMapHtmlStream(target, cfg, counters)),
+        { status: response.status, statusText: response.statusText, headers },
+      );
+    }
     // After an SW nap the maps may still be restoring; this path is
     // async already, so wait for the mirror before consulting them.
-    if (isJs && importMapByDoc.size === 0) await restoreImportMaps();
-    const entries = isJs ? importMapForRequest(request, target) : null;
-    if (isJs) {
-      counters.jsSeen = (counters.jsSeen || 0) + 1;
-      if (entries) counters.jsMapHit = (counters.jsMapHit || 0) + 1;
-    }
-    const text = await response.clone().text();
-    let repaired = text;
-    if (isHtml) {
-      if (!/\btype\s*=\s*["']importmap["']/.test(text)) return response;
-      counters.htmlMapSeen = (counters.htmlMapSeen || 0) + 1;
-      const docEntries = new Map();
-      repaired = repairImportMapsInHtml(text, target, cfg, docEntries);
-      rememberImportMap(target, docEntries);
-    } else {
-      if (!text.includes("../") && !entries) return response;
-      if (text.includes("../")) {
-        repaired = repairParentImportsInJs(repaired, target, cfg);
-      }
-      if (entries) {
-        repaired = rewriteBareSpecifiersInJs(repaired, entries, cfg);
-      }
-      if (repaired !== text) counters.jsRewritten = (counters.jsRewritten || 0) + 1;
-    }
-    if (repaired === text) return response;
+    if (importMapByDoc.size === 0) await restoreImportMaps();
+    const entries = importMapForRequest(request, target);
+    counters.jsSeen = (counters.jsSeen || 0) + 1;
+    if (entries) counters.jsMapHit = (counters.jsMapHit || 0) + 1;
+    // Untouched JS streams through byte-for-byte; the stream only
+    // rewrites actual matches (perf-client1).
     const headers = new Headers(response.headers);
     headers.delete("content-length");
     headers.delete("content-encoding");
-    return new Response(repaired, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
+    return new Response(
+      response.body.pipeThrough(makeImportMapJsStream(target, cfg, entries, counters)),
+      { status: response.status, statusText: response.statusText, headers },
+    );
   } catch {
     return response;
   }

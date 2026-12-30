@@ -8,10 +8,8 @@ import {
   getRememberedEngine,
   getTransportEngine,
   hasManualEngineChoice,
-  initProxy,
   refreshTransport,
   rememberEngineForHost,
-  resetProxyInit,
   setPathMode as setPathModePref,
   setTransportEngine,
   type PathMode,
@@ -1137,24 +1135,15 @@ export default function BrowserApp() {
   /** Bumped on every (re)start so the "starting" watchdog gets a fresh window per attempt. */
   const [startEpoch, setStartEpoch] = useState(0);
 
-  // Origin isolation: proxyState now follows the ProxyFrame HOST's
-  // phase (onState below) — the host owns the browsing proxy (UV
-  // service worker + transport on the proxy origin). The shell-side
-  // initProxy still runs to warm the download transport (BareClient),
-  // whose failures surface through the download UI itself.
-  const startProxy = useCallback(() => {
-    void initProxy().catch(() => {
-      /* downloads report their own errors */
-    });
-  }, []);
-
-  useEffect(() => {
-    startProxy();
-  }, [startProxy]);
-
+  // Origin isolation: proxyState follows the ProxyFrame HOST's phase
+  // (onState below) — the host owns the browsing proxy (UV service
+  // worker + transport on the proxy origin). The shell-side initProxy
+  // (download transport only) is NOT run at launch anymore
+  // (perf-client1, 2026-12-30): it used to load a second UV bundle +
+  // Bare-Mux worker + libcurl WASM on the shell origin beside the
+  // host's at every Browser launch. lib/download.ts lazy-inits it on
+  // the first proxied download instead.
   const retryProxy = useCallback(() => {
-    resetProxyInit();
-    void initProxy().catch(() => {});
     setProxyState("starting");
     setProxyError("");
     setStartEpoch((n) => n + 1);
@@ -1286,6 +1275,27 @@ export default function BrowserApp() {
   const openOriginalYohaland = useCallback(() => {
     bypassYohaland(yohalandKey);
   }, [bypassYohaland, yohalandKey]);
+  // Does the active tab give the (single, persistent) proxy frame a
+  // real URL? False for the start page and for gated URLs (rx /
+  // browse allowance / Yohaland) whose initialUrl is "".
+  const activeFrameTarget =
+    activeTab &&
+    !(
+      activeTab.srcUrl === START_PAGE_URL ||
+      yohalandActive ||
+      (rxSiteGate(activeTab.srcUrl) != null && !rxPro) ||
+      (!browsePass.active && wouldBlockBrowse(activeTab.srcUrl, browsePass.state))
+    )
+      ? activeTab.srcUrl
+      : "";
+  /**
+   * The URL the persistent frame is allowed to show. While empty (start
+   * page / gated URL) the frame may still display the previous tab's
+   * page hidden — its nav/probe messages must not be attributed to
+   * this tab.
+   */
+  const frameHasTargetRef = useRef(false);
+  frameHasTargetRef.current = activeFrameTarget !== "";
   // Split pane tab (raw): only a real, distinct tab counts; the
   // integrity effect below repairs splitTabId when it stops pointing
   // at one. The mobile-view suppression is applied where viewMode is
@@ -1521,6 +1531,29 @@ export default function BrowserApp() {
   }, []);
 
   /**
+   * Reload a tab's page. The main ProxyFrame is a single persistent
+   * frame (perf-client1, 2026-12-30) — no longer remounted by a
+   * reloadKey — so for the active tab the reload is an in-place
+   * "reload" command to the host (ProxyFrame.reloadFrame): the host's
+   * own boot (SW + transport + gate) is kept and only the inner page
+   * reloads. The reloadKey bump still runs: it resets the load
+   * watchdog and remounts a split-pane frame (whose key still
+   * includes reloadKey).
+   */
+  const reloadTab = useCallback(
+    (tabId: number) => {
+      updateTab(tabId, (t) => ({ ...t, reloadKey: t.reloadKey + 1 }));
+      if (tabId === activeTabIdRef.current) {
+        const tab = tabsRef.current.find((t) => t.id === tabId);
+        if (tab && tab.srcUrl && tab.srcUrl !== START_PAGE_URL) {
+          proxyFrameRef.current?.reloadFrame();
+        }
+      }
+    },
+    [updateTab],
+  );
+
+  /**
    * Tabs whose next iframe load was commanded by us (address bar, back /
    * forward, reload, tab switch). For those loads, a URL that differs from
    * the history entry (e.g. a redirect) REPLACES the entry; loads we did
@@ -1543,7 +1576,7 @@ export default function BrowserApp() {
       if (next === prev) {
         if (reloadTabId != null) {
           expectingRef.current.add(reloadTabId);
-          updateTab(reloadTabId, (t) => ({ ...t, reloadKey: t.reloadKey + 1 }));
+          reloadTab(reloadTabId);
         }
         return true;
       }
@@ -1558,7 +1591,7 @@ export default function BrowserApp() {
         setTransportState(next);
         if (reloadTabId != null) {
           expectingRef.current.add(reloadTabId);
-          updateTab(reloadTabId, (t) => ({ ...t, reloadKey: t.reloadKey + 1 }));
+          reloadTab(reloadTabId);
         }
         return true;
       } catch {
@@ -1574,7 +1607,7 @@ export default function BrowserApp() {
         setSwitchingTransport(false);
       }
     },
-    [updateTab],
+    [reloadTab],
   );
 
   /**
@@ -1615,7 +1648,7 @@ export default function BrowserApp() {
           .then(() => {
             void refreshTransport().catch(() => {});
             expectingRef.current.add(tabId);
-            updateTab(tabId, (t) => ({ ...t, reloadKey: t.reloadKey + 1 }));
+            reloadTab(tabId);
           })
           .catch(() => {
             /* stay on the error page; the user can reload manually */
@@ -1664,7 +1697,7 @@ export default function BrowserApp() {
       resetServiceWorkerAndReload(() => proxyFrameRef.current?.resetHost());
       return true;
     },
-    [updateTab, switchAppliedEngine],
+    [reloadTab, switchAppliedEngine],
   );
 
   /**
@@ -1770,7 +1803,7 @@ export default function BrowserApp() {
   };
   const reload = () => {
     expectingRef.current.add(activeTabId);
-    updateTab(activeTabId, (t) => ({ ...t, reloadKey: t.reloadKey + 1 }));
+    reloadTab(activeTabId);
   };
 
   /**
@@ -1895,6 +1928,11 @@ export default function BrowserApp() {
   const handleHostNav = useCallback((nav: ProxyNav) => {
     const real = nav.realUrl;
     if (!real) return;
+    // Persistent frame: while the active tab is on the start page (or a
+    // gated URL with no frame target), the frame may still show the
+    // previous tab's page hidden — its nav reports belong to no visible
+    // tab and must not land in this tab's history.
+    if (!frameHasTargetRef.current) return;
     // Restricted site route reached by an in-page navigation:
     // the page has already loaded inside the host, so reset the
     // host to unload it at once, refuse the history entry, and
@@ -2100,6 +2138,13 @@ export default function BrowserApp() {
    *  and the success bookkeeping. */
   const handleHostProbe = useCallback(
     (probe: ProxyProbe) => {
+      // Same persistent-frame guard as handleHostNav: probes from the
+      // hidden previous page must not drive the start-page tab's state.
+      if (!frameHasTargetRef.current) {
+        lastProbeRef.current = null;
+        setPageLoading(false);
+        return;
+      }
       lastProbeRef.current = probe;
       setPageLoading(probe.readyState === "loading");
       evaluateErrorProbe(probe);
@@ -2202,12 +2247,12 @@ export default function BrowserApp() {
     void heal
       .then(() => {
         expectingRef.current.add(tabId);
-        updateTab(tabId, (t) => ({ ...t, reloadKey: t.reloadKey + 1 }));
+        reloadTab(tabId);
       })
       .catch(() => {
         setTransportMsg(tr("再接続できませんでした。もう一度押すと Web OS を再読み込みします。"));
       });
-  }, [updateTab]);
+  }, [reloadTab]);
 
   // Loading watchdog: a new commanded load starts the clock; the poll
   // below flags the tab as stuck when its document is still "loading"
@@ -2517,8 +2562,10 @@ export default function BrowserApp() {
   );
 
   const switchTab = (id: number) => {
-    // The single iframe remounts on tab switch, so the tab's page loads
-    // again — align the applied engine with that tab's host memory first.
+    // Persistent frame (perf-client1, 2026-12-30): a tab switch navigates
+    // the single host frame via the initialUrl prop change instead of
+    // remounting it — align the applied engine with that tab's host
+    // memory first.
     const tab = tabsRef.current.find((t) => t.id === id);
     const url = tab?.history[tab.index];
     const act = () => {
@@ -3801,7 +3848,9 @@ export default function BrowserApp() {
           currentUrl !== START_PAGE_URL && <ProxyProgressBar />}
         <div className="flex h-full min-h-0">
           <div className="relative flex min-w-0 flex-1 flex-col">
-        {proxyState === "ready" && activeTab && currentUrl === START_PAGE_URL && (
+        {/* Start page is not gated on proxyState (perf-client1): it
+            renders at once while the persistent host boots behind it. */}
+        {activeTab && currentUrl === START_PAGE_URL && (
           <div className={cb ? "flex h-full flex-col items-center justify-center gap-6 bg-white px-6" : "flex h-full flex-col items-center justify-center gap-6 bg-white px-6 dark:bg-[#202124]"}>
             <div className={cb ? "text-5xl font-medium tracking-tight text-[#202124]" : "text-5xl font-medium tracking-tight text-slate-700 dark:text-slate-100"}>
               {browserBrandName()}
@@ -3897,21 +3946,16 @@ export default function BrowserApp() {
               Session retention: proxied login cookies live at the
               proxy origin (its service worker / cookie store is
               shared by every host frame), so a login survives tab
-              switches even though this single frame remounts per
-              tab — the same proxy-side session holding the
-              Instagram tab relies on; only in-page state resets.
+              switches. Since perf-client1 (2026-12-30) this single
+              frame is persistent: a tab switch just navigates it to
+              the new tab's URL instead of rebooting the host (the
+              same proxy-side session holding the Instagram tab
+              relies on).
             */}
             <ProxyFrame
-              key={`${activeTab.id}-${activeTab.reloadKey}-${frameMountKey}`}
+              key={`main-${frameMountKey}`}
               ref={proxyFrameRef}
-              initialUrl={
-                activeTab.srcUrl === START_PAGE_URL ||
-                yohalandActive ||
-                (rxSiteGate(activeTab.srcUrl) != null && !rxPro) ||
-                (!browsePass.active && wouldBlockBrowse(activeTab.srcUrl, browsePass.state))
-                  ? ""
-                  : activeTab.srcUrl
-              }
+              initialUrl={activeFrameTarget}
               initialEngine={transport}
               bridge="browser"
               autoHeal
@@ -4078,18 +4122,6 @@ export default function BrowserApp() {
             </div>
           </div>
         )}
-        {proxyState !== "ready" && currentUrl === START_PAGE_URL && (
-          <div className={cb ? "absolute inset-0 z-10 flex items-center justify-center bg-white text-sm text-[#5f6368] dark:bg-[#202124] dark:text-slate-400" : "absolute inset-0 z-10 flex items-center justify-center bg-slate-100 text-sm text-slate-500 dark:bg-[#202124] dark:text-slate-400"}>
-            {proxyState === "error"
-              ? dev
-                ? "Proxy unavailable — press Retry in the status bar above, or reload the window."
-                : tr("接続できませんでした")
-              : dev
-                ? "Loading proxy…"
-                : tr("準備中…")}
-          </div>
-        )}
-
         {/* find bar (Chrome style: floating card, top right) */}
         {findOpen && (
           <form

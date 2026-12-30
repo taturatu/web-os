@@ -438,6 +438,69 @@ async function solveChallenge(ch: Challenge): Promise<number> {
 }
 
 /* ------------------------------------------------------------------ */
+/* persistent device id -> SHA-256 hash (2026-12-30)                  */
+/* ------------------------------------------------------------------ */
+
+/* Owner white paper (2026-12-30): each device keeps a persistent
+ * random id in localStorage; only its SHA-256 hex digest is sent to
+ * the issuer, as body.dh on the issue POST. The raw id never leaves
+ * the device, is never logged, and never enters a token. The relay
+ * folds a keyed digest of dh ("did") into the signed gate token so
+ * the Wisp bridges / workers keep counting one device across the
+ * 30-minute token rotation. When storage is unavailable (private mode
+ * / quota), a per-session random id is used instead — still hashed,
+ * still never sent raw. Limitation: the id is per-origin, so a
+ * different flavor origin counts as a different device. */
+const DEVICE_ID_KEY = "webos.sys.deviceId.v1";
+let sessionDeviceId: string | null = null;
+
+function randomDeviceIdHex(): string {
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  let out = "";
+  for (let i = 0; i < b.length; i++) out += b[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+function rawDeviceId(): string {
+  try {
+    if (typeof localStorage !== "undefined") {
+      let v: string | null = null;
+      try {
+        v = localStorage.getItem(DEVICE_ID_KEY);
+      } catch {
+        v = null;
+      }
+      if (typeof v !== "string" || !/^[0-9a-f]{32}$/.test(v)) {
+        v = randomDeviceIdHex();
+        try {
+          localStorage.setItem(DEVICE_ID_KEY, v);
+        } catch {
+          /* storage write refused: session fallback below is used next time */
+        }
+      }
+      return v;
+    }
+  } catch {
+    /* storage unavailable */
+  }
+  if (!sessionDeviceId) sessionDeviceId = randomDeviceIdHex();
+  return sessionDeviceId;
+}
+
+function bytesToHexLower(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+/** SHA-256 hex digest of the persistent device id (64 lowercase hex).
+ *  This is the only device value that is ever sent (issue body.dh). */
+function deviceHashHex(): string {
+  return bytesToHexLower(sha256(TE.encode(rawDeviceId())));
+}
+
+/* ------------------------------------------------------------------ */
 /* gate session                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -455,10 +518,12 @@ async function fetchGateOnce(): Promise<GateState> {
   if (!chRes.ok) throw new Error(`gate challenge failed: HTTP ${chRes.status}`);
   const ch = (await chRes.json()) as Challenge;
   const nonce = await solveChallenge(ch);
+  const dh = deviceHashHex();
   const res = await fetch(gateIssueUrl(), {
     method: "POST",
     headers: { "content-type": "application/json", ...authHeaders },
-    body: JSON.stringify({ c: ch.c, nonce }),
+    // dh = SHA-256 hex of the persistent device id (never the raw id).
+    body: JSON.stringify({ c: ch.c, nonce, dh }),
   });
   if (!res.ok) throw new Error(`gate issue failed: HTTP ${res.status}`);
   const data = (await res.json()) as {
