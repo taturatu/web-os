@@ -504,14 +504,26 @@ function deviceHashHex(): string {
 /* gate session                                                       */
 /* ------------------------------------------------------------------ */
 
-async function fetchGateOnce(): Promise<GateState> {
+async function fetchGateOnce(timeoutMs = 6000): Promise<GateState> {
   const unlock = storedUnlockToken();
   const rx = storedRxToken();
   const authHeaders: Record<string, string> = {
     ...(unlock ? { [UNLOCK_HEADER]: unlock } : {}),
     ...(rx ? { [RX_HEADER]: rx } : {}),
   };
-  const chRes = await fetch(gateChallengeUrl(), {
+  // Per-candidate timeout (2026-12-30): an unanswered issuer address
+  // used to stall issuance indefinitely; the first (remembered)
+  // candidate gets the 6 s budget.
+  const timedFetch = async (url: string, init: RequestInit): Promise<Response> => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: ctl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const chRes = await timedFetch(gateChallengeUrl(), {
     method: "POST",
     headers: authHeaders,
   });
@@ -519,7 +531,7 @@ async function fetchGateOnce(): Promise<GateState> {
   const ch = (await chRes.json()) as Challenge;
   const nonce = await solveChallenge(ch);
   const dh = deviceHashHex();
-  const res = await fetch(gateIssueUrl(), {
+  const res = await timedFetch(gateIssueUrl(), {
     method: "POST",
     headers: { "content-type": "application/json", ...authHeaders },
     // dh = SHA-256 hex of the persistent device id (never the raw id).

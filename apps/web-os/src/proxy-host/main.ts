@@ -232,7 +232,7 @@ const SELECTION_KEY = "webos-proxy-host.selection";
 const SELECTION_TTL_MS = 25000;
 let selectionInFlight: Promise<HostEndpoint> | null = null;
 
-function probeEndpoint(url: string, timeoutMs = 6000): Promise<boolean> {
+function probeEndpoint(url: string, timeoutMs = 2500): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
     let ws: WebSocket | null = null;
@@ -277,9 +277,16 @@ async function runSelection(): Promise<HostEndpoint> {
     activeEndpoint = primary;
     return primary;
   }
-  if (await probeEndpoint(primary.url)) {
+  // Parallel probe (2026-12-30, mirrors lib/wisp.ts): both candidates
+  // are probed together and the higher-priority opener wins; bounded
+  // by one probe timeout instead of one per dead candidate.
+  const [primaryOk, fallbackOk] = await Promise.all([
+    probeEndpoint(primary.url),
+    probeEndpoint(fallback.url),
+  ]);
+  if (primaryOk) {
     activeEndpoint = primary;
-  } else if (await probeEndpoint(fallback.url)) {
+  } else if (fallbackOk) {
     activeEndpoint = fallback;
   }
   // Both unreachable: keep the current endpoint (or primary) — the

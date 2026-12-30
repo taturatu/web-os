@@ -59,6 +59,16 @@ void (async () => {
   initAppUpdates();
   initUpdatePrompt();
 
+  // Idle prestage of the proxy stack (gate PoW + Wisp probe +
+  // transport/WASM init) so the first browser open does not pay
+  // the whole serial initialization. Dynamic import keeps this
+  // module out of the boot path; prestage itself waits for idle.
+  window.setTimeout(() => {
+    void import("./lib/proxy")
+      .then((m) => m.prestageProxy())
+      .catch(() => undefined);
+  }, 3000);
+
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
       <App />

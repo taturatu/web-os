@@ -718,6 +718,51 @@ async function initProxyOnce(): Promise<void> {
   startTransportHealthWatch();
 }
 
+let prestageStarted = false;
+
+/**
+ * Idle prestage (2026-12-30): after boot, during idle time, run
+ * gate issuance (PoW) + Wisp endpoint probing + transport apply
+ * (epoxy/libcurl WASM init inside the mux worker) ahead of the
+ * first browser open, instead of serially inside it. initProxy is
+ * idempotent (shared initPromise), so the Browser simply joins
+ * this work. Failures are swallowed — the normal init path and
+ * its retry/auto-repair remain the authority. Skipped on
+ * data-saver / very slow connections so idle prestage never
+ * competes with the user's own traffic.
+ */
+export function prestageProxy(): void {
+  if (prestageStarted) return;
+  prestageStarted = true;
+  try {
+    const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } })
+      .connection;
+    if (conn?.saveData || conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g") return;
+  } catch {
+    /* connection API unavailable — proceed */
+  }
+  const run = () => {
+    void (async () => {
+      try {
+        await selectWispEndpoint(); // gate issuance + parallel probe
+      } catch {
+        /* initProxy below retries through the normal path */
+      }
+      await initProxy().catch(() => {
+        // Allow a later real init to retry from scratch.
+        resetProxyInit();
+      });
+    })();
+  };
+  const ric = (
+    window as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    }
+  ).requestIdleCallback;
+  if (ric) ric(run, { timeout: 10000 });
+  else window.setTimeout(run, 4000);
+}
+
 export function initProxy(): Promise<void> {
   if (initPromise) return initPromise;
   const p = (async () => {

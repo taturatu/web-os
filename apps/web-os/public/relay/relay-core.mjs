@@ -48,6 +48,11 @@
 //   "auto"  — legacy first, but a failed Wisp leg is retried via
 //             /browse (and a failed /fetch leg ends with /browse
 //             after the Wisp leg). Default when a browse URL is set.
+//             Idempotent GET/HEAD requests hedge (2026-12-30): if
+//             the Wisp leg has not answered within 1.8 s the
+//             /browse leg starts in parallel and the first success
+//             wins (the loser is aborted). Non-idempotent requests
+//             keep the strict sequential order — never replayed.
 //   "relay" — /browse first for every HTTP request, Wisp as the
 //             fallback leg.
 // WebSockets (connect()) ignore pathMode: they always ride Wisp,
@@ -292,6 +297,24 @@ export function wrapWithRelay(InnerClient) {
         return bytes;
       };
 
+      // Hedge (2026-12-30): auto mode, non-allowlist host,
+      // idempotent method only. Wisp starts immediately; /browse
+      // joins after 1.8 s (or at once if Wisp fails fast). First
+      // success wins; a definitive /browse refusal (403 Pro/policy)
+      // never cancels a still-pending Wisp leg, and vice versa.
+      const methodUpper = String(method || "GET").toUpperCase();
+      if (
+        legs.length === 2 &&
+        legs[0] === "wisp" &&
+        legs[1] === "browse" &&
+        (methodUpper === "GET" || methodUpper === "HEAD")
+      ) {
+        const buffered = await getBytes();
+        if (buffered !== null) {
+          return this.hedgedRequest(remote, url, method, body, buffered, headers, signal, host);
+        }
+      }
+
       let lastError = null;
       for (const leg of legs) {
         if (leg === "wisp") {
@@ -342,6 +365,72 @@ export function wrapWithRelay(InnerClient) {
         : new Error("every proxy path failed for this request");
     }
 
+    async hedgedRequest(remote, url, method, body, bytes, headers, signal, host) {
+      const HEDGE_DELAY_MS = 1800;
+      const mkCtl = () => {
+        const ctl = new AbortController();
+        if (signal) {
+          if (signal.aborted) ctl.abort();
+          else signal.addEventListener("abort", () => ctl.abort(), { once: true });
+        }
+        return ctl;
+      };
+      const wispCtl = mkCtl();
+      const browseCtl = mkCtl();
+      let browseStarted = false;
+      let resolveBrowse;
+      const browseGate = new Promise((r) => { resolveBrowse = r; });
+      const startBrowse = () => {
+        if (!browseStarted) { browseStarted = true; resolveBrowse(); }
+      };
+      const hedgeTimer = setTimeout(startBrowse, HEDGE_DELAY_MS);
+      const wispP = (async () => {
+        try {
+          return await this.client.request(
+            remote, method,
+            bytes !== null && body != null ? bytesToArrayBuffer(bytes) : body,
+            headers, wispCtl.signal,
+          );
+        } catch (err) {
+          startBrowse(); // fast failure: don't wait out the hedge delay
+          throw err;
+        }
+      })();
+      const browseP = (async () => {
+        await browseGate;
+        try {
+          const res = await this.relayRequest(this.browseUrl, url, method, bytes, headers, browseCtl.signal);
+          reportRelay({ host, ok: true, status: res.status, via: "browse-hedge" });
+          return res;
+        } catch (err) {
+          reportRelay({
+            host, ok: false,
+            error: String(err && err.message ? err.message : err).slice(0, 300),
+            via: "browse-hedge",
+          });
+          throw err;
+        }
+      })();
+      try {
+        const winner = await Promise.any([wispP, browseP]);
+        // Abort the loser; swallow its rejection.
+        wispCtl.abort();
+        browseCtl.abort();
+        wispP.catch(() => {});
+        browseP.catch(() => {});
+        return winner;
+      } catch (agg) {
+        const errs = agg && Array.isArray(agg.errors) ? agg.errors : [agg];
+        // Prefer a definitive relay refusal over a transport error
+        // so Pro/policy answers surface exactly as before.
+        const definitive = errs.find((e) =>
+          /relay answered HTTP (400|401|403|404|429)/.test(String(e && e.message ? e.message : e)));
+        throw definitive || errs[0] || new Error("every proxy path failed for this request");
+      } finally {
+        clearTimeout(hedgeTimer);
+      }
+    }
+
     async relayRequest(relayUrl, url, method, bytes, headers, signal) {
       const meta = JSON.stringify({
         url: url.href,
@@ -359,9 +448,22 @@ export function wrapWithRelay(InnerClient) {
         headers: { "content-type": "application/octet-stream" },
       };
       if (this.relayToken) init.headers["x-proxy-token"] = this.relayToken;
-      // bare-mux passes signal=null when it has none.
-      if (signal) init.signal = signal;
-      const res = await fetch(relayUrl, init);
+      // Per-candidate time-to-headers bound (2026-12-30): a hung
+      // relay address used to stall the whole chain indefinitely.
+      // Cleared once headers arrive; the body streams unbounded.
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 4000);
+      if (signal) {
+        if (signal.aborted) ctl.abort();
+        else signal.addEventListener("abort", () => ctl.abort(), { once: true });
+      }
+      init.signal = ctl.signal;
+      let res;
+      try {
+        res = await fetch(relayUrl, init);
+      } finally {
+        clearTimeout(timer);
+      }
       const metaHeader = res.headers.get("x-relay-meta");
       if (!res.ok || !metaHeader) {
         const relayError = res.headers.get("x-relay-error") || "";

@@ -224,7 +224,7 @@ export function getWispUrl(): string {
 /* probing / selection                                                 */
 /* ------------------------------------------------------------------ */
 
-const PROBE_TIMEOUT_MS = 6000;
+const PROBE_TIMEOUT_MS = 2500;
 const SELECTION_TTL_MS = 25000;
 
 let lastSelectionAt = 0;
@@ -280,11 +280,20 @@ async function runSelection(): Promise<WispEndpoint> {
   }
   const { primary, fallback } = WISP_ENDPOINTS;
   if (primary.url !== fallback.url) {
-    if (await probeWispEndpoint(primary.url)) {
+    // Probe in parallel (2026-12-30): sequential probing cost up to
+    // 6 s per dead candidate before the browser could start. The
+    // highest-priority endpoint that opens wins, so ordering
+    // semantics are unchanged; the pair is bounded by one probe
+    // timeout instead of one per dead candidate.
+    const [primaryOk, fallbackOk] = await Promise.all([
+      probeWispEndpoint(primary.url),
+      probeWispEndpoint(fallback.url),
+    ]);
+    if (primaryOk) {
       setActive(primary);
       return activeEndpoint;
     }
-    if (await probeWispEndpoint(fallback.url)) {
+    if (fallbackOk) {
       setActive(fallback);
       return activeEndpoint;
     }
