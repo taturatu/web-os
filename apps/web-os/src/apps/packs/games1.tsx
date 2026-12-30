@@ -570,6 +570,7 @@ export function HangmanApp() {
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (typeof e.key !== "string") return;
       const l = e.key.toUpperCase();
       if (/^[A-Z]$/.test(l)) guessLetter(l);
     };

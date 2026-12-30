@@ -2789,10 +2789,22 @@ async function handleDropRoute(request, env, cors, originOk, sub) {
 /* code only the claimant was shown, inside a post only the           */
 /* account owner can make, so another person's ID cannot pass.         */
 /* A successful claim consumes the code. On the Scratch side the       */
-/* code comment replaces favorite/love/studios as the GATE; those      */
-/* stay in the panel copy as requested (non-gated) actions, like       */
-/* the X like. /rx/check without a code still answers the legacy       */
-/* per-task status for display, but /rx/claim requires a code.         */
+/* gate (owner instructions 2026-12-29 / 2026-12-30) is the coded     */
+/* comment AND favorite (star) AND love (heart) AND the project         */
+/* sitting in at least PRO_SCRATCH_STUDIO_TARGET studios. The         */
+/* favorite / love / studios used to be non-gated copy only; they     */
+/* are mandatory now. The former X task no longer counts: an          */
+/* xName-only check/claim is refused (no_task_name).                   */
+/*                                                                     */
+/* Ad gate AND Scratch task (owner instruction 2026-12-30): Pro       */
+/* through the Scratch task ALSO requires a live ad-gate pass. The    */
+/* caller presents the token it got from /rx/adgate (sub "adgate")    */
+/* in the x-rx-token header on /rx/check and /rx/claim; check         */
+/* reports it as adGate and a claim without it answers 403           */
+/* adgate_required. (The ad-gate token itself still grants 24 h of    */
+/* Pro, unchanged; owner / task tokens and the local point pass are    */
+/* unaffected, so existing Pro holders keep what they have until      */
+/* their token expires.)                                              */
 /*                                                                     */
 /* A valid token presented as x-rx-token at gate issuance is          */
 /* folded into the gate token payload as rx:1 + rxExp, so the          */
@@ -2812,6 +2824,11 @@ const PRO_CAPS = { youtube: 10, tiktok: 30 };
 const PRO_FALLBACK_X_TASK_URL = "https://x.com/your-x-account/status/0000000000000000000";
 const PRO_FALLBACK_SCRATCH_PROJECT_ID = "0000000000";
 const PRO_SCRATCH_AUTHOR = "YourOwnerName";
+/* Studio-diffusion task (owner instruction 2026-12-29, 6; the
+ * Scratch gate 2026-12-30 keeps this target): the project must sit
+ * in at least this many studios. The relay counts via the public
+ * API (author-namespace listing). */
+const PRO_SCRATCH_STUDIO_TARGET = 6;
 const PRO_RESERVED_ACCOUNT_LOWER = "yourownername";
 const SCRATCH_NAME_RE = /^[A-Za-z0-9_-]{3,32}$/;
 const X_NAME_RE = /^[A-Za-z0-9_]{1,15}$/;
@@ -2939,11 +2956,20 @@ async function proTokenValid(token) {
 }
 
 /**
- * Verify the Scratch tasks for one user against the public API.
- * Returns { favorite, love, loveCheck, studios, ok }, or null when
- * the Scratch API is unreachable / errors (caller answers 502).
+ * Scratch engagement state for one user against the public API:
+ * { favorite, love, loveCheck, studios, studioTarget }, or null
+ * when the Scratch API is unreachable / errors (caller answers 502).
+ * Shared by the legacy check (no code) and the code flow.
+ *
+ *   - favorite: the project is in the user's favorites listing;
+ *   - love: Scratch exposes no per-user loves listing (the
+ *     /projects/<id>/loves/<user> route is 404 in production), so
+ *     this is the project's stats.loves >= 1, disclosed as
+ *     loveCheck: "stats-fallback";
+ *   - studios: how many studios hold the project (author-namespace
+ *     listing — /projects/<id>/studios does not exist).
  */
-async function proCheckScratch(env, scratchName) {
+async function proCheckScratchEngagement(env, scratchName) {
   const { scratchId: scratchProjectId, scratchAuthor } = proConfig(env);
   const api = "https://api.scratch.mit.edu";
   const opts = { headers: { "user-agent": "web-os-relay rx-check" } };
@@ -2992,11 +3018,24 @@ async function proCheckScratch(env, scratchName) {
       love,
       loveCheck: "stats-fallback",
       studios,
-      ok: favorite && love && studios >= 5,
+      studioTarget: PRO_SCRATCH_STUDIO_TARGET,
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * Verify the Scratch task (legacy, code-less display check).
+ * Gate: favorite && love && studios >= studioTarget.
+ */
+async function proCheckScratch(env, scratchName) {
+  const s = await proCheckScratchEngagement(env, scratchName);
+  if (!s) return null;
+  return {
+    ...s,
+    ok: s.favorite && s.love && s.studios >= PRO_SCRATCH_STUDIO_TARGET,
+  };
 }
 
 /**
@@ -3285,6 +3324,7 @@ async function proCheckScratchCode(env, scratchName, code) {
   const target = scratchName.toLowerCase();
   const want = String(code).toUpperCase();
   let commented = false;
+  let codeFound = false;
   try {
     for (let page = 0; page < 5; page++) {
       const res = await fetch(
@@ -3300,12 +3340,26 @@ async function proCheckScratchCode(env, scratchName, code) {
         }
         commented = true;
         if (String(item?.content ?? "").toUpperCase().includes(want)) {
-          return { commented: true, codeFound: true, ok: true };
+          codeFound = true;
         }
       }
       if (list.length < 40) break;
     }
-    return { commented, codeFound: false, ok: false };
+    // Owner instruction 2026-12-30: the star (favorite), the heart
+    // (love) and the studio target are mandatory gate conditions
+    // together with the coded comment — no longer optional copy.
+    const engagement = await proCheckScratchEngagement(env, scratchName);
+    if (!engagement) return null;
+    return {
+      commented,
+      codeFound,
+      ...engagement,
+      ok:
+        codeFound &&
+        engagement.favorite &&
+        engagement.love &&
+        engagement.studios >= PRO_SCRATCH_STUDIO_TARGET,
+    };
   } catch {
     return null;
   }
@@ -3835,16 +3889,24 @@ async function handleProRoute(request, env, cors, originOk, sub) {
     } catch (err) {
       return new Response(`bad rx body: ${err}`, { status: 400, headers: cors });
     }
-    // Either task suffices (OR, 2026-12-07): the caller names the
-    // account(s) it wants verified — xName for the X task,
-    // scratchName for the Scratch task — and each named side is
-    // re-verified server-side here (the X self-report flag is
-    // gone; there is nothing left to self-report).
-    const hasX = typeof body?.xName === "string" && body.xName.length > 0;
+    // One task route (owner instructions 2026-12-29 / 2026-12-30):
+    // the Scratch task only — an xName-only request is refused.
+    // The caller names its Scratch account; it is re-verified
+    // server-side here.
     const hasScratch =
       typeof body?.scratchName === "string" && body.scratchName.length > 0;
-    if (!hasX && !hasScratch) {
+    if (!hasScratch) {
       return json(400, { error: "no_task_name" });
+    }
+    // Ad gate AND Scratch task (2026-12-30): a live ad-gate pass
+    // token (from /rx/adgate, sub "adgate") presented in the
+    // x-rx-token header. check reports it as adGate; claim refuses
+    // without it (adgate_required).
+    let adGate = false;
+    const adGateToken = request.headers.get("x-rx-token") || "";
+    if (adGateToken) {
+      const adPayload = await proTokenPayload(adGateToken);
+      adGate = !!(adPayload && adPayload.k === "t" && adPayload.s === "adgate");
     }
     // One-time code (2026-12-13): a claim REQUIRES it, a check
     // uses it when present. The code record is consulted first —
@@ -3872,25 +3934,15 @@ async function handleProRoute(request, env, cors, originOk, sub) {
         return json(403, { error: `code_${codeState}` });
       }
     }
-    let x = null;
-    if (hasX) {
-      const xName = String(body.xName);
-      if (!X_NAME_RE.test(xName)) {
-        return json(400, { error: "bad_x_name" });
-      }
-      x = await proCheckX(env, xName, code ?? undefined);
-      if (!x) {
-        return json(502, { error: "x_unreachable" });
-      }
-    }
+    const x = null;
     let scratch = null;
-    if (hasScratch) {
+    {
       const scratchName = String(body.scratchName);
       if (!SCRATCH_NAME_RE.test(scratchName)) {
         return json(400, { error: "bad_scratch_name" });
       }
-      // With a code, the Scratch gate is the coded comment; the
-      // legacy favorite/love/studios verification stays for
+      // With a code, the Scratch gate is the coded comment AND the
+      // favorite / love / studio target; the legacy check stays for
       // code-less checks (display only — claims require a code).
       scratch = code
         ? await proCheckScratchCode(env, scratchName, code)
@@ -3899,7 +3951,7 @@ async function handleProRoute(request, env, cors, originOk, sub) {
         return json(502, { error: "scratch_unreachable" });
       }
     }
-    const ok = (x?.ok ?? false) || (scratch?.ok ?? false);
+    const ok = (scratch?.ok ?? false) && adGate;
     if (sub === "check") {
       // The Scratch fields are also spread at the top level so a
       // client built against the pre-OR shape keeps reading them.
@@ -3908,11 +3960,15 @@ async function handleProRoute(request, env, cors, originOk, sub) {
         x,
         scratch,
         ok,
+        adGate,
         ...(codeState ? { codeState } : {}),
       });
     }
-    if (!ok) {
-      return json(403, { error: "tasks_incomplete", x, scratch });
+    if (!adGate) {
+      return json(403, { error: "adgate_required", x, scratch, adGate });
+    }
+    if (!scratch?.ok) {
+      return json(403, { error: "tasks_incomplete", x, scratch, adGate });
     }
     // Redeem the code before signing; if signing then fails, the
     // code is restored so the user is not left with a dead code
@@ -3920,11 +3976,7 @@ async function handleProRoute(request, env, cors, originOk, sub) {
     if (code && !(await proCodeConsume(env, code))) {
       return json(403, { error: "code_used", x, scratch });
     }
-    const issued = await proIssueToken(
-      env,
-      "tasks",
-      x?.ok ? String(body.xName) : String(body.scratchName),
-    );
+    const issued = await proIssueToken(env, "tasks", String(body.scratchName));
     if (!issued) {
       if (code) await proCodeRestore(env, code);
       return json(503, { error: "signing_unavailable" });

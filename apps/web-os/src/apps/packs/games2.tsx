@@ -702,8 +702,8 @@ export function PongApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    const down = (e: KeyboardEvent) => { keysRef.current.add(e.key.toLowerCase()); };
-    const up = (e: KeyboardEvent) => { keysRef.current.delete(e.key.toLowerCase()); };
+    const down = (e: KeyboardEvent) => { if (typeof e.key === "string") keysRef.current.add(e.key.toLowerCase()); };
+    const up = (e: KeyboardEvent) => { if (typeof e.key === "string") keysRef.current.delete(e.key.toLowerCase()); };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };

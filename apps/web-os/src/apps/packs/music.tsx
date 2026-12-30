@@ -378,7 +378,7 @@ export function PianoApp() {
 function KeyListener({ onNote }: { onNote: (name: string) => void }) {
   useEffect(() => {
     const map: Record<string, [number, string]> = { a: [261.63, "C"], w: [277.18, "C#"], s: [293.66, "D"], e: [311.13, "D#"], d: [329.63, "E"], f: [349.23, "F"], t: [369.99, "F#"], g: [392.0, "G"], y: [415.3, "G#"], h: [440.0, "A"], u: [466.16, "A#"], j: [493.88, "B"], k: [523.25, "C"] };
-    const h = (e: KeyboardEvent) => { const hit = map[e.key.toLowerCase()]; if (hit) { playTone(hit[0]); onNote(hit[1]); } };
+    const h = (e: KeyboardEvent) => { if (typeof e.key !== "string") return; const hit = map[e.key.toLowerCase()]; if (hit) { playTone(hit[0]); onNote(hit[1]); } };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onNote]);

@@ -251,6 +251,7 @@ export default function DevConsoleApp() {
   }, [input, history, push]);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (typeof e.key !== "string") return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       run();

@@ -2615,6 +2615,7 @@ export default function BrowserApp() {
     const onKey = (e: KeyboardEvent) => {
       if (!engagedRef.current) return;
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (typeof e.key !== "string") return;
       const key = e.key.toLowerCase();
       if (e.shiftKey) {
         if (key !== "t") return;

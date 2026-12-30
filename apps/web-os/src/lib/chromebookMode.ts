@@ -157,7 +157,7 @@ export function useChromebookMode(): boolean {
   useEffect(() => {
     const sync = () => setOn(isChromebookMode());
     const onStorage = (e: StorageEvent) => {
-      if (e.key === null || e.key.endsWith(MODE_KEY)) sync();
+      if (typeof e.key !== "string" || e.key.endsWith(MODE_KEY)) sync();
     };
     window.addEventListener(EVENT, sync);
     window.addEventListener("storage", onStorage);

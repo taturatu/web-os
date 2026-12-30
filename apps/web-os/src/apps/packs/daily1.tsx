@@ -402,6 +402,7 @@ export function SokobanApp() {
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (typeof e.key !== "string") return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {

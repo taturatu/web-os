@@ -214,6 +214,7 @@ export default function SnipApp() {
     if (stage !== "mark") return;
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
+      if (typeof e.key !== "string") return;
       const key = e.key.toLowerCase();
       if (key === "z" && e.shiftKey) {
         e.preventDefault();

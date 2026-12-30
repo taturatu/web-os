@@ -432,6 +432,38 @@ export function getRxState(): RxCache {
   return { ...cache, pro: isRxNow() };
 }
 
+/**
+ * The stored token when it is a LIVE ad-gate pass (kind "t", sub
+ * "adgate") — the 24-hour token the relay's /rx/adgate hands back
+ * after the ad locker. Null otherwise (no token, a task / owner
+ * token, or an expired pass).
+ *
+ * Owner instruction 2026-12-30: getting Pro through the Scratch
+ * task now ALSO requires an ad-gate pass ("広告と両方"). The pass
+ * token is what proves it to the relay: check / claim send it in
+ * the x-rx-token header and the relay refuses a claim without it.
+ */
+export function getAdGatePassToken(): string | null {
+  const st = getRxState();
+  if (!st.pro || st.kind !== "t" || st.sub !== "adgate") return null;
+  if (typeof st.exp === "number" && expToMs(st.exp) <= Date.now()) return null;
+  return getRxToken();
+}
+
+/** True when this device holds a live ad-gate pass token. */
+export function hasAdGatePass(): boolean {
+  return getAdGatePassToken() !== null;
+}
+
+/** True when the ACTIVE Pro entitlement is only the 24-hour ad-gate
+ *  pass (not a task / owner token / local point pass). The unlock
+ *  panel keeps its task steps visible in that state so the visitor
+ *  can go on to complete the Scratch task and claim full Pro. */
+export function isAdGateOnlyPro(): boolean {
+  const st = getRxState();
+  return st.pro && st.kind === "t" && st.sub === "adgate" && getAdGatePassToken() !== null;
+}
+
 /** Compatibility aliases: some gated apps were written against
  *  these names. They are the same functions, not a second state. */
 export const isProNow = isRxNow;
@@ -535,12 +567,14 @@ async function apiPost(
   path: string,
   body: Record<string, unknown>,
   sessionToken?: string,
+  extraHeaders?: Record<string, string>,
 ): Promise<Record<string, unknown>> {
   const res = await gateFetch(relayEndpoint(path), {
     method: "POST",
     headers: {
       "content-type": "application/json",
       ...(sessionToken ? { "x-account-token": sessionToken } : {}),
+      ...(extraHeaders ?? {}),
     },
     body: JSON.stringify(body),
   });
@@ -619,6 +653,11 @@ function codeStateOf(res: Record<string, unknown>): RxCodeState | undefined {
   return typeof res.codeState === "string" ? res.codeState : undefined;
 }
 
+/** How many studios the Scratch task asks for when the relay does
+ *  not report its own target (matches the production relay's
+ *  PRO_SCRATCH_STUDIO_TARGET = 6, owner instruction 2026-12-29). */
+export const SCRATCH_STUDIO_TARGET = 6;
+
 export interface ScratchCheck {
   /** The project is in the user's Scratch favorites. */
   favorite: boolean;
@@ -630,21 +669,32 @@ export interface ScratchCheck {
   loveCheck: unknown;
   /** How many studios containing the project the relay counted. */
   studios: number;
+  /** How many studios the relay requires (gate condition), when it
+   *  reports one; SCRATCH_STUDIO_TARGET when absent. */
+  studioTarget?: number;
   /** Code flow: the user has a top-level comment on the project. */
   commented: boolean;
   /** Code flow: one of the user's comments carries the code. */
   codeFound: boolean;
   /** State of the presented code, when one was sent. */
   codeState?: RxCodeState;
-  /** True when the gate condition holds (code flow: the coded
-   *  comment; legacy flow: favorite + love + studios). */
+  /** The relay saw a live ad-gate pass token with this check (sent
+   *  as x-rx-token). Required together with the Scratch task. */
+  adGate: boolean;
+  /** True when the Scratch-side gate condition holds (2026-12-30:
+   *  coded comment + favorite (star) + love (heart) + studio
+   *  target). `adGate` is reported separately; a claim needs both. */
   ok: boolean;
 }
 
 /** POST /rx/check — ask the relay to verify a Scratch user's
  *  task state for the task project. With a one-time `code`, the
- *  relay looks for the user's comment carrying the code; without
- *  one it answers the legacy favorite / love / studio state.
+ *  relay looks for the user's comment carrying the code AND the
+ *  favorite / love / studio state; without one it answers the
+ *  legacy favorite / love / studio state. A live ad-gate pass
+ *  token (getAdGatePassToken) rides along as x-rx-token so the
+ *  relay can report `adGate` (owner rule 2026-12-30: Pro needs the
+ *  ad gate AND the Scratch task).
  *  The relay answers with the per-task results nested
  *  ({ x, scratch, ok }) and the Scratch fields also spread at
  *  the top level; read the nested object when present. */
@@ -656,12 +706,19 @@ export async function checkScratch(
   const body: Record<string, unknown> = { scratchName: name, username: name };
   const trimmedCode = code?.trim();
   if (trimmedCode) body.code = trimmedCode;
-  const res = await apiPost("/rx/check", body);
+  const adPass = getAdGatePassToken();
+  const res = await apiPost(
+    "/rx/check",
+    body,
+    undefined,
+    adPass ? { "x-rx-token": adPass } : undefined,
+  );
   const s =
     res.scratch && typeof res.scratch === "object"
       ? (res.scratch as Record<string, unknown>)
       : res;
   const studiosRaw = s.studios;
+  const targetRaw = s.studioTarget;
   return {
     favorite: s.favorite === true,
     love: s.love === true,
@@ -672,11 +729,30 @@ export async function checkScratch(
         : Array.isArray(studiosRaw)
           ? studiosRaw.length
           : 0,
+    studioTarget:
+      typeof targetRaw === "number" && targetRaw > 0
+        ? targetRaw
+        : SCRATCH_STUDIO_TARGET,
     commented: s.commented === true,
     codeFound: s.codeFound === true,
     codeState: codeStateOf(res),
+    adGate: res.adGate === true,
     ok: s.ok === true,
   };
+}
+
+/** The 2026-12-30 gate condition for the Scratch task: the coded
+ *  comment, the favorite (star), the love (heart) and the studio
+ *  target ALL hold. The relay enforces the same condition; this is
+ *  the client-side check so the claim button never enables on a
+ *  partial result. */
+export function scratchTaskComplete(check: ScratchCheck | null): boolean {
+  if (!check || !check.ok || !check.codeFound) return false;
+  const target =
+    typeof check.studioTarget === "number" && check.studioTarget > 0
+      ? check.studioTarget
+      : SCRATCH_STUDIO_TARGET;
+  return check.favorite && check.love && check.studios >= target;
 }
 
 export interface XCheck {
@@ -716,31 +792,36 @@ export async function checkX(xName: string, code?: string): Promise<XCheck> {
 }
 
 /**
- * POST /rx/claim — exchange ONE completed task (either suffices)
- * plus the one-time code for a signed token. The relay
- * re-verifies whichever account name(s) are sent, server-side,
- * including the code inside that account's own reply/comment;
- * a successful claim consumes the code. On success the token
- * is verified and stored.
+ * POST /rx/claim — exchange the completed Scratch task plus the
+ * one-time code for a signed token. Owner instruction 2026-12-30:
+ * the claim ALSO needs the ad gate — the live ad-gate pass token
+ * (getAdGatePassToken) is sent as x-rx-token and the relay refuses
+ * a claim without it (error "adgate_required"). The relay
+ * re-verifies the Scratch state itself, including the code inside
+ * the user's own comment; a successful claim consumes the code.
+ * On success the token is verified and stored.
  */
 export async function claimRxTasks(names: {
-  xName?: string;
   scratchName?: string;
   code: string;
 }): Promise<{ token: string; exp: number }> {
   const body: Record<string, unknown> = {};
-  const xName = names.xName?.trim().replace(/^@/, "");
-  if (xName) body.xName = xName;
   const scratchName = names.scratchName?.trim();
   if (scratchName) {
     body.scratchName = scratchName;
     body.username = scratchName;
   }
-  if (!body.xName && !body.scratchName) throw new Error("no_task_name");
+  if (!body.scratchName) throw new Error("no_task_name");
   const code = names.code?.trim();
   if (!code) throw new Error("code_required");
   body.code = code;
-  const res = await apiPost("/rx/claim", body);
+  const adPass = getAdGatePassToken();
+  const res = await apiPost(
+    "/rx/claim",
+    body,
+    undefined,
+    adPass ? { "x-rx-token": adPass } : undefined,
+  );
   const token = typeof res.token === "string" ? res.token : "";
   if (!token) throw new Error("no_token");
   const saved = await setRxToken(token);

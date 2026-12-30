@@ -6,16 +6,18 @@ import "./i18n/RxPanel";
 import {
   visibleAdGateTiers,
   checkScratch,
-  checkX,
   claimRxOwner,
   claimRxTasks,
   fetchRxConfig,
   getRxState,
+  hasAdGatePass,
+  isAdGateOnlyPro,
   issueRxCode,
+  scratchTaskComplete,
+  SCRATCH_STUDIO_TARGET,
   useRx,
   type RxConfig,
   type ScratchCheck,
-  type XCheck,
 } from "../lib/rx";
 import { useCloudSession } from "../lib/cloudSync";
 import {
@@ -43,40 +45,36 @@ import { I18nText } from "../components/I18nText";
  *   active through this panel (task claim or owner claim). Hosts
  *   that simply re-render on useRx() do not need it.
  *
- * What it does (pro-tier spec): Pro needs NO account. Completing
- * EITHER of the two tasks below makes the relay issue a signed
- * entitlement token, which this device verifies and stores
- * locally (lib/rx). Since 2026-12-13 both tasks run on a
- * one-time code: the panel asks the relay for a short code
- * (WOS-XXXX, 30 min, single use), the user posts that code
- * inside their X reply / Scratch comment, and the relay matches
- * BOTH the entered username as the post's author AND the code
- * in its text — so nobody can claim with somebody else's ID.
- * The tasks:
+ * What it does (pro-tier spec; gate changed 2026-12-30 by owner
+ * instruction): Pro needs NO account. TWO things are required TOGETHER:
  *
- *  1. X task — like + a reply carrying the code on the
- *     relay-configured post. A like cannot be observed from
- *     outside with the data paths the relay has, so it is asked
- *     for but is not a gate condition.
- *  2. Scratch task — a comment carrying the code on the
- *     configured project. Favorite / love / 5+ studios are still
- *     asked for in the copy, as non-gated requests.
+ *  1. the ad gate — passing an ad locker returns the visitor via the
+ *     relay's /rx/adgate with a 24-hour token (sub "adgate"), which
+ *     lib/rx stores on arrival and proves the pass (`hasAdGatePass`);
+ *  2. the Scratch task — on the configured project: a comment
+ *     carrying the one-time code, the project favorited (star),
+ *     loved (heart), and placed in the required number of studios
+ *     (studioTarget, default 6). All of these are MANDATORY now
+ *     (previously the favorite / love / studios were optional
+ *     copy only, and the coded comment alone passed).
+ *
+ * Both are checked on the relay (/rx/check); the claim
+ * (/rx/claim) sends the ad-gate token in x-rx-token and is refused
+ * without it ("adgate_required"). The panel's claim button unlocks
+ * only when the ad gate has been passed AND every Scratch item holds
+ * AND the code is live and unused.
  *
  * While the cloud session belongs to YourOwnerName, an owner button
  * (claimRxOwner) offers the same entitlement without the tasks.
  *
- * A third path (2026-12-13) sits below the tasks: the ad gate.
- * When at least one tier in lib/rx AD_GATE_TIERS has a URL, a
- * tier picker (safety-leaning tier first, as the default) opens
- * the chosen ad locker in a new tab; passing it returns the
- * visitor via the relay's /rx/adgate with a 24-hour token, which
- * lib/rx stores on arrival. The panel copy teases a surprise and
- * the every-3rd-pass upper-tier guarantee without naming
- * contents. High tiers show an extra safety note.
+ * The ad-gate token itself still grants 24 hours of Pro (unchanged);
+ * a visitor holding only that 24-hour pass keeps seeing the task
+ * steps here so they can complete the Scratch task and claim the
+ * full entitlement. A 24-hour pass bought with supporter points
+ * (local pass) and existing task / owner tokens are unaffected.
  */
 
 const SCRATCH_NAME_KEY = "webos.rx.scratchName";
-const X_NAME_KEY = "webos.rx.xName";
 const CODE_KEY = "webos.rx.code.v1";
 
 export interface RxUnlockPanelProps {
@@ -139,16 +137,6 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
   const [introTier, setIntroTier] = useState<AdGateTier | null>(null);
 
   const [config, setConfig] = useState<RxConfig | null>(null);
-  const [xName, setXName] = useState<string>(() => {
-    try {
-      return localStorage.getItem(X_NAME_KEY) ?? "";
-    } catch {
-      return "";
-    }
-  });
-  const [xChecking, setXChecking] = useState(false);
-  const [xCheck, setXCheck] = useState<XCheck | null>(null);
-  const [xCheckError, setXCheckError] = useState<string | null>(null);
   const [scratchName, setScratchName] = useState<string>(() => {
     try {
       return localStorage.getItem(SCRATCH_NAME_KEY) ?? "";
@@ -168,6 +156,23 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
   const [issueError, setIssueError] = useState<string | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
   const code = issued && issued.exp > Date.now() ? issued.code : "";
+
+  // 2026-12-30 gate (owner instruction): Pro through the Scratch task
+  // needs BOTH the ad-gate pass and every Scratch item. While the
+  // active Pro is only the 24-hour ad-gate pass, keep the task steps
+  // visible so the visitor can finish the Scratch task and claim full
+  // Pro. Owner / task tokens and the local point pass are unchanged.
+  const adGateOnly = isAdGateOnlyPro();
+  const fullPro = pro && !adGateOnly;
+  const showTasks = !pro || adGateOnly;
+  const studioTarget =
+    check && typeof check.studioTarget === "number" && check.studioTarget > 0
+      ? check.studioTarget
+      : SCRATCH_STUDIO_TARGET;
+  const scratchOk = scratchTaskComplete(check);
+  const adGatePass = hasAdGatePass();
+  const adGateOk = adGatePass || check?.adGate === true;
+  const canClaim = scratchOk && adGateOk && !!code && !fullPro;
 
   useEffect(() => {
     let alive = true;
@@ -190,15 +195,6 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
 
   useEffect(() => {
     try {
-      if (xName) localStorage.setItem(X_NAME_KEY, xName);
-      else localStorage.removeItem(X_NAME_KEY);
-    } catch {
-      /* ignore */
-    }
-  }, [xName]);
-
-  useEffect(() => {
-    try {
       if (issued) localStorage.setItem(CODE_KEY, JSON.stringify(issued));
       else localStorage.removeItem(CODE_KEY);
     } catch {
@@ -209,10 +205,6 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
   const projectUrl = config
     ? `https://scratch.mit.edu/projects/${config.scratchId}`
     : "https://scratch.mit.edu/projects/0000000000";
-
-  const scratchOk = !!check && check.ok;
-  const xOk = !!xCheck && xCheck.ok;
-  const canClaim = (xOk || scratchOk) && !!code && !pro;
 
   /** A check that reports a dead code clears it locally and
    *  tells the user to issue a fresh one. */
@@ -237,28 +229,11 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
       const res = await issueRxCode();
       setIssued({ code: res.code, exp: res.exp });
       // Earlier check results were about a previous code.
-      setXCheck(null);
       setCheck(null);
     } catch {
       setIssueError(t("コードを発行できませんでした（通信環境をご確認ください）"));
     } finally {
       setIssuing(false);
-    }
-  };
-
-  const runXCheck = async () => {
-    if (!xName.trim() || !code || xChecking) return;
-    setXChecking(true);
-    setXCheckError(null);
-    try {
-      const result = await checkX(xName, code);
-      setXCheck(result);
-      noteCodeState(result.codeState);
-    } catch {
-      setXCheck(null);
-      setXCheckError(t("確認できませんでした（通信環境をご確認ください）"));
-    } finally {
-      setXChecking(false);
     }
   };
 
@@ -283,7 +258,7 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
     setClaiming(true);
     setClaimError(null);
     try {
-      await claimRxTasks({ xName, scratchName, code });
+      await claimRxTasks({ scratchName, code });
       setIssued(null);
       onUnlocked?.();
     } catch {
@@ -316,7 +291,7 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
         <h2 className="text-base font-bold">{<I18nText jp={"Pro"} />}</h2>
         <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
           {t(
-            "Pro になると、YouTube・TikTok の1日の視聴上限がなくなり、Muse などの Pro 限定機能が使えます。アカウント登録は不要で、下のタスクを達成するとこの端末で Pro が有効になります。",
+            "Pro になると、YouTube・TikTok の1日の視聴上限がなくなり、Muse などの Pro 限定機能が使えます。アカウント登録は不要で、下の「広告ゲートの通過」と「Scratch タスク」の両方を満たすとこの端末で Pro が有効になります。",
           )}
         </p>
         <div className="mt-3 rounded-xl bg-white/80 p-3 ring-1 ring-slate-200 dark:bg-slate-800/80 dark:ring-slate-700">
@@ -325,42 +300,60 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
               {t("Pro の状態を確認しています…")}
             </p>
           ) : pro ? (
-            <div className="text-xs leading-relaxed">
-              <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                {<I18nText jp={"Pro が有効です"} />}
-              </p>
-              <p className="mt-1 text-slate-500 dark:text-slate-400">
-                {t("種別")}:{" "}
-                {rxState.kind === "o"
-                  ? t("所有者")
-                  : rxState.kind === "t"
-                    ? rxState.sub === "adgate"
-                      ? t("広告（24時間）")
-                      : t("タスク達成")
-                    : (rxState.kind ?? "—")}
-                {rxState.sub && rxState.sub !== "adgate" ? `（${rxState.sub}）` : ""}
-              </p>
-              {rxState.exp ? (
-                <p className="text-slate-500 dark:text-slate-400">
-                  {t("有効期限")}: {expLabel(rxState.exp)}
+            adGateOnly ? (
+              <div className="text-xs leading-relaxed">
+                <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                  {t("広告ゲート通過（24時間）が有効です")}
                 </p>
-              ) : null}
-            </div>
+                <p className="mt-1 text-slate-500 dark:text-slate-400">
+                  {t(
+                    "広告ゲートの通過は確認できました。続けて Scratch タスクを達成して「Pro を有効化」を押すと、この端末で Pro が有効になります。",
+                  )}
+                </p>
+                {rxState.exp ? (
+                  <p className="text-slate-500 dark:text-slate-400">
+                    {t("有効期限")}: {expLabel(rxState.exp)}
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <div className="text-xs leading-relaxed">
+                <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                  {<I18nText jp={"Pro が有効です"} />}
+                </p>
+                <p className="mt-1 text-slate-500 dark:text-slate-400">
+                  {t("種別")}:{" "}
+                  {rxState.kind === "o"
+                    ? t("所有者")
+                    : rxState.kind === "t"
+                      ? rxState.sub === "adgate"
+                        ? t("広告（24時間）")
+                        : t("タスク達成")
+                      : (rxState.kind ?? "—")}
+                  {rxState.sub && rxState.sub !== "adgate" ? `（${rxState.sub}）` : ""}
+                </p>
+                {rxState.exp ? (
+                  <p className="text-slate-500 dark:text-slate-400">
+                    {t("有効期限")}: {expLabel(rxState.exp)}
+                  </p>
+                ) : null}
+              </div>
+            )
           ) : (
             <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              {t("現在は無料プランです。下のタスクのどちらか一方を達成すると Pro を有効化できます。")}
+              {t("現在は無料プランです。「広告ゲートの通過」と「Scratch タスク」の両方を満たすと Pro を有効化できます。")}
             </p>
           )}
         </div>
       </div>
 
-      {/* One-time code (needed by both tasks) */}
-      {!pro && (
+      {/* One-time code (needed for the Scratch task) */}
+      {showTasks && (
         <div className="rounded-2xl bg-white/60 p-4 ring-1 ring-slate-200 dark:bg-white/5 dark:ring-slate-700">
           <h3 className="text-sm font-bold">{t("認証コード")}</h3>
           <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
             {t(
-              "タスクの確認には認証コードが必要です。まずコードを発行して、そのコードを X のリプライ文や Scratch のコメントに入れて投稿してください。コードは発行から30分間・1回だけ使えます。",
+              "タスクの確認には認証コードが必要です。まずコードを発行して、そのコードを Scratch のコメントに入れて投稿してください。コードは発行から30分間・1回だけ使えます。",
             )}
           </p>
           {code ? (
@@ -406,127 +399,104 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
         </div>
       )}
 
-      {/* Task 1: X */}
-      <div className="rounded-2xl bg-white/60 p-4 ring-1 ring-slate-200 dark:bg-white/5 dark:ring-slate-700">
-        <h3 className="text-sm font-bold">{t("タスク 1: X で応援する")}</h3>
-        <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-          {t(
-            "対象のポストに「いいね」をして、認証コードを本文に入れて「リプライ」してください。リプライはサーバ側で確認されます。",
-          )}
-        </p>
-        {config ? (
+      {/* Scratch task (2026-12-30 owner instruction): the ONLY task
+          route, and every item is now mandatory — favorite (star),
+          love (heart), studio target, and the coded comment. The
+          claim also needs the ad-gate pass (see the claim section).
+          The former X task no longer counts (the relay rejects an
+          xName-only request). */}
+      {showTasks && (
+        <div className="rounded-2xl bg-white/60 p-4 ring-1 ring-slate-200 dark:bg-white/5 dark:ring-slate-700">
+          <h3 className="text-sm font-bold">{t("Scratch タスク（必須）")}</h3>
+          <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            {t(
+              "対象の作品を「お気に入り（星）」にして「いいね（ハート）」を押し、{n}つ以上のスタジオに入れて、さらに認証コードを入れたコメントをしてください。すべて必須です。",
+              { n: studioTarget },
+            )}
+          </p>
           <p className="mt-2">
             <a
-              href={config.taskUrl}
+              href={projectUrl}
               target="_blank"
               rel="noreferrer"
               className="text-xs font-semibold text-sky-600 underline dark:text-sky-400"
             >
-              <span className="inline-flex items-center gap-1">{t("対象ポストを X で開く")} <LucideGlyph name="external-link" size={12} /></span>
+              <span className="inline-flex items-center gap-1">{t("対象の作品を Scratch で開く")} <LucideGlyph name="external-link" size={12} /></span>
             </a>
           </p>
-        ) : (
-          <p className="mt-2 text-xs text-slate-400">{t("読み込み中…")}</p>
-        )}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            value={xName}
-            onChange={(e) => {
-              setXName(e.target.value);
-              setXCheck(null);
-            }}
-            placeholder={t("あなたの X ユーザー名")}
-            className="min-w-0 flex-1 rounded-lg bg-white px-3 py-2 text-xs ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:bg-slate-800 dark:ring-slate-600"
-          />
-          <button
-            type="button"
-            disabled={!xName.trim() || !code || xChecking}
-            onClick={() => void runXCheck()}
-            className="rounded-full bg-sky-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-sky-500 disabled:opacity-40"
-          >
-            {xChecking ? t("確認中…") : t("確認する")}
-          </button>
-        </div>
-        {xCheckError && (
-          <p className="mt-2 text-xs font-medium text-red-500">{xCheckError}</p>
-        )}
-        {xCheck && (
-          <ul className="mt-3 space-y-1.5 text-xs leading-relaxed">
-            <li className="flex items-center gap-2">
-              <Mark ok={xCheck.codeFound} />
-              <span>{t("コード入りのリプライをした")}</span>
-            </li>
-          </ul>
-        )}
-      </div>
-
-      {/* Task 2: Scratch */}
-      <div className="rounded-2xl bg-white/60 p-4 ring-1 ring-slate-200 dark:bg-white/5 dark:ring-slate-700">
-        <h3 className="text-sm font-bold">{t("タスク 2: Scratch で応援する")}</h3>
-        <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-          {t(
-            "対象の作品に、認証コードを入れてコメントしてください。あわせて「お気に入り（星）」「いいね（ハート）」「5つ以上のスタジオ入り」もしてもらえると嬉しいです（任意です）。",
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={scratchName}
+              onChange={(e) => {
+                setScratchName(e.target.value);
+                setCheck(null);
+              }}
+              placeholder={t("あなたの Scratch ユーザー名")}
+              className="min-w-0 flex-1 rounded-lg bg-white px-3 py-2 text-xs ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:bg-slate-800 dark:ring-slate-600"
+            />
+            <button
+              type="button"
+              disabled={!scratchName.trim() || !code || checking}
+              onClick={() => void runCheck()}
+              className="rounded-full bg-sky-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-sky-500 disabled:opacity-40"
+            >
+              {checking ? t("確認中…") : t("確認する")}
+            </button>
+          </div>
+          {checkError && <p className="mt-2 text-xs font-medium text-red-500">{checkError}</p>}
+          {check && (
+            <>
+              <ul className="mt-3 space-y-1.5 text-xs leading-relaxed">
+                <li className="flex items-center gap-2">
+                  <Mark ok={check.favorite} />
+                  <span>{t("お気に入り（星）を付けた")}</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <Mark ok={check.love} />
+                  <span>{t("いいね（ハート）を付けた")}</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <Mark ok={check.studios >= studioTarget} />
+                  <span>{t("スタジオ入り")}: {check.studios} / {studioTarget}</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <Mark ok={check.codeFound} />
+                  <span>{t("コード入りのコメントをした")}</span>
+                </li>
+              </ul>
+              <p className="mt-2 text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
+                {t("※ いいねは作品全体の love 数をもとに判定されます。")}
+              </p>
+            </>
           )}
-        </p>
-        <p className="mt-2">
-          <a
-            href={projectUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="text-xs font-semibold text-sky-600 underline dark:text-sky-400"
-          >
-            <span className="inline-flex items-center gap-1">{t("対象の作品を Scratch で開く")} <LucideGlyph name="external-link" size={12} /></span>
-          </a>
-        </p>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            value={scratchName}
-            onChange={(e) => {
-              setScratchName(e.target.value);
-              setCheck(null);
-            }}
-            placeholder={t("あなたの Scratch ユーザー名")}
-            className="min-w-0 flex-1 rounded-lg bg-white px-3 py-2 text-xs ring-1 ring-slate-300 focus:outline-none focus:ring-2 focus:ring-sky-500 dark:bg-slate-800 dark:ring-slate-600"
-          />
-          <button
-            type="button"
-            disabled={!scratchName.trim() || !code || checking}
-            onClick={() => void runCheck()}
-            className="rounded-full bg-sky-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-sky-500 disabled:opacity-40"
-          >
-            {checking ? t("確認中…") : t("確認する")}
-          </button>
         </div>
-        {checkError && <p className="mt-2 text-xs font-medium text-red-500">{checkError}</p>}
-        {check && (
-          <ul className="mt-3 space-y-1.5 text-xs leading-relaxed">
-            <li className="flex items-center gap-2">
-              <Mark ok={check.codeFound} />
-              <span>{t("コード入りのコメントをした")}</span>
-            </li>
-          </ul>
-        )}
-      </div>
+      )}
 
-      {/* Ad gate (2026-12-13): a third unlock path, shown only
-          when at least one locker tier has a URL. Visitors pick a
-          tier (the safety-leaning one is the default); the chosen
-          locker opens in a new tab and lands on the relay's
-          /rx/adgate, which redirects back with a 24 h token in
-          ?rxpass= — lib/rx stores it on arrival, so there is
-          nothing to press here afterwards. High tiers additionally
-          show a safety note about spin tasks and look-alike sites.
-          First-time visitors pass through the AdGateIntroModal
-          walkthrough before the locker opens (2026-12-15). */}
-      {!pro && adTier && (
+      {/* Ad gate (2026-12-13; part of the gate since 2026-12-30):
+          shown only when at least one locker tier has a URL. Passing
+          the locker lands on the relay's /rx/adgate, which redirects
+          back with a 24 h token in ?rxpass= — lib/rx stores it on
+          arrival, and it is both the 24-hour Pro pass and the proof
+          of the ad-gate pass the claim now requires. High tiers show
+          an extra safety note. First-time visitors pass through the
+          AdGateIntroModal walkthrough first (2026-12-15). */}
+      {showTasks && adTier && (
         <div className="rounded-2xl bg-white/60 p-4 ring-1 ring-slate-200 dark:bg-white/5 dark:ring-slate-700">
           <h3 className="text-sm font-bold">{t("広告を見て有効化する")}</h3>
           <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
             {t(
               "広告ゲートを通過すると、この端末で24時間 Pro が有効になります。通過したときにはサプライズがあります。3回ごとに上位賞が確定します。",
             )}
+          </p>
+          <p className="mt-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+            {t("Pro の有効化には、広告ゲートの通過に加えて Scratch タスクの達成も必要です。")}
+          </p>
+          <p className={`mt-2 rounded-lg px-3 py-2 text-[11px] font-medium ring-1 ${adGateOk ? "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30" : "bg-slate-100 text-slate-600 ring-slate-200 dark:bg-white/5 dark:text-slate-300 dark:ring-slate-700"}`}>
+            <span className="mr-1 inline-flex align-middle"><Mark ok={adGateOk} /></span>
+            {adGateOk
+              ? t("広告ゲートは通過済みです。")
+              : t("広告ゲートはまだ通過していません。下の「広告ゲートを開く」から通過してください。")}
           </p>
           <div className="mt-3 flex flex-col gap-2" role="radiogroup" aria-label={t("広告ゲートを開く")}>
             {adTiers.map((tier) => {
@@ -594,8 +564,18 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
       )}
 
       {/* Claim */}
-      {!pro && (
+      {showTasks && (
         <div className="rounded-2xl bg-white/60 p-4 ring-1 ring-slate-200 dark:bg-white/5 dark:ring-slate-700">
+          <ul className="mb-3 space-y-1.5 text-xs leading-relaxed">
+            <li className="flex items-center gap-2">
+              <Mark ok={adGateOk} />
+              <span>{t("広告ゲートの通過")}</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <Mark ok={scratchOk} />
+              <span>{t("Scratch タスク（お気に入り・いいね・スタジオ・コード入りコメント）")}</span>
+            </li>
+          </ul>
           <button
             type="button"
             disabled={!canClaim || claiming}
@@ -606,7 +586,7 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
           </button>
           {!canClaim && (
             <p className="mt-2 text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
-              {t("タスク 1 か タスク 2 の確認が取れると押せるようになります。")}
+              {t("①広告ゲートの通過と ②Scratch タスクの全項目がそろうと押せるようになります。")}
             </p>
           )}
           {claimError && <p className="mt-2 text-xs font-medium text-red-500">{claimError}</p>}

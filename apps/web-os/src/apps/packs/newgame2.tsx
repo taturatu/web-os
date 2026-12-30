@@ -1040,6 +1040,7 @@ export function RhythmgameApp() {
   const tapRef = useRef(tapLane); tapRef.current = tapLane;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (typeof e.key !== "string") return;
       const lane = ["d", "f", "j", "k"].indexOf(e.key.toLowerCase());
       if (lane >= 0) tapRef.current(lane);
     };
@@ -1199,6 +1200,7 @@ export function PianotilesApp() {
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (typeof e.key !== "string") return;
       const col = ["d", "f", "j", "k"].indexOf(e.key.toLowerCase());
       if (col >= 0 && rows.length) tapCell(rows.length - 1, col);
     };
