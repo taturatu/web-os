@@ -118,10 +118,10 @@ export function AdGateIntroModal({
       >
         {screen === "intro" ? (
           <>
-            <p className="text-lg font-bold leading-snug">{t("広告を見て有効化します")}</p>
+            <p className="text-lg font-bold leading-snug">{t("広告で特典を受け取る")}</p>
             <p className="mt-2 text-base leading-relaxed text-slate-600 dark:text-slate-300">
               {t(
-                "広告のページで簡単な手順を進めると、この端末で24時間 Pro が有効になります。初めての方には、次に手順をご案内します。",
+                "広告のページで簡単な手順を進めるだけ（無料・登録なし・すぐ戻る）。通過するとサポーターポイントや抽選チャンスがもらえ、広告ゲートの通過が記録されます。Pro の有効化には、これに加えて Scratch タスクの達成が必要です。初めての方には、次に手順をご案内します。",
               )}
             </p>
             <div className="mt-4 flex flex-col gap-2">

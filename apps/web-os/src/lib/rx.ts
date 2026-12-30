@@ -39,6 +39,10 @@ export const RX_PUBLIC_KEY_SPKI_B64 =
   "MCowBQYDK2VwAyEAf3GUelxvH1k1qTV5eb3vtkInhHJYFadAh6F+ug5lfK0=";
 
 const TOKEN_KEY = "webos.sys.rx.v1";
+/** The ad-gate pass lives in its own device-level slot, never in the
+ *  Pro token slot (owner decision 2026-12-30 「広告だけでは Pro に
+ *  しない」). */
+const ADGATE_KEY = "webos.sys.rx.adgate.v1";
 export const RX_CHANGED_EVENT = "webos-rx-changed";
 
 /**
@@ -171,16 +175,19 @@ function expToMs(exp: number): number {
   return exp < 1e12 ? exp * 1000 : exp;
 }
 
-export async function verifyRxToken(token: string): Promise<RxTokenInfo> {
+/** Signature + expiry core shared by the Pro-token verifier and the
+ *  ad-gate pass verifier. Returns the payload when the signature is
+ *  valid, v === 1 and the expiry is still ahead; otherwise null. */
+async function verifyRxSignature(token: string): Promise<RxPayload | null> {
   try {
-    if (typeof token !== "string") return { valid: false };
+    if (typeof token !== "string") return null;
     const parts = token.split(".");
-    if (parts.length !== 3 || parts[0] !== "v1") return { valid: false };
+    if (parts.length !== 3 || parts[0] !== "v1") return null;
     const [, payloadB64, sigB64] = parts;
     const payload = JSON.parse(b64urlToString(payloadB64)) as RxPayload;
-    if (!payload || payload.v !== 1 || payload.rx !== 1) return { valid: false };
+    if (!payload || payload.v !== 1) return null;
     if (typeof payload.exp !== "number" || expToMs(payload.exp) <= Date.now()) {
-      return { valid: false };
+      return null;
     }
     const sig = b64urlToBytes(sigB64);
     const key = await rxPublicKey();
@@ -208,16 +215,62 @@ export async function verifyRxToken(token: string): Promise<RxTokenInfo> {
         /* try the next framing */
       }
     }
-    if (!ok) return { valid: false };
-    return {
-      valid: true,
-      kind: typeof payload.k === "string" ? payload.k : undefined,
-      sub: typeof payload.s === "string" ? payload.s : undefined,
-      exp: payload.exp,
-    };
+    if (!ok) return null;
+    return payload;
   } catch {
-    return { valid: false };
+    return null;
   }
+}
+
+/** An ad-gate pass payload: kind "a", sub "adgate" (relay since
+ *  2026-12-30, no rx flag), or the legacy kind "t" / sub "adgate"
+ *  shape an older relay minted (rx 1, 24 h). Never a Pro token. */
+function payloadIsAdGatePass(p: RxPayload): boolean {
+  if (p.s !== "adgate") return false;
+  return p.k === "a" || (p.k === "t" && p.rx === 1);
+}
+
+/** A Pro payload: rx 1 with kind "t" (completed Scratch task, sub =
+ *  the Scratch name) or kind "o" (owner). An ad-gate pass is never
+ *  one (owner decision 2026-12-30: 「広告だけでは Pro にしない」). */
+function payloadIsPro(p: RxPayload): boolean {
+  if (p.rx !== 1) return false;
+  if (p.k !== "t" && p.k !== "o") return false;
+  if (payloadIsAdGatePass(p)) return false;
+  return true;
+}
+
+/**
+ * Verify a PRO token (Scratch task / owner). An ad-gate pass token —
+ * new kind "a" or legacy sub "adgate" — is refused here: passing
+ * the ad gate alone is never Pro.
+ */
+export async function verifyRxToken(token: string): Promise<RxTokenInfo> {
+  const payload = await verifyRxSignature(token);
+  if (!payload || !payloadIsPro(payload)) return { valid: false };
+  return {
+    valid: true,
+    kind: typeof payload.k === "string" ? payload.k : undefined,
+    sub: typeof payload.s === "string" ? payload.s : undefined,
+    exp: payload.exp,
+  };
+}
+
+/**
+ * Verify an AD-GATE PASS token (the relay's /rx/adgate 24-hour
+ * token, landing here via ?rxpass=). Valid only as the ad-gate
+ * proof for /rx/check and /rx/claim (x-rx-token); it never grants
+ * Pro by itself.
+ */
+export async function verifyAdGatePassToken(token: string): Promise<RxTokenInfo> {
+  const payload = await verifyRxSignature(token);
+  if (!payload || !payloadIsAdGatePass(payload)) return { valid: false };
+  return {
+    valid: true,
+    kind: typeof payload.k === "string" ? payload.k : undefined,
+    sub: typeof payload.s === "string" ? payload.s : undefined,
+    exp: payload.exp,
+  };
 }
 
 /* ---------------- storage + cache ---------------- */
@@ -239,6 +292,21 @@ let cache: RxCache = { pro: false, ready: false };
 
 function setCache(next: RxCache): void {
   cache = next;
+  try {
+    window.dispatchEvent(new CustomEvent(RX_CHANGED_EVENT));
+  } catch {
+    /* non-browser context */
+  }
+}
+
+/* Ad-gate pass cache (separate from the Pro cache above). */
+let adGateCache: { token: string | null; exp?: number; ready: boolean } = {
+  token: null,
+  ready: false,
+};
+
+function setAdGateCache(next: { token: string | null; exp?: number; ready: boolean }): void {
+  adGateCache = next;
   try {
     window.dispatchEvent(new CustomEvent(RX_CHANGED_EVENT));
   } catch {
@@ -332,14 +400,17 @@ let rxPassConsumed = false;
  *   - the parameter is stripped from the URL first (history is
  *     rewritten without it, so the token never lingers in the
  *     address bar or a shared link);
- *   - the token goes through the same signature/expiry
- *     verification as every rx token; an invalid one is ignored;
- *   - a valid one is stored — UNLESS the device already holds a
- *     token that stays valid longer, which is never shortened;
+ *   - the token is verified as an AD-GATE PASS (own verifier, not
+ *     the Pro token verifier); an invalid one is ignored;
+ *   - a valid one is stored in the ad-gate slot — UNLESS the device
+ *     already holds an ad-gate pass that stays valid longer, which
+ *     is never shortened;
  *   - each accepted pass records a supporter reward draw
  *     (lib/supporterRewards), which also arms the one-shot
  *     thank-you surprise in the shell.
- * Returns true when a pass was accepted and stored.
+ * It never changes the Pro token or the Pro state (owner decision
+ * 2026-12-30 「広告だけでは Pro にしない」). Returns true when a
+ * pass was accepted and stored.
  */
 async function consumeRxPassParam(): Promise<boolean> {
   if (rxPassConsumed) return false;
@@ -354,45 +425,64 @@ async function consumeRxPassParam(): Promise<boolean> {
   } catch {
     return false;
   }
-  const info = await verifyRxToken(pass);
+  const info = await verifyAdGatePassToken(pass);
   if (!info.valid) return false;
-  const existing = getRxToken();
+  const existing = getAdGatePassToken();
   if (existing && existing !== pass) {
-    const cur = await verifyRxToken(existing);
+    const cur = await verifyAdGatePassToken(existing);
     if (
       cur.valid &&
       typeof cur.exp === "number" &&
       typeof info.exp === "number" &&
       expToMs(cur.exp) >= expToMs(info.exp)
     ) {
-      // A longer-lived entitlement is already held: the pass is
-      // honoured (reward below) but the stored token is kept.
+      // A longer-lived ad-gate pass is already held: the new pass is
+      // honoured (reward below) but the stored pass is kept.
       recordAdGatePass();
       return false;
     }
   }
-  if (existing !== pass) {
-    rawSetItem(TOKEN_KEY, pass);
+  if (rawGetItem(ADGATE_KEY) !== pass) {
+    rawSetItem(ADGATE_KEY, pass);
   }
-  setCache({ pro: true, ready: true, kind: info.kind, sub: info.sub, exp: info.exp });
+  setAdGateCache({ token: pass, exp: info.exp, ready: true });
   recordAdGatePass();
   return true;
 }
 
+/** Load + verify the stored ad-gate pass once (settles the cache). */
+async function settleAdGateCache(): Promise<void> {
+  if (adGateCache.ready) return;
+  const stored = rawGetItem(ADGATE_KEY);
+  if (typeof stored !== "string" || stored.length === 0) {
+    setAdGateCache({ token: null, ready: true });
+    return;
+  }
+  const info = await verifyAdGatePassToken(stored);
+  if (info.valid) {
+    setAdGateCache({ token: stored, exp: info.exp, ready: true });
+  } else {
+    rawRemoveItem(ADGATE_KEY);
+    setAdGateCache({ token: null, ready: true });
+  }
+}
+
 let ensurePromise: Promise<boolean> | null = null;
 /**
- * Lazy verification, driven by the first app-side use: verify the
- * stored token once and settle the cache. Resolves to the current
- * entitlement state. Idempotent — later calls return the settled
+ * Lazy verification, driven by the first app-side use: consume an
+ * ad-gate pass from the URL, settle the ad-gate cache, then verify
+ * the stored Pro token once and settle the Pro cache. Resolves to the
+ * current Pro state. Idempotent — later calls return the settled
  * cache (re-checking expiry).
  */
 export function ensureRx(): Promise<boolean> {
   if (cache.ready) return Promise.resolve(isRxNow());
   if (ensurePromise) return ensurePromise;
   ensurePromise = (async () => {
-    // An ad-gate pass in the URL is consumed first: it may have
-    // just stored a fresh token (and settled the cache itself).
+    // An ad-gate pass in the URL is consumed first: it is stored as
+    // an ad-gate pass only (never as Pro).
     await consumeRxPassParam();
+    await settleAdGateCache();
     if (cache.ready) return isRxNow();
     const token = getRxToken();
     if (!token) {
@@ -402,10 +492,11 @@ export function ensureRx(): Promise<boolean> {
     const info = await verifyRxToken(token);
     if (info.valid) {
       setCache({ pro: true, ready: true, kind: info.kind, sub: info.sub, exp: info.exp });
-      return true;
+      return isRxNow();
     }
-    // Expired or invalid stored token: drop it so nothing keeps
-    // presenting a stale entitlement.
+    // Expired or invalid stored token (including a legacy 24-hour
+    // ad-gate pass that an older build stored as Pro): drop it so
+    // nothing keeps presenting a stale entitlement.
     rawRemoveItem(TOKEN_KEY);
     setCache({ pro: false, ready: true });
     return false;
@@ -433,21 +524,26 @@ export function getRxState(): RxCache {
 }
 
 /**
- * The stored token when it is a LIVE ad-gate pass (kind "t", sub
- * "adgate") — the 24-hour token the relay's /rx/adgate hands back
- * after the ad locker. Null otherwise (no token, a task / owner
- * token, or an expired pass).
+ * The stored AD-GATE PASS token while it is live — the 24-hour token
+ * the relay's /rx/adgate hands back after the ad locker. Null
+ * otherwise (no pass, or an expired one). It is never the Pro token.
  *
- * Owner instruction 2026-12-30: getting Pro through the Scratch
- * task now ALSO requires an ad-gate pass ("広告と両方"). The pass
- * token is what proves it to the relay: check / claim send it in
- * the x-rx-token header and the relay refuses a claim without it.
+ * Owner decision 2026-12-30 「広告だけでは Pro にしない」: Pro through
+ * the Scratch task requires BOTH the ad-gate pass and the Scratch
+ * task. The pass is what proves the ad gate to the relay: check /
+ * claim send it in the x-rx-token header and the relay refuses a
+ * claim without it.
  */
 export function getAdGatePassToken(): string | null {
-  const st = getRxState();
-  if (!st.pro || st.kind !== "t" || st.sub !== "adgate") return null;
-  if (typeof st.exp === "number" && expToMs(st.exp) <= Date.now()) return null;
-  return getRxToken();
+  if (!adGateCache.token) return null;
+  if (typeof adGateCache.exp === "number" && expToMs(adGateCache.exp) <= Date.now()) return null;
+  return adGateCache.token;
+}
+
+/** Expiry (epoch, as carried in the payload) of the live ad-gate
+ *  pass, for display. Undefined when no live pass is held. */
+export function getAdGatePassExp(): number | undefined {
+  return getAdGatePassToken() ? adGateCache.exp : undefined;
 }
 
 /** True when this device holds a live ad-gate pass token. */
@@ -455,13 +551,11 @@ export function hasAdGatePass(): boolean {
   return getAdGatePassToken() !== null;
 }
 
-/** True when the ACTIVE Pro entitlement is only the 24-hour ad-gate
- *  pass (not a task / owner token / local point pass). The unlock
- *  panel keeps its task steps visible in that state so the visitor
- *  can go on to complete the Scratch task and claim full Pro. */
-export function isAdGateOnlyPro(): boolean {
-  const st = getRxState();
-  return st.pro && st.kind === "t" && st.sub === "adgate" && getAdGatePassToken() !== null;
+/** Drop the stored ad-gate pass (called once a successful claim has
+ *  consumed it). Never touches the Pro token. */
+export function clearAdGatePass(): void {
+  rawRemoveItem(ADGATE_KEY);
+  setAdGateCache({ token: null, ready: true });
 }
 
 /** Compatibility aliases: some gated apps were written against
@@ -826,6 +920,8 @@ export async function claimRxTasks(names: {
   if (!token) throw new Error("no_token");
   const saved = await setRxToken(token);
   if (!saved) throw new Error("token_verify_failed");
+  // The ad-gate pass has served its purpose with this claim.
+  clearAdGatePass();
   const exp = typeof res.exp === "number" ? res.exp : (getRxState().exp ?? 0);
   return { token, exp };
 }
@@ -965,20 +1061,55 @@ export interface VisitStats {
   newRepeat: Record<string, VisitStatsNewRepeat>;
 }
 
+/* ---------------- owner stats memo (2026-12-30 speed-up) ----------------
+ * Opening Settings → 開発者 (re)mounts both owner panels, which used to
+ * wait on the relay from scratch every time. A short in-memory memo
+ * (per tab, never persisted to storage — the visit aggregate carries
+ * IP addresses, so it stays in RAM only) lets a re-opened panel paint
+ * at once with the last answer while the refresh runs in the
+ * background. A stale memo is still shown as "last known" and the
+ * panel's 更新 / load() always re-fetches. */
+const STATS_MEMO_FRESH_MS = 45_000;
+const STATS_MEMO_MAX_MS = 15 * 60_000;
+const statsMemo: Record<string, { at: number; data: unknown }> = {};
+
+function memoStats<T>(key: string, data: T): void {
+  statsMemo[key] = { at: Date.now(), data };
+}
+/** Last visit-stats answer in this tab (null when none / too old). */
+export function getMemoVisitStats(): VisitStats | null {
+  const e = statsMemo.visit;
+  if (!e || Date.now() - e.at > STATS_MEMO_MAX_MS) return null;
+  return e.data as VisitStats;
+}
+/** Last activity-stats answer in this tab (null when none / too old). */
+export function getMemoActivityStats(): ActivityStats | null {
+  const e = statsMemo.activity;
+  if (!e || Date.now() - e.at > STATS_MEMO_MAX_MS) return null;
+  return e.data as ActivityStats;
+}
+/** True while the memo for this key is fresh (no background refresh needed). */
+export function isStatsMemoFresh(key: "visit" | "activity"): boolean {
+  const e = statsMemo[key];
+  return !!e && Date.now() - e.at <= STATS_MEMO_FRESH_MS;
+}
+
 /**
  * POST /visit/stats — read the visit analytics summary.
  * Same owner-only path as the feedback inbox: the relay checks the
  * rx owner token (kind "o") itself, so the client never holds a
  * separate operator key and IP addresses only ever reach an owner
  * device. Throws on any failure (a 403 surfaces as "not_owner").
+ * An optional AbortSignal lets the panel put a ceiling on the wait.
  */
-export async function fetchVisitStats(): Promise<VisitStats> {
+export async function fetchVisitStats(signal?: AbortSignal): Promise<VisitStats> {
   const token = getRxToken();
   if (!token) throw new Error("no_token");
   const res = await gateFetch(relayEndpoint("/visit/stats"), {
     method: "POST",
     headers: { "content-type": "application/json", "x-rx-token": token },
     body: "{}",
+    signal,
   });
   let json: Record<string, unknown> = {};
   try {
@@ -1010,7 +1141,7 @@ export async function fetchVisitStats(): Promise<VisitStats> {
     }
     return out;
   };
-  return {
+  const stats: VisitStats = {
     uniqueVisitors: num(json.uniqueVisitors),
     repeatVisitors: num(json.repeatVisitors),
     totalSessions: num(json.totalSessions),
@@ -1030,6 +1161,8 @@ export async function fetchVisitStats(): Promise<VisitStats> {
     orgs: rec(json.orgs),
     newRepeat: newRepeat(json.newRepeat),
   };
+  memoStats("visit", stats);
+  return stats;
 }
 
 /* ---------------- activity analytics (owner, developer page) ---------------- */
@@ -1077,13 +1210,14 @@ export interface ActivityStats {
  * A relay that does not carry the /activity routes yet answers 404 and
  * this throws — the owner panel then falls back to the local summary.
  */
-export async function fetchActivityStats(): Promise<ActivityStats> {
+export async function fetchActivityStats(signal?: AbortSignal): Promise<ActivityStats> {
   const token = getRxToken();
   if (!token) throw new Error("no_token");
   const res = await gateFetch(relayEndpoint("/activity/stats"), {
     method: "POST",
     headers: { "content-type": "application/json", "x-rx-token": token },
     body: "{}",
+    signal,
   });
   let json: Record<string, unknown> = {};
   try {
@@ -1125,7 +1259,7 @@ export async function fetchActivityStats(): Promise<ActivityStats> {
   const eg = json.entryGate && typeof json.entryGate === "object"
     ? (json.entryGate as Record<string, unknown>)
     : {};
-  return {
+  const stats: ActivityStats = {
     sessions: num(json.sessions),
     batches: num(json.batches),
     totalActiveMs: num(json.totalActiveMs),
@@ -1164,4 +1298,6 @@ export async function fetchActivityStats(): Promise<ActivityStats> {
     oobeComplete: rec(json.oobeComplete),
     entryGate: { show: num(eg.show), pass: num(eg.pass) },
   };
+  memoStats("activity", stats);
+  return stats;
 }

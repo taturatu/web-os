@@ -1739,16 +1739,34 @@ function WallpaperPanel() {
         {wpChoices.map(({ preset: w, locked }) => (
           <button
             key={w.id}
-            disabled={locked}
-            className={`overflow-hidden rounded-xl ring-2 ${settings.wallpaperId === w.id ? "ring-sky-400" : "ring-transparent"} ${locked ? "cursor-not-allowed opacity-70" : ""}`}
-            onClick={() => updateSettings({ wallpaperId: w.id })}
+            // 2026-12-30: a locked tile is no longer a dead disabled button —
+            // it carries the 「🔒 広告で無料解放」 teaser and opens the
+            // Support app (ad-gate unlock route) in one tap.
+            className={`overflow-hidden rounded-xl ring-2 ${settings.wallpaperId === w.id ? "ring-sky-400" : "ring-transparent"} ${locked ? "cursor-pointer opacity-90" : ""}`}
+            title={locked ? t("ロック中。タップで解放のしかたを見る") : w.name}
+            aria-label={locked ? `${w.name} — ${t("広告で無料解放")}` : w.name}
+            onClick={() => {
+              if (locked) {
+                const app = appById("support");
+                wm.openWindow(app.id, appTitle(app), app.icon);
+                return;
+              }
+              updateSettings({ wallpaperId: w.id });
+            }}
           >
             <span className={`relative block h-14 ${w.className}`}>
               {locked && (
-                <span className="absolute inset-0 flex items-center justify-center bg-black/45 text-base"><LucideGlyph name="lock-keyhole" size={16} color="#ffffff" /></span>
+                <span className="absolute inset-0 flex flex-col items-center justify-center gap-0.5 bg-black/50 text-base">
+                  <LucideGlyph name="lock-keyhole" size={16} color="#ffffff" />
+                  <span className="rounded-full bg-amber-400 px-1.5 py-[1px] text-[9px] font-bold leading-tight text-amber-950">
+                    {t("広告で無料解放")}
+                  </span>
+                </span>
               )}
             </span>
-            <span className="block truncate bg-black/40 px-2 py-1 text-left text-xs">{locked ? t("限定壁紙（未解除）") : t(w.name)}</span>
+            <span className="block truncate bg-black/40 px-2 py-1 text-left text-xs">
+              {locked ? `🔒 ${w.name}` : w.name}
+            </span>
           </button>
         ))}
       </div>

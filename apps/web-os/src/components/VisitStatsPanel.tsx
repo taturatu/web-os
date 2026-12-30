@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { LucideGlyph } from "./AppIcon";
 import { useDevMode } from "../lib/devMode";
 import {
   ensureRx,
   fetchVisitStats,
+  getMemoVisitStats,
   isRxOwner,
+  isStatsMemoFresh,
   type VisitStats,
   type VisitStatsIp,
   type VisitStatsSession,
@@ -1073,11 +1075,20 @@ function VisitDashboard({
 
 /* ------------------------------- panel ------------------------------- */
 
+/* 2026-12-30 speed-up: never wait on the relay aggregate forever. */
+const STATS_TIMEOUT_MS = 25_000;
+
 export default function VisitStatsPanel() {
   const dev = useDevMode();
-  const [state, setState] = useState<PanelState>({ kind: "idle" });
+  // Paint the last answer of this tab at once (in-memory memo in
+  // lib/rx), then revalidate in the background when it is stale.
+  const [state, setState] = useState<PanelState>(() => {
+    const memo = getMemoVisitStats();
+    return memo ? { kind: "loaded", stats: memo } : { kind: "idle" };
+  });
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const startedRef = useRef(false);
 
   // Same read path as before: ensureRx() → isRxOwner() → fetchVisitStats().
   const load = useCallback(async () => {
@@ -1090,19 +1101,27 @@ export default function VisitStatsPanel() {
       setRefreshing(false);
       return;
     }
+    // Ceiling on the wait: past this the request is aborted and the
+    // panel shows (or keeps) what it already has.
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => ac.abort(), STATS_TIMEOUT_MS);
     try {
-      const stats = await fetchVisitStats();
+      const stats = await fetchVisitStats(ac.signal);
       setState({ kind: "loaded", stats });
     } catch {
       setLoadError(true);
       setState((prev) => (prev.kind === "loaded" ? prev : { kind: "error" }));
     } finally {
+      window.clearTimeout(timer);
       setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    if (dev && state.kind === "idle") void load();
+    if (!dev || startedRef.current) return;
+    startedRef.current = true;
+    // A fresh memo (same tab, <45 s) is used as-is; otherwise refresh.
+    if (state.kind === "idle" || !isStatsMemoFresh("visit")) void load();
   }, [dev, state.kind, load]);
 
   if (!dev) return null;

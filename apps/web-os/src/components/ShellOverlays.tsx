@@ -1153,7 +1153,10 @@ function AdThanksCard() {
             </p>
           )}
           <ul className="mt-2 space-y-0.5 text-xs leading-relaxed text-slate-200">
-            <li className="flex items-center gap-1.5"><LucideGlyph name="star" size={12} color="#fbbf24" /> {t("24時間 Pro パス")}</li>
+            {/* 2026-12-30: an ad-gate pass is not Pro (owner decision
+                「広告だけでは Pro にしない」) — the old "24時間 Pro パス"
+                line promised Pro from a single ad and is gone. */}
+            <li className="flex items-center gap-1.5">{t("Pro の有効化には、広告ゲートの通過に加えて Scratch タスクの達成も必要です。")}</li>
           </ul>
           {surprise.guaranteed && (
             <p className="mt-1 text-[11px] font-medium text-amber-300">

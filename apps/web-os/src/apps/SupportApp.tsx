@@ -25,6 +25,8 @@ import { useDevMode } from "../lib/devMode";
 import { EXCLUSIVE_WALLPAPERS } from "../lib/settings";
 import { I18nText } from "../components/I18nText";
 import { trackAdGateOpen, trackSupportView } from "../lib/activityAnalytics";
+import FriendShareCard from "../components/FriendShareCard";
+import "../lib/i18n/quickDock";
 
 /**
  * Support the developer (開発を応援する) — Wave 2.6 (2026-12-13).
@@ -172,19 +174,29 @@ export default function SupportApp() {
         <header>
           <h1 className="text-xl font-bold">{<I18nText jp={"応援・寄付"} />}</h1>
           <p className="mt-1 text-sm font-medium text-slate-700 dark:text-slate-200">
-            {t("寄付や広告視聴で開発を支えるページです")}
+            {t("広告でポイント・抽選チャンス（3回ごとに上位賞確定）")}
           </p>
           <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
             {t("Web OS は個人開発で運営しています。応援はすべて任意で、紹介コードや投げ銭・送金で使える機能が変わることはありません。")}
           </p>
         </header>
 
+        {/* 友だちに送る (2026-12-30): the share link sits first — one tap to
+            copy / LINE / X / native share, with the invite-link wallpaper
+            perk explained right there. */}
+        <section className="flex flex-col gap-3">
+          <h2 className="text-base font-semibold">{t("友だちに送る")}</h2>
+          <div className={cardCls}>
+            <FriendShareCard />
+          </div>
+        </section>
+
         {adTier && (
           <section className="flex flex-col gap-3">
-            <h2 className="text-base font-semibold">{t("広告を見て支援")}</h2>
+            <h2 className="text-base font-semibold">{t("広告でおトクに解放")}</h2>
             <div className={cardCls}>
               <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                {t("広告ゲートを通過すると開発の支援になります。お礼に24時間 Pro パスが付きます。通過したときにはサプライズがあります。3回ごとに上位賞が確定します。")}
+                {t("広告ゲートを通過したお礼に、サポーターポイントとおみくじの抽選チャンスがもらえます（3回に1回は上位賞以上が確定）。限定壁紙や隠しアプリ「サポーターの小部屋」が当たることもあります。Pro の有効化には、広告ゲートに加えて Scratch タスクの達成も必要です。")}
               </p>
               <div className="mt-3 flex flex-col gap-2" role="radiogroup" aria-label={t("広告ゲートを開く")}>
                 {adTiers.map((tier) => {
@@ -235,6 +247,10 @@ export default function SupportApp() {
               >
                 {t("広告ゲートを開く")}
               </button>
+              {/* 2026-12-30: short reassurance right under the button. */}
+              <p className="mt-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                {t("無料・登録なし・すぐ戻る")}
+              </p>
               <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 {t("単価の高い広告ほど、お礼のサプライズでレア以上が出やすくなります。いちばん高いティアでは、ほぼ確実にレア以上です。")}
               </p>
@@ -382,8 +398,13 @@ export default function SupportApp() {
                     <div className="flex min-w-0 items-center gap-3">
                       <span className={`h-9 w-12 shrink-0 rounded-md ring-1 ring-black/10 ${w.className}`} aria-hidden />
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold">
+                        <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
                           {t("限定壁紙「{name}」", { name: w.name.replace("（限定）", "") })}
+                          {!owned && (
+                            <span className="rounded-full bg-amber-400/90 px-1.5 py-[1px] text-[10px] font-bold text-amber-950">
+                              🔒 {t("広告で無料解放")}
+                            </span>
+                          )}
                         </p>
                         <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                           {owned

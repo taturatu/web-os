@@ -9,9 +9,9 @@ import {
   claimRxOwner,
   claimRxTasks,
   fetchRxConfig,
+  getAdGatePassExp,
   getRxState,
   hasAdGatePass,
-  isAdGateOnlyPro,
   issueRxCode,
   scratchTaskComplete,
   SCRATCH_STUDIO_TARGET,
@@ -46,32 +46,38 @@ import { I18nText } from "../components/I18nText";
  *   that simply re-render on useRx() do not need it.
  *
  * What it does (pro-tier spec; gate changed 2026-12-30 by owner
- * instruction): Pro needs NO account. TWO things are required TOGETHER:
+ * decision 「1. 両方必須。広告だけでは Pro にしない。」): Pro needs NO
+ * account. TWO things are required TOGETHER:
  *
  *  1. the ad gate — passing an ad locker returns the visitor via the
- *     relay's /rx/adgate with a 24-hour token (sub "adgate"), which
- *     lib/rx stores on arrival and proves the pass (`hasAdGatePass`);
+ *     relay's /rx/adgate with a 24-hour AD-GATE PASS token, which
+ *     lib/rx verifies and stores in its own slot — apart from the Pro
+ *     token — and proves the pass (`hasAdGatePass`). It is NOT Pro:
+ *     passing the ad gate alone leaves the device on the free plan;
  *  2. the Scratch task — on the configured project: a comment
  *     carrying the one-time code, the project favorited (star),
  *     loved (heart), and placed in the required number of studios
- *     (studioTarget, default 6). All of these are MANDATORY now
+ *     (studioTarget, default 6). All of these are MANDATORY
  *     (previously the favorite / love / studios were optional
  *     copy only, and the coded comment alone passed).
  *
  * Both are checked on the relay (/rx/check); the claim
- * (/rx/claim) sends the ad-gate token in x-rx-token and is refused
- * without it ("adgate_required"). The panel's claim button unlocks
- * only when the ad gate has been passed AND every Scratch item holds
- * AND the code is live and unused.
+ * (/rx/claim) sends the ad-gate pass token in x-rx-token and is
+ * refused without it ("adgate_required") and without a complete
+ * Scratch task ("tasks_incomplete"). Pro is granted ONLY when the
+ * claim succeeds. The panel's claim button unlocks only when the
+ * ad gate has been passed AND every Scratch item holds AND the
+ * code is live and unused.
  *
- * While the cloud session belongs to YourOwnerName, an owner button
- * (claimRxOwner) offers the same entitlement without the tasks.
+ * While the cloud session belongs to the owner account, an owner
+ * button (claimRxOwner) offers the same entitlement without the
+ * tasks.
  *
- * The ad-gate token itself still grants 24 hours of Pro (unchanged);
- * a visitor holding only that 24-hour pass keeps seeing the task
- * steps here so they can complete the Scratch task and claim the
- * full entitlement. A 24-hour pass bought with supporter points
- * (local pass) and existing task / owner tokens are unaffected.
+ * A visitor holding only the 24-hour ad-gate pass sees a
+ * "passed, not yet Pro" state here and keeps the task steps so
+ * they can complete the Scratch task and claim Pro. A 24-hour pass
+ * bought with supporter points (local pass) and existing task /
+ * owner tokens are unaffected.
  */
 
 const SCRATCH_NAME_KEY = "webos.rx.scratchName";
@@ -157,22 +163,23 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
   const [codeError, setCodeError] = useState<string | null>(null);
   const code = issued && issued.exp > Date.now() ? issued.code : "";
 
-  // 2026-12-30 gate (owner instruction): Pro through the Scratch task
-  // needs BOTH the ad-gate pass and every Scratch item. While the
-  // active Pro is only the 24-hour ad-gate pass, keep the task steps
-  // visible so the visitor can finish the Scratch task and claim full
-  // Pro. Owner / task tokens and the local point pass are unchanged.
-  const adGateOnly = isAdGateOnlyPro();
-  const fullPro = pro && !adGateOnly;
-  const showTasks = !pro || adGateOnly;
+  // 2026-12-30 gate (owner decision: 「両方必須。広告だけでは Pro に
+  // しない。」): Pro needs BOTH the ad-gate pass AND every Scratch item.
+  // The ad-gate pass is not Pro by itself — `pro` is true only for a
+  // real Pro token (Scratch task / owner). A visitor holding just the
+  // ad-gate pass sees the "passed, not yet Pro" state below and keeps
+  // the task steps until the claim succeeds. Owner / task tokens and
+  // the local point pass are unchanged.
+  const showTasks = !pro;
   const studioTarget =
     check && typeof check.studioTarget === "number" && check.studioTarget > 0
       ? check.studioTarget
       : SCRATCH_STUDIO_TARGET;
   const scratchOk = scratchTaskComplete(check);
   const adGatePass = hasAdGatePass();
+  const adGatePassExp = getAdGatePassExp();
   const adGateOk = adGatePass || check?.adGate === true;
-  const canClaim = scratchOk && adGateOk && !!code && !fullPro;
+  const canClaim = scratchOk && adGateOk && !!code && !pro;
 
   useEffect(() => {
     let alive = true;
@@ -291,7 +298,7 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
         <h2 className="text-base font-bold">{<I18nText jp={"Pro"} />}</h2>
         <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
           {t(
-            "Pro になると、YouTube・TikTok の1日の視聴上限がなくなり、Muse などの Pro 限定機能が使えます。アカウント登録は不要で、下の「広告ゲートの通過」と「Scratch タスク」の両方を満たすとこの端末で Pro が有効になります。",
+            "Pro になると、YouTube・TikTok の1日の視聴上限がなくなり、Muse などの Pro 限定機能が使えます。アカウント登録は不要で、下の「広告ゲートの通過」と「Scratch タスク」の両方を満たすとこの端末で Pro が有効になります。広告ゲートだけでは Pro になりません。",
           )}
         </p>
         <div className="mt-3 rounded-xl bg-white/80 p-3 ring-1 ring-slate-200 dark:bg-slate-800/80 dark:ring-slate-700">
@@ -300,45 +307,41 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
               {t("Pro の状態を確認しています…")}
             </p>
           ) : pro ? (
-            adGateOnly ? (
-              <div className="text-xs leading-relaxed">
-                <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                  {t("広告ゲート通過（24時間）が有効です")}
+            <div className="text-xs leading-relaxed">
+              <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                {<I18nText jp={"Pro が有効です"} />}
+              </p>
+              <p className="mt-1 text-slate-500 dark:text-slate-400">
+                {t("種別")}:{" "}
+                {rxState.kind === "o"
+                  ? t("所有者")
+                  : rxState.kind === "t"
+                    ? t("タスク達成")
+                    : (rxState.kind ?? "—")}
+                {rxState.sub ? `（${rxState.sub}）` : ""}
+              </p>
+              {rxState.exp ? (
+                <p className="text-slate-500 dark:text-slate-400">
+                  {t("有効期限")}: {expLabel(rxState.exp)}
                 </p>
-                <p className="mt-1 text-slate-500 dark:text-slate-400">
-                  {t(
-                    "広告ゲートの通過は確認できました。続けて Scratch タスクを達成して「Pro を有効化」を押すと、この端末で Pro が有効になります。",
-                  )}
+              ) : null}
+            </div>
+          ) : adGatePass ? (
+            <div className="text-xs leading-relaxed">
+              <p className="text-sm font-bold text-amber-600 dark:text-amber-400">
+                {t("広告ゲートは通過済みです（Pro はまだ有効ではありません）")}
+              </p>
+              <p className="mt-1 text-slate-500 dark:text-slate-400">
+                {t(
+                  "広告ゲートの通過は確認できましたが、広告ゲートだけでは Pro になりません。続けて Scratch タスクを達成して「Pro を有効化」を押すと、この端末で Pro が有効になります。",
+                )}
+              </p>
+              {adGatePassExp ? (
+                <p className="text-slate-500 dark:text-slate-400">
+                  {t("広告ゲート通過の有効期限")}: {expLabel(adGatePassExp)}
                 </p>
-                {rxState.exp ? (
-                  <p className="text-slate-500 dark:text-slate-400">
-                    {t("有効期限")}: {expLabel(rxState.exp)}
-                  </p>
-                ) : null}
-              </div>
-            ) : (
-              <div className="text-xs leading-relaxed">
-                <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                  {<I18nText jp={"Pro が有効です"} />}
-                </p>
-                <p className="mt-1 text-slate-500 dark:text-slate-400">
-                  {t("種別")}:{" "}
-                  {rxState.kind === "o"
-                    ? t("所有者")
-                    : rxState.kind === "t"
-                      ? rxState.sub === "adgate"
-                        ? t("広告（24時間）")
-                        : t("タスク達成")
-                      : (rxState.kind ?? "—")}
-                  {rxState.sub && rxState.sub !== "adgate" ? `（${rxState.sub}）` : ""}
-                </p>
-                {rxState.exp ? (
-                  <p className="text-slate-500 dark:text-slate-400">
-                    {t("有効期限")}: {expLabel(rxState.exp)}
-                  </p>
-                ) : null}
-              </div>
-            )
+              ) : null}
+            </div>
           ) : (
             <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
               {t("現在は無料プランです。「広告ゲートの通過」と「Scratch タスク」の両方を満たすと Pro を有効化できます。")}
@@ -473,20 +476,22 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
         </div>
       )}
 
-      {/* Ad gate (2026-12-13; part of the gate since 2026-12-30):
-          shown only when at least one locker tier has a URL. Passing
-          the locker lands on the relay's /rx/adgate, which redirects
-          back with a 24 h token in ?rxpass= — lib/rx stores it on
-          arrival, and it is both the 24-hour Pro pass and the proof
-          of the ad-gate pass the claim now requires. High tiers show
-          an extra safety note. First-time visitors pass through the
-          AdGateIntroModal walkthrough first (2026-12-15). */}
+      {/* Ad gate (2026-12-13; condition ① since 2026-12-30, owner
+          decision 「広告だけでは Pro にしない」): shown only when at
+          least one locker tier has a URL. Passing the locker lands on
+          the relay's /rx/adgate, which redirects back with a 24 h
+          AD-GATE PASS token in ?rxpass= — lib/rx verifies it and
+          stores it apart from the Pro token; it is the proof of the
+          ad-gate condition the claim requires and grants NO Pro by
+          itself. High tiers show an extra safety note. First-time
+          visitors pass through the AdGateIntroModal walkthrough first
+          (2026-12-15). */}
       {showTasks && adTier && (
         <div className="rounded-2xl bg-white/60 p-4 ring-1 ring-slate-200 dark:bg-white/5 dark:ring-slate-700">
-          <h3 className="text-sm font-bold">{t("広告を見て有効化する")}</h3>
+          <h3 className="text-sm font-bold">{t("① 広告ゲートを通過する")}</h3>
           <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
             {t(
-              "広告ゲートを通過すると、この端末で24時間 Pro が有効になります。通過したときにはサプライズがあります。3回ごとに上位賞が確定します。",
+              "広告ゲートを通過すると、サポーターポイントとおみくじの抽選チャンスがもらえます（3回に1回は上位賞以上が確定）。限定壁紙や隠しアプリ「サポーターの小部屋」が当たることもあります。広告ゲートだけでは Pro になりません。",
             )}
           </p>
           <p className="mt-2 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
@@ -495,7 +500,7 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
           <p className={`mt-2 rounded-lg px-3 py-2 text-[11px] font-medium ring-1 ${adGateOk ? "bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30" : "bg-slate-100 text-slate-600 ring-slate-200 dark:bg-white/5 dark:text-slate-300 dark:ring-slate-700"}`}>
             <span className="mr-1 inline-flex align-middle"><Mark ok={adGateOk} /></span>
             {adGateOk
-              ? t("広告ゲートは通過済みです。")
+              ? t("広告ゲートは通過済みです。Pro にするには Scratch タスクも達成してください。")
               : t("広告ゲートはまだ通過していません。下の「広告ゲートを開く」から通過してください。")}
           </p>
           <div className="mt-3 flex flex-col gap-2" role="radiogroup" aria-label={t("広告ゲートを開く")}>
@@ -543,6 +548,10 @@ export function RxUnlockPanel({ onUnlocked }: RxUnlockPanelProps) {
           >
             <span className="inline-flex items-center gap-1">{t("広告ゲートを開く")} <LucideGlyph name="external-link" size={12} /></span>
           </button>
+          {/* 2026-12-30: short reassurance right under the button. */}
+          <p className="mt-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+            {t("無料・登録なし・すぐ戻る")}
+          </p>
           <p className="mt-2 text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
             {t("単価の高い広告ほど、お礼のサプライズでレア以上が出やすくなります。いちばん高いティアでは、ほぼ確実にレア以上です。")}
           </p>

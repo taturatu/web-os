@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LucideGlyph } from "./AppIcon";
 import { useDevMode } from "../lib/devMode";
 import {
   ensureRx,
   fetchActivityStats,
+  getMemoActivityStats,
   isRxOwner,
+  isStatsMemoFresh,
   type ActivityStats,
 } from "../lib/rx";
 import {
@@ -722,11 +724,29 @@ function Dashboard({ stats }: { stats: ActivityStats }) {
   );
 }
 
+/* 2026-12-30 speed-up: never wait on the relay aggregate forever. */
+const STATS_TIMEOUT_MS = 25_000;
+
 export default function ActivityPanel() {
   const dev = useDevMode();
-  const [state, setState] = useState<PanelState>({ kind: "idle" });
+  // Paint the last answer of this tab at once (in-memory memo in
+  // lib/rx), then revalidate in the background when it is stale.
+  const [state, setState] = useState<PanelState>(() => {
+    const memo = getMemoActivityStats();
+    return memo ? { kind: "loaded", stats: memo } : { kind: "idle" };
+  });
   const [refreshing, setRefreshing] = useState(false);
-  const local = useMemo(() => activityLocalSummary(), [state.kind]);
+  // 2026-12-30 speed-up: the local aggregate (localStorage parse + fold
+  // over every day/counter) is only needed for the fallback and for
+  // the collapsed "この端末のローカル集計" — compute it lazily on demand
+  // instead of synchronously on every state change (it used to run on
+  // idle → loading → loaded, blocking each render on the main thread).
+  const [local, setLocal] = useState<LocalActivitySummary | null>(null);
+  const [showLocal, setShowLocal] = useState(false);
+  const ensureLocal = useCallback(() => {
+    setLocal((prev) => prev ?? activityLocalSummary());
+  }, []);
+  const startedRef = useRef(false);
 
   const load = useCallback(async () => {
     setRefreshing(true);
@@ -737,19 +757,32 @@ export default function ActivityPanel() {
       setRefreshing(false);
       return;
     }
+    // Ceiling on the wait: past this the request is aborted and the
+    // panel shows (or keeps) what it already has.
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => ac.abort(), STATS_TIMEOUT_MS);
     try {
-      const stats = await fetchActivityStats();
+      const stats = await fetchActivityStats(ac.signal);
       setState({ kind: "loaded", stats });
     } catch {
       setState((prev) => (prev.kind === "loaded" ? prev : { kind: "error" }));
     } finally {
+      window.clearTimeout(timer);
       setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    if (dev && state.kind === "idle") void load();
+    if (!dev || startedRef.current) return;
+    startedRef.current = true;
+    // A fresh memo (same tab, <45 s) is used as-is; otherwise refresh.
+    if (state.kind === "idle" || !isStatsMemoFresh("activity")) void load();
   }, [dev, state.kind, load]);
+
+  // The local fallback is only formed when it is actually shown.
+  useEffect(() => {
+    if (state.kind === "error") ensureLocal();
+  }, [state.kind, ensureLocal]);
 
   if (!dev) return null;
 
@@ -782,7 +815,17 @@ export default function ActivityPanel() {
       </div>
 
       {state.kind === "idle" || state.kind === "loading" ? (
-        <div className={`${CARD} p-4 text-xs text-slate-500 dark:text-slate-400`}>{t("読み込んでいます…")}</div>
+        <div className={`${CARD} p-4`}>
+          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <LucideGlyph name="refresh-cw" size={14} className="animate-spin" />
+            {t("読み込んでいます…")}
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-16 animate-pulse rounded-xl bg-black/[0.05] dark:bg-white/[0.05]" />
+            ))}
+          </div>
+        </div>
       ) : state.kind === "notOwner" ? (
         <div className={`${CARD} p-4 text-xs text-slate-500 dark:text-slate-400`}>
           {t("オーナーとして有効化した端末でのみ表示できます。")}
@@ -796,18 +839,29 @@ export default function ActivityPanel() {
               {t("再試行")}
             </button>
           </div>
-          <LocalFallback local={local} />
+          {local ? (
+            <LocalFallback local={local} />
+          ) : (
+            <div className={`${CARD} p-4 text-xs text-slate-500 dark:text-slate-400`}>{t("読み込んでいます…")}</div>
+          )}
         </>
       ) : (
         <>
           <Dashboard stats={state.stats} />
-          <details className="mt-3">
+          <details
+            className="mt-3"
+            onToggle={(e) => {
+              // Lazy: the local aggregate is built only when opened.
+              if ((e.currentTarget as HTMLDetailsElement).open) {
+                setShowLocal(true);
+                ensureLocal();
+              }
+            }}
+          >
             <summary className="cursor-pointer text-[11px] text-slate-500 dark:text-slate-400">
               {t("この端末のローカル集計も見る")}
             </summary>
-            <div className="mt-2">
-              <LocalFallback local={local} />
-            </div>
+            <div className="mt-2">{showLocal && local ? <LocalFallback local={local} /> : null}</div>
           </details>
         </>
       )}

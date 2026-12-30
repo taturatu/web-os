@@ -52,6 +52,7 @@ import Taskbar from "./Taskbar";
 import StartMenu from "./StartMenu";
 import PinMenuHost from "./PinMenu";
 import CustomIconPickerHost from "./CustomIconPicker";
+import QuickDock from "./QuickDock";
 import { requestIconPicker } from "../lib/customIcons";
 import WindowOverview from "./WindowOverview";
 import DesksOverview from "./DesksOverview";
@@ -3631,6 +3632,10 @@ export default function Desktop() {
       {/* First-visit guided tour (2026-12-28): 3 steps, skippable;
           re-openable from Settings → デザイン. */}
       <GuidedTourHost />
+      {/* Quick dock (2026-12-30): 「友だちに送る」 entry + 「🎁 広告で特典」
+          chip (points / every-3rd-pass progress) — small anchored pills,
+          no modal, no auto-popup. */}
+      <QuickDock />
     </>
   );
 }

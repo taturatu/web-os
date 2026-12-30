@@ -384,7 +384,7 @@ export default function SupporterRoomApp() {
                       )}
                     </span>
                     <span className="block bg-black/40 px-2 py-1 text-xs text-white">
-                      {owned ? w.name.replace("（限定）", "") : t("未解除の限定壁紙")}
+                      {owned ? w.name.replace("（限定）", "") : `🔒 ${t("広告で無料解放")}`}
                       {active ? ` ・ ${t("使用中")}` : ""}
                     </span>
                   </button>
