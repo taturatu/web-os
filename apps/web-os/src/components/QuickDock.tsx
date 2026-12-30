@@ -3,7 +3,8 @@ import { LucideGlyph } from "./AppIcon";
 import FriendShareCard from "./FriendShareCard";
 import { appById, appTitle } from "../apps/registry";
 import { useWindowManager } from "../wm/WindowManager";
-import { useIsMobile } from "../lib/useIsMobile";
+import { useIsMobile, useIsNarrowPhone } from "../lib/useIsMobile";
+import { requestSupportSection } from "../lib/supportIntent";
 import { supporterBalance, useSupporterState } from "../lib/supporterRewards";
 import { isGuestSession } from "../lib/users";
 import { t } from "../lib/i18n";
@@ -30,7 +31,10 @@ import "../lib/i18n/quickDock";
  */
 export default function QuickDock() {
   const wm = useWindowManager();
-  const isMobile = useIsMobile();
+  // Phone shell (≤480, or the narrow-window auto phone shell ≤640):
+  // the dock row sits at the bottom (above the 56px hint bar), so the
+  // pills are lifted above it instead of covering the dock (2026-12-30 QA).
+  const isMobile = useIsMobile() || useIsNarrowPhone();
   const supporter = useSupporterState();
   const [shareOpen, setShareOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -65,6 +69,8 @@ export default function QuickDock() {
   const openSupport = () => {
     setShareOpen(false);
     const app = appById("support");
+    // Land on the 広告でおトクに解放 section (the chip is 「広告で特典」).
+    requestSupportSection("adgate");
     wm.openWindow(app.id, appTitle(app), app.icon);
   };
 
@@ -72,7 +78,7 @@ export default function QuickDock() {
     <div
       ref={rootRef}
       className="pointer-events-none fixed right-2 z-[8600] flex flex-col items-end gap-1.5"
-      style={{ bottom: isMobile ? 68 : 56 }}
+      style={{ bottom: isMobile ? 132 : 56 }}
     >
       {shareOpen && (
         <div

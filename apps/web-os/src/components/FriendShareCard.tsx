@@ -134,23 +134,25 @@ export default function FriendShareCard({
         <LucideGlyph name={copied ? "check" : "share-2"} size={16} color="#fff" />
         {copied ? t("コピーしました") : t("リンクをコピー")}
       </button>
-      <div className="flex flex-wrap gap-1.5">
+      {/* Fixed columns + nowrap (2026-12-30 QA): flex-wrap with flex-1
+          squeezed 「LINEで送る」 into 「LINEで / 送る」 on the 310px card. */}
+      <div className={`grid gap-1.5 ${canNativeShare ? "grid-cols-3" : "grid-cols-2"}`}>
         <button
           type="button"
           disabled={busy !== null}
           onClick={() => openIntent("line")}
-          className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#06C755] px-3 text-[13px] font-semibold text-white transition hover:brightness-105 active:scale-[0.98] disabled:opacity-60"
+          className="flex min-h-10 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-[#06C755] px-1.5 text-[12px] font-semibold text-white transition hover:brightness-105 active:scale-[0.98] disabled:opacity-60"
         >
-          <LucideGlyph name="send" size={15} color="#fff" />
+          <LucideGlyph name="send" size={14} color="#fff" />
           {t("LINEで送る")}
         </button>
         <button
           type="button"
           disabled={busy !== null}
           onClick={() => openIntent("x")}
-          className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-[13px] font-semibold text-white transition hover:bg-slate-800 active:scale-[0.98] disabled:opacity-60 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100"
+          className="flex min-h-10 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-slate-900 px-1.5 text-[12px] font-semibold text-white transition hover:bg-slate-800 active:scale-[0.98] disabled:opacity-60 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100"
         >
-          <LucideGlyph name="share-2" size={15} />
+          <LucideGlyph name="share-2" size={14} />
           {t("Xでポスト")}
         </button>
         {canNativeShare && (
@@ -158,9 +160,9 @@ export default function FriendShareCard({
             type="button"
             disabled={busy !== null}
             onClick={() => void nativeShare()}
-            className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-[13px] font-semibold text-slate-700 ring-1 ring-black/10 transition hover:bg-slate-50 active:scale-[0.98] disabled:opacity-60 dark:bg-white/10 dark:text-slate-100 dark:ring-white/15"
+            className="flex min-h-10 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-white px-1.5 text-[12px] font-semibold text-slate-700 ring-1 ring-black/10 transition hover:bg-slate-50 active:scale-[0.98] disabled:opacity-60 dark:bg-white/10 dark:text-slate-100 dark:ring-white/15"
           >
-            <LucideGlyph name="plus" size={15} />
+            <LucideGlyph name="plus" size={14} />
             {t("その他で共有")}
           </button>
         )}

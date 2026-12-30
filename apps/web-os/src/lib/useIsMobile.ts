@@ -45,6 +45,27 @@ export function useIsNarrowPhone(): boolean {
 }
 
 /**
+ * Tailwind 2xl breakpoint (1536px). Some fixed overlays are centred
+ * only from 2xl up (e.g. DiscoverBar) and keep a different bottom
+ * offset below it so they stay clear of the bottom-left Pro banner.
+ */
+export const WIDE_2XL_QUERY = "(min-width: 1536px)";
+
+export function useIsWide2xl(): boolean {
+  const [wide, setWide] = useState<boolean>(
+    () => typeof window !== "undefined" && window.matchMedia(WIDE_2XL_QUERY).matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia(WIDE_2XL_QUERY);
+    const onChange = () => setWide(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  return wide;
+}
+
+/**
  * True while the viewport is short. The column-flow desktop icon grid
  * (Win/macOS/Ubuntu shells) derives its row count from the available
  * height; on a short landscape screen that collapses to 1–2 rows and

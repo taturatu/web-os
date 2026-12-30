@@ -24,6 +24,7 @@ import WidgetsPanel from "./WidgetsPanel";
 import ModesPanel from "./ModesPanel";
 import SupporterConfetti from "./SupporterConfetti";
 import { useCcPrefs } from "../lib/ccPrefs";
+import { useIsMobile, useIsNarrowPhone } from "../lib/useIsMobile";
 import CbCalendarPanel from "./CbCalendarPanel";
 import { t } from "../lib/i18n";
 import {
@@ -1406,7 +1407,12 @@ function ProBanner() {
       !w.minimized &&
       (w.deskId ?? wm.desks[0]?.id) === wm.activeDeskId,
   );
-  if (!ready || pro || dismissed || coveredByMaximized) return null;
+  // Phone shell (2026-12-30 QA): its home dock sits right where the
+  // fixed pill lands (bottom 4rem) and the banner covered the dock and
+  // the QuickDock pills. The phone shell keeps its own chrome, so the
+  // desktop fixture steps aside there.
+  const phoneShell = useIsMobile() || useIsNarrowPhone();
+  if (!ready || pro || dismissed || coveredByMaximized || phoneShell) return null;
   return (
     <div
       className="pointer-events-none fixed z-[9000]"
@@ -1454,12 +1460,22 @@ function ProBanner() {
  * automatic now).
  */
 export function UpdatePromptDialog() {
+  // QuickDock (bottom-right, z-8600) sits right under this stack, so
+  // toasts and cards hid the 「広告で特典」「友だちに送る」 pills
+  // (2026-12-30 QA). Lift the stack to clear the dock: 108px on the
+  // desktop (dock bottom 56 + 36 tall + gap), 176px on the phone shell
+  // where the dock is lifted above the phone dock row (bottom 132).
+  const phoneShell = useIsMobile() || useIsNarrowPhone();
   return (
     <>
       <ProBanner />
       <div
         className="pointer-events-none fixed right-3 z-[10002] flex w-[min(92vw,360px)] flex-col gap-2"
-        style={{ bottom: "calc(4.5rem + env(safe-area-inset-bottom))" }}
+        style={{
+          bottom: phoneShell
+            ? "calc(11rem + env(safe-area-inset-bottom))"
+            : "calc(6.75rem + env(safe-area-inset-bottom))",
+        }}
       >
         <NotificationToasts />
         <AutoUpdatePill />

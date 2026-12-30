@@ -543,6 +543,15 @@ const TOKEN_TITLE_ALIASES: Record<string, string> = {
   speechAutoSave: "音声メモ・読み上げ",
   speechDraft: "音声メモ・読み上げ",
   speechLang: "音声メモ・読み上げ",
+  // Shell keys (2026-12-30 QA): these showed up as 「対応するアプリ名が
+  // 見つからない localStorage データです」 in the storage breakdown.
+  desktopWidgets: "デスクトップ ウィジェット",
+  widgetsWeather: "デスクトップ ウィジェット（天気）",
+  installedApps: "インストール済みアプリ",
+  installedVersions: "インストール済みアプリ（バージョン）",
+  whatsnewAutoOpened: "新機能紹介の自動表示",
+  lastLandedBuild: "起動したビルドの記録",
+  restorepoints: "復元ポイント",
 };
 
 function titleForToken(token: string): string | null {

@@ -26,6 +26,7 @@ import { EXCLUSIVE_WALLPAPERS } from "../lib/settings";
 import { I18nText } from "../components/I18nText";
 import { trackAdGateOpen, trackSupportView } from "../lib/activityAnalytics";
 import FriendShareCard from "../components/FriendShareCard";
+import { takeSupportSection } from "../lib/supportIntent";
 import "../lib/i18n/quickDock";
 
 /**
@@ -137,6 +138,17 @@ export default function SupportApp() {
   const appUnlockedEff = isSupporterAppUnlocked(supporter);
   const balance = supporterBalance(supporter);
   const [copiedKey, copy] = useCopied();
+  // 「🎁 広告で特典」 (QuickDock) opens this app for the ad-gate
+  // section: scroll to it on mount instead of leaving the user at
+  // the top (「友だちに送る」) of the page (2026-12-30 QA).
+  const adSectionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (takeSupportSection() !== "adgate") return;
+    const id = window.setTimeout(() => {
+      adSectionRef.current?.scrollIntoView({ block: "start", behavior: "auto" });
+    }, 120);
+    return () => window.clearTimeout(id);
+  }, []);
   const adTiers = visibleAdGateTiers();
   const [adTierId, setAdTierId] = useState<string>(() => adTiers[0]?.id ?? "");
   const adTier = adTiers.find((tier) => tier.id === adTierId) ?? adTiers[0];
@@ -192,7 +204,7 @@ export default function SupportApp() {
         </section>
 
         {adTier && (
-          <section className="flex flex-col gap-3">
+          <section ref={adSectionRef} id="support-adgate" className="flex flex-col gap-3">
             <h2 className="text-base font-semibold">{t("広告でおトクに解放")}</h2>
             <div className={cardCls}>
               <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">

@@ -5,6 +5,7 @@ import { appById, appTitle } from "../apps/registry";
 import { useWindowManager } from "../wm/WindowManager";
 import { shellThemeOf, useOsSettings } from "../lib/settings";
 import { IS_INSTABOX_FLAVOR } from "../lib/flavor";
+import { useIsWide2xl } from "../lib/useIsMobile";
 import { t } from "../lib/i18n";
 import "../lib/i18n/discover";
 
@@ -46,7 +47,14 @@ export default function DiscoverBar() {
     androidtab: 64,
     ubuntu: 14,
   };
-  const bottom = bottomByTheme[theme] ?? 56;
+  const themeBottom = bottomByTheme[theme] ?? 56;
+  // Below 2xl (1536px) the strip is left-aligned in the same corner as
+  // the fixed Pro banner (bottom 4rem, ~56px tall), which sits above
+  // it (z-9000 > z-8600) and hid every pill from 1280px-wide laptops
+  // down (2026-12-30 QA). Lift the strip above the banner there;
+  // from 2xl up it is centred and the banner cannot reach it.
+  const wide2xl = useIsWide2xl();
+  const bottom = wide2xl ? themeBottom : Math.max(themeBottom, 124);
   // Ubuntu's dock owns the left edge; start the strip after it.
   const leftPad = theme === "ubuntu" ? 60 : 8;
 

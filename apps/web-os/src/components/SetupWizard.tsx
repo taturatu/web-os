@@ -521,7 +521,7 @@ export default function SetupWizard({
       <div className="flex items-center gap-3 py-2.5">
         <dt className="w-24 shrink-0 text-slate-400">{t("ユーザー")}</dt>
         <dd className="flex min-w-0 items-center gap-2 font-medium">
-          <span className="text-xl">{activeUser.icon}</span>
+          <span className="text-xl"><NamedIcon name={activeUser.icon} size={20} /></span>
           <span className="truncate">{activeUser.name}</span>
         </dd>
       </div>
@@ -685,7 +685,7 @@ export default function SetupWizard({
               <div className={card}>
                 <div className="mb-5 flex items-center gap-4">
                   <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-white/10 text-3xl ring-2 ring-white/25">
-                    {activeUser.icon}
+                    <NamedIcon name={activeUser.icon} size={30} />
                   </div>
                   <div className="min-w-0">
                     <div className="truncate text-xl font-semibold">{activeUser.name}</div>
