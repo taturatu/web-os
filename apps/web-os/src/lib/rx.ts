@@ -3,6 +3,7 @@ import { gateFetch, relayEndpoint } from "./proxyGate";
 import { rawGetItem, rawSetItem, rawRemoveItem } from "./users";
 import { getCloudSession } from "./cloudSync";
 import { recordAdGatePass } from "./supporterRewards";
+import { grantBrowsePassFromAdGate } from "./browsePass";
 
 /**
  * rx — device-local entitlement, verified on-device.
@@ -439,6 +440,9 @@ async function consumeRxPassParam(): Promise<boolean> {
       // A longer-lived ad-gate pass is already held: the new pass is
       // honoured (reward below) but the stored pass is kept.
       recordAdGatePass();
+      // The visitor did pass the ad gate: arm the external-site
+      // browsing pass too (own storage slot; never touches Pro).
+      grantBrowsePassFromAdGate();
       return false;
     }
   }
@@ -447,6 +451,9 @@ async function consumeRxPassParam(): Promise<boolean> {
   }
   setAdGateCache({ token: pass, exp: info.exp, ready: true });
   recordAdGatePass();
+  // The visitor did pass the ad gate: arm the external-site browsing
+  // pass too (own storage slot; never touches Pro).
+  grantBrowsePassFromAdGate();
   return true;
 }
 

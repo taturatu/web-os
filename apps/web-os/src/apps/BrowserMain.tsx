@@ -59,6 +59,10 @@ import {
 import { isRxNow, useRx } from "../lib/rx";
 import { trackUrlOpen } from "../lib/activityAnalytics";
 import { RxUnlockPanel } from "./RxPanel";
+import { BrowsePassGate } from "./BrowsePassGate";
+import { consumeBrowseAccess, wouldBlockBrowse } from "../lib/browsePass";
+import { useBrowsePass } from "../lib/useBrowsePass";
+import "../lib/i18n/browsePass";
 import SurvivorReplaceView, { isYohalandUrl } from "./SurvivorReplace";
 import ProxyProgressBar from "../components/ProxyProgress";
 
@@ -1000,6 +1004,11 @@ export default function BrowserApp() {
   const { pro: rxPro, ready: rxReady } = useRx();
   const [rxBlockedUrl, setRxBlockedUrl] = useState<string | null>(null);
   const [rxPanelOpen, setRxPanelOpen] = useState(false);
+  // External-site browsing pass (2026-12-30): free on 5 unique sites,
+  // then the inline BrowsePassGate card asks for the ad-gate pass.
+  // Entirely separate from the Pro entitlement above.
+  const browsePass = useBrowsePass();
+  const [browseBlockedUrl, setBrowseBlockedUrl] = useState<string | null>(null);
   // Yohaland replacement (SurvivorReplace): per tab|URL opt-outs
   // where the user explicitly asked for the original site via the
   // replacement screen's 「元のサイトを開く」 button. Keyed by
@@ -1677,6 +1686,19 @@ export default function BrowserApp() {
     [switchAppliedEngine],
   );
 
+  // External-site browsing allowance: count a new unique site (up to
+  // five) or refuse when the allowance is used up and no pass is held.
+  // The refusal opens the inline BrowsePassGate card (not a modal).
+  const allowBrowse = useCallback((url: string): boolean => {
+    const decision = consumeBrowseAccess(url);
+    if (!decision.allowed) {
+      setBrowseBlockedUrl(url);
+      return false;
+    }
+    setBrowseBlockedUrl(null);
+    return true;
+  }, []);
+
   const navigate = useCallback(
     (raw: string) => {
       const url = normalizeInput(raw, engine);
@@ -1686,6 +1708,7 @@ export default function BrowserApp() {
         setRxBlockedUrl(url);
         return;
       }
+      if (!allowBrowse(url)) return;
       // Anonymous activity analytics: hostname only, never path/query.
       trackUrlOpen(url);
       alignEngineThen(url, () => {
@@ -1700,7 +1723,7 @@ export default function BrowserApp() {
         }));
       });
     },
-    [activeTabId, updateTab, engine, alignEngineThen],
+    [activeTabId, updateTab, engine, alignEngineThen, allowBrowse],
   );
 
   const goBack = () => {
@@ -1710,6 +1733,7 @@ export default function BrowserApp() {
       setRxBlockedUrl(target);
       return;
     }
+    if (!allowBrowse(target)) return;
     alignEngineThen(target, () => {
       expectingRef.current.add(activeTabId);
       updateTab(activeTabId, (t) =>
@@ -1729,6 +1753,7 @@ export default function BrowserApp() {
       setRxBlockedUrl(target);
       return;
     }
+    if (!allowBrowse(target)) return;
     alignEngineThen(target, () => {
       expectingRef.current.add(activeTabId);
       updateTab(activeTabId, (t) =>
@@ -1879,6 +1904,12 @@ export default function BrowserApp() {
       proxyFrameRef.current?.resetHost();
       return;
     }
+    // External-site browsing allowance reached by an in-page
+    // navigation / redirect: unload the frame and show the gate card.
+    if (!allowBrowse(real)) {
+      proxyFrameRef.current?.resetHost();
+      return;
+    }
     const title = nav.title;
     const tabId = activeTabIdRef.current;
     // Activity analytics: a new page loaded in the frame (link click,
@@ -1917,7 +1948,7 @@ export default function BrowserApp() {
         return next;
       }),
     );
-  }, []);
+  }, [allowBrowse]);
 
   /**
    * Split-pane counterpart of handleHostNav. handleHostNav is bound
@@ -1932,6 +1963,7 @@ export default function BrowserApp() {
       const real = nav.realUrl;
       if (!real) return;
       if (rxSiteGate(real) != null && !isRxNow()) return;
+      if (!allowBrowse(real)) return;
       const targetId = splitTabId;
       if (targetId == null) return;
       const title = nav.title;
@@ -1959,7 +1991,7 @@ export default function BrowserApp() {
         }),
       );
     },
-    [splitTabId],
+    [splitTabId, allowBrowse],
   );
 
   /**
@@ -2205,6 +2237,42 @@ export default function BrowserApp() {
       navigate(url);
     }
   }, [rxPro, rxBlockedUrl, navigate]);
+
+  // External-site browsing pass: a restored / standing tab URL over the
+  // free allowance puts the inline gate card up once the pass state is
+  // known (the frame is not handed the URL — see initialUrl below).
+  useEffect(() => {
+    if (browsePass.active) return;
+    if (
+      activeSrcUrl &&
+      activeSrcUrl !== START_PAGE_URL &&
+      wouldBlockBrowse(activeSrcUrl, browsePass.state)
+    ) {
+      setBrowseBlockedUrl(activeSrcUrl);
+    }
+  }, [activeSrcUrl, browsePass.active, browsePass.state]);
+
+  // The moment the browsing pass becomes active (the ad-gate redirect
+  // can land in another tab), lift the card and proceed to the URL.
+  useEffect(() => {
+    if (browsePass.active && browseBlockedUrl) {
+      const url = browseBlockedUrl;
+      setBrowseBlockedUrl(null);
+      navigate(url);
+    }
+  }, [browsePass.active, browseBlockedUrl, navigate]);
+
+  const dismissBrowseGate = () => {
+    setBrowseBlockedUrl(null);
+    // If the tab's standing URL itself is the gated one (restored
+    // session), return to the start page; otherwise reload the page
+    // the frame had before the refused navigation.
+    if (activeTab && wouldBlockBrowse(activeTab.srcUrl, browsePass.state)) {
+      goHome();
+    } else {
+      reload();
+    }
+  };
   useEffect(() => {
     loadSinceRef.current = Date.now();
     setLoadStuck(false);
@@ -2576,6 +2644,7 @@ export default function BrowserApp() {
         setRxBlockedUrl(url);
         return;
       }
+      if (!allowBrowse(url)) return;
       const t = newTab(url);
       setTabs((ts) => [...ts, t]);
       switchTab(t.id);
@@ -3838,7 +3907,8 @@ export default function BrowserApp() {
               initialUrl={
                 activeTab.srcUrl === START_PAGE_URL ||
                 yohalandActive ||
-                (rxSiteGate(activeTab.srcUrl) != null && !rxPro)
+                (rxSiteGate(activeTab.srcUrl) != null && !rxPro) ||
+                (!browsePass.active && wouldBlockBrowse(activeTab.srcUrl, browsePass.state))
                   ? ""
                   : activeTab.srcUrl
               }
@@ -3934,7 +4004,8 @@ export default function BrowserApp() {
                   <ProxyFrame
                     key={`split-${splitPaneTab.id}-${splitPaneTab.reloadKey}`}
                     initialUrl={
-                      rxSiteGate(splitPaneTab.srcUrl) != null && !rxPro
+                      rxSiteGate(splitPaneTab.srcUrl) != null && !rxPro ||
+                      (!browsePass.active && wouldBlockBrowse(splitPaneTab.srcUrl, browsePass.state))
                         ? ""
                         : splitPaneTab.srcUrl
                     }
@@ -3986,6 +4057,9 @@ export default function BrowserApp() {
             >
               {tr("閉じる")}</button>
           </div>
+        )}
+        {browseBlockedUrl && !browsePass.active && !rxBlockedUrl && (
+          <BrowsePassGate url={browseBlockedUrl} onDismiss={dismissBrowseGate} />
         )}
         {reader && (
           <div className="absolute inset-0 z-20 overflow-y-auto bg-[#faf7f2]">
