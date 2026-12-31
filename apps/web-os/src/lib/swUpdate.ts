@@ -26,6 +26,8 @@
  *     waiting for the next poll tick.
  */
 
+import { BASE_URL, withBase } from "./base";
+
 type Listener = (bundle: string) => void;
 
 const listeners = new Set<Listener>();
@@ -81,7 +83,7 @@ async function checkOnce(
   try {
     // Canonical "/" instead of "/index.html" (HAR item 8): the
     // latter 308-redirects on Pages; the served HTML is identical.
-    const res = await fetch("/", { cache: "no-store" });
+    const res = await fetch(withBase("/"), { cache: "no-store" });
     if (!res.ok) return;
     const html = await res.text();
     const m = html.match(/assets\/(index-[^"]+\.js)/);
@@ -122,7 +124,7 @@ export function initSwUpdates(): void {
   let reg: ServiceWorkerRegistration | null = null;
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker
-      .register("/sw.js", { scope: "/", updateViaCache: "none" })
+      .register(withBase("/sw.js"), { scope: BASE_URL, updateViaCache: "none" })
       .then((r) => {
         reg = r;
       })

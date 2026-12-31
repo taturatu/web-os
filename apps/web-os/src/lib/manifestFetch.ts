@@ -59,6 +59,7 @@
 import type { AppManifest } from "./appUpdates";
 import { ENTRY_GATE_ENABLED, clearEntryUnlockToken, entryUnlockToken } from "./entryGate";
 import { BOOT_BASE } from "./bootBase";
+import { withBase } from "./base";
 import { leadingZeroBits, sha256Bytes } from "./sha256js";
 
 const KEY_STORAGE = "webos.sys.manifestkey.v1";
@@ -396,7 +397,7 @@ let chunkKeyVerified = false;
  */
 export async function fetchAppManifest(): Promise<AppManifest | null> {
   try {
-    const res = await fetch("/app-manifest.json", { cache: "no-store" });
+    const res = await fetch(withBase("/app-manifest.json"), { cache: "no-store" });
     if (!res.ok) return null;
     const raw = (await res.json()) as RawManifest | null;
     if (!raw || typeof raw.buildId !== "string") return null;

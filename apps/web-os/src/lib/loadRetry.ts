@@ -54,6 +54,7 @@ import {
   lastChunkErrorUrl,
 } from "./chunkRecovery";
 import { fetchAppManifest } from "./manifestFetch";
+import { assetPathFromMessage } from "./base";
 import { trackAppLoad } from "./activityAnalytics";
 
 const MAX_ATTEMPTS = 3;
@@ -67,8 +68,7 @@ function sleep(ms: number): Promise<void> {
 function chunkUrlFromError(err: unknown): string | null {
   if (!err) return null;
   const message = (err as { message?: string }).message || String(err);
-  const m = /\/assets\/[^\s"')]+/.exec(message);
-  return m ? m[0] : null;
+  return assetPathFromMessage(message);
 }
 
 /**

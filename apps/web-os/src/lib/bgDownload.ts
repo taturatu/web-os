@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AppManifest } from "./appUpdates";
+import { withBase } from "./base";
 import { ensureManifestKey } from "./manifestFetch";
 import { postNotification } from "./notify";
 
@@ -166,7 +167,7 @@ export function downloadBuildInBackground(
     };
     const fetchFile = async (file: string): Promise<boolean> => {
       try {
-        const res = await fetch("/" + file);
+        const res = await fetch(withBase("/" + file));
         // Drain the body so the SW finishes storing the response.
         if (res.ok) {
           await res.arrayBuffer();
@@ -262,7 +263,7 @@ export function downloadBuildInBackground(
       // Fetched as "/" — the canonical URL (HAR item 8, 2026-12-17):
       // "/index.html" costs a 308 redirect on Pages, and the SW
       // treats both paths as the index document identically.
-      const idx = await fetch("/", { cache: "no-store" });
+      const idx = await fetch(withBase("/"), { cache: "no-store" });
       if (!idx.ok) throw new Error(`index fetch: ${idx.status}`);
       await idx.text();
       bump();

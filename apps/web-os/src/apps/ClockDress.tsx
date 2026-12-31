@@ -138,14 +138,19 @@ function PillToggle({ on, onClick, accent, track }: { on: boolean; onClick: () =
 
 function WorldSection({ m, variant }: { m: ClockModel; variant: Variant }) {
   const dark = variant === "ios" || variant === "ipad" || variant === "google";
+  // M-6 (2026-12-31 handson): the digital time is 8 characters wide
+  // ("HH:MM:SS") and used to be a fixed text-7xl (72px) — clipped by
+  // the content column of the default 520px window (the clock has a
+  // left section nav). The section is now a size container: the
+  // time starts at text-4xl and grows as the column has room.
   const big =
     variant === "ios" || variant === "ipad"
-      ? "text-7xl font-extralight tracking-tight text-white"
+      ? "text-4xl font-extralight tracking-tight text-white @min-[420px]:text-5xl @min-[520px]:text-6xl @min-[640px]:text-7xl"
       : variant === "google"
-        ? "text-7xl font-light tracking-tight text-[#e3e3e3]"
+        ? "text-4xl font-light tracking-tight text-[#e3e3e3] @min-[420px]:text-5xl @min-[520px]:text-6xl @min-[640px]:text-7xl"
         : variant === "gnome"
-          ? "text-7xl font-bold tracking-tight text-[#2e3436]"
-          : "text-7xl font-light tracking-tight";
+          ? "text-4xl font-bold tracking-tight text-[#2e3436] @min-[420px]:text-5xl @min-[520px]:text-6xl @min-[640px]:text-7xl"
+          : "text-4xl font-light tracking-tight @min-[420px]:text-5xl @min-[520px]:text-6xl @min-[640px]:text-7xl";
   const sub = dark ? "text-[#98989f]" : "text-slate-500";
   const chipBtn =
     variant === "ios" || variant === "ipad"
@@ -156,11 +161,11 @@ function WorldSection({ m, variant }: { m: ClockModel; variant: Variant }) {
           ? "rounded-md bg-[#0067c0] px-4 py-1.5 text-sm text-white hover:bg-[#005da6]"
           : "rounded-full bg-black/[0.06] px-4 py-1.5 text-sm hover:bg-black/[0.1]";
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-6">
+    <div className="@container flex min-w-0 flex-1 flex-col items-center justify-center gap-4 px-4 py-6">
       {m.analog ? (
         <AnalogFace m={m} dark={dark} />
       ) : (
-        <div className={`font-mono tabular-nums ${big}`}>{timeText(m)}</div>
+        <div className={`whitespace-nowrap font-mono tabular-nums ${big}`}>{timeText(m)}</div>
       )}
       <div className={`text-base ${sub}`}>{dateLine(m)}</div>
       <div className="flex items-center gap-2">
@@ -303,10 +308,10 @@ function StopwatchSection({ m, variant }: { m: ClockModel; variant: Variant }) {
   const dark = variant === "ios" || variant === "ipad" || variant === "google";
   const timeCls =
     variant === "gnome"
-      ? "text-6xl font-bold tabular-nums text-[#2e3436]"
+      ? "text-4xl font-bold tabular-nums text-[#2e3436] @min-[420px]:text-5xl @min-[520px]:text-6xl"
       : variant === "win"
-        ? "text-6xl font-light tabular-nums text-[#1b1b1b]"
-        : `text-6xl font-extralight tabular-nums ${dark ? "text-white" : "text-slate-800"}`;
+        ? "text-4xl font-light tabular-nums text-[#1b1b1b] @min-[420px]:text-5xl @min-[520px]:text-6xl"
+        : `text-4xl font-extralight tabular-nums @min-[420px]:text-5xl @min-[520px]:text-6xl ${dark ? "text-white" : "text-slate-800"}`;
   const roundBtn = (bg: string, fg: string, label: string, onClick: () => void, disabled = false) => (
     <button
       className="flex h-[84px] w-[84px] items-center justify-center rounded-full text-[15px] font-medium transition hover:brightness-110 disabled:opacity-40"
@@ -330,8 +335,8 @@ function StopwatchSection({ m, variant }: { m: ClockModel; variant: Variant }) {
           ? "rounded-full bg-[#3584e4] px-6 py-2 font-medium text-white hover:bg-[#2f76cc] disabled:opacity-40"
           : "rounded-full bg-black/[0.06] px-6 py-2 hover:bg-black/[0.1] disabled:opacity-40";
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-6 px-4 py-6">
-      <div className={`font-mono ${timeCls}`}>{m.fmt(m.swElapsed)}</div>
+    <div className="@container flex min-w-0 flex-1 flex-col items-center justify-center gap-6 px-4 py-6">
+      <div className={`whitespace-nowrap font-mono ${timeCls}`}>{m.fmt(m.swElapsed)}</div>
       {variant === "ios" || variant === "ipad" ? (
         <div className="flex w-full max-w-sm items-center justify-between px-2">
           {roundBtn("#333333", "#ffffff", t("ラップ"), m.onLap, !m.swRunning)}

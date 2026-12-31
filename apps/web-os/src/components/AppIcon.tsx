@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { withBase } from "../lib/base";
 import { APP_LUCIDE, GENRE_LUCIDE, SERVICE_ICON_IDS, VALID_GLYPHS, tileGradient } from "../lib/appIconData";
 import { appById } from "../apps/registry";
 import { useCustomIcons } from "../lib/customIcons";
@@ -94,7 +95,7 @@ export function LucideGlyph({
         width: size,
         height: size,
         backgroundColor: color,
-        ...maskStyle(`/icons/lucide/${name}.svg`),
+        ...maskStyle(withBase(`/icons/lucide/${name}.svg`)),
       }}
     />
   );
@@ -245,7 +246,7 @@ export default function AppIcon({
         style={{ width: size, height: size }}
       >
         <img
-          src={`/icons/chromeos/${cbIcon}`}
+          src={withBase(`/icons/chromeos/${cbIcon}`)}
           alt=""
           draggable={false}
           className={isUpload ? "h-full w-full object-cover" : "h-full w-full object-contain drop-shadow-sm"}
@@ -276,7 +277,7 @@ export default function AppIcon({
     return (
       <span className={`${base} bg-white ${className}`} style={style}>
         <img
-          src={`/icons/apps/${appId}.png`}
+          src={withBase(`/icons/apps/${appId}.png`)}
           alt=""
           draggable={false}
           className="h-full w-full object-cover"
@@ -300,7 +301,7 @@ export default function AppIcon({
             width: g,
             height: g,
             backgroundColor: "#fff",
-            ...maskStyle(`/icons/lucide/${glyph}.svg`),
+            ...maskStyle(withBase(`/icons/lucide/${glyph}.svg`)),
           }}
         />
       </span>
@@ -352,7 +353,7 @@ export default function AppIcon({
           width: g,
           height: g,
           backgroundColor: "#fff",
-          ...maskStyle(`/icons/lucide/${glyphName}.svg`),
+          ...maskStyle(withBase(`/icons/lucide/${glyphName}.svg`)),
         }}
       />
     </span>

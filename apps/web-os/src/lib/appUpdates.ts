@@ -13,6 +13,7 @@ import {
 } from "./installedApps";
 import { retryLoad } from "./loadRetry";
 import { fetchAppManifest } from "./manifestFetch";
+import { withBase } from "./base";
 
 /**
  * App updates + silent OS updates (2026-11-26).
@@ -265,7 +266,7 @@ const failedPackFiles = new Set<string>();
 let packImportSeq = 0;
 
 function packImportUrl(file: string, attempt: number): string {
-  const base = `/${file}`;
+  const base = withBase(`/${file}`);
   if (attempt <= 1 && !failedPackFiles.has(base)) return base;
   const sep = base.includes("?") ? "&" : "?";
   packImportSeq += 1;
@@ -296,7 +297,7 @@ export function loadDynamicComponent(appId: string, version: string): Promise<Co
     }
     let lastErr: unknown = null;
     for (const cand of candidates) {
-      const base = `/${cand.file}`;
+      const base = withBase(`/${cand.file}`);
       const url = packImportUrl(cand.file, attempt);
       try {
         const mod = (await import(/* @vite-ignore */ url)) as Record<string, unknown>;

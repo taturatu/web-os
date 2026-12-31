@@ -294,10 +294,27 @@ const FEEDBACK_PROMPT_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
  * explains how to allow notifications in the browser's site
  * settings, and its primary button just closes the card.
  */
+/* M-3 (2026-12-31 handson): the "通知がブロックされています" modal
+ * (permission === "denied") used to block the whole desktop on EVERY
+ * load, with no way to stop it. A device whose notifications are
+ * blocked now sees that modal once: acknowledging it (or simply
+ * having it shown) records a flag, and later loads show nothing —
+ * the Settings app's notification panel keeps stating that the
+ * browser blocks notifications. The normal "default" ask (a user who
+ * has not decided yet) is unchanged and still repeats as before. */
+const PUSH_BLOCKED_SEEN_KEY = "webos.pushBlockedSeen.v1";
+function pushBlockedSeen(): boolean {
+  try { return localStorage.getItem(PUSH_BLOCKED_SEEN_KEY) === "1"; } catch { return false; }
+}
+function markPushBlockedSeen(): void {
+  try { localStorage.setItem(PUSH_BLOCKED_SEEN_KEY, "1"); } catch { /* storage unavailable */ }
+}
+
 function PushPromptCard() {
   const [ready, setReady] = useState(false);
   const [closed, setClosed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [blockedSeen, setBlockedSeen] = useState<boolean>(() => pushBlockedSeen());
   const [perm, setPerm] = useState<NotificationPermission | null>(() =>
     pushSupported() ? Notification.permission : null,
   );
@@ -313,7 +330,10 @@ function PushPromptCard() {
   // good, because `want` below excludes it.
   useEffect(() => {
     if (!pushSupported()) return;
-    const read = () => setPerm(Notification.permission);
+    const read = () => {
+      setPerm(Notification.permission);
+      setBlockedSeen(pushBlockedSeen());
+    };
     read();
     window.addEventListener(PUSH_CHANGED_EVENT, read);
     window.addEventListener("focus", read);
@@ -369,7 +389,9 @@ function PushPromptCard() {
     };
   }, []);
 
-  const want = ready && !closed && perm !== null && perm !== "granted";
+  const want =
+    ready && !closed && perm !== null && perm !== "granted" &&
+    !(perm === "denied" && blockedSeen);
   // Same queue treatment as the donation card: boot-grace
   // exempt (its own timing outranks the grace) but still
   // silenced by the settings hide-popups switch. POPUP_PRIORITY
@@ -380,6 +402,15 @@ function PushPromptCard() {
     exemptFromSuppression: false,
   });
   const showing = want && slot;
+
+  // The blocked notice is remembered the moment it is shown, so a
+  // reload does not replay it (M-3); the state stays as it is for
+  // this session's modal, which the user can still close normally.
+  useEffect(() => {
+    if (showing && perm === "denied") {
+      markPushBlockedSeen();
+    }
+  }, [showing, perm]);
 
   // Dialog focus basics (skill checklist §1; ShareSheet's
   // established pattern): when the modal takes the slot, focus

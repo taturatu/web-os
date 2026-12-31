@@ -3,6 +3,8 @@ import "../lib/i18n/wave7";
 import "../lib/i18n/wave8";
 import { clearSavedWindows } from "../lib/sessionRestore";
 import { takeSettingsPageFor } from "../lib/storeIntent";
+import { withBase } from "../lib/base";
+import { useIsMobile } from "../lib/useIsMobile";
 import { setChromebookMode, useChromebookMode } from "../lib/chromebookMode";
 import ThemePreview from "../components/ThemePreview";
 import { AppearanceExtrasBlock, EnvironmentPanel, OsSkinBlock, ShareCenterPanel } from "../components/SettingsExtras";
@@ -1075,7 +1077,7 @@ function OfflineBody() {
 
   const refresh = async () => {
     try {
-      const res = await fetch(`/app-manifest.json?dlcheck=${Date.now()}`, { cache: "no-store" });
+      const res = await fetch(`${withBase("/app-manifest.json")}?dlcheck=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) return;
       const m = (await res.json()) as AppManifest;
       const files = m.files ?? [];
@@ -1094,7 +1096,7 @@ function OfflineBody() {
   const start = async () => {
     setFailed(false);
     try {
-      const res = await fetch(`/app-manifest.json?dlcheck=${Date.now()}`, { cache: "no-store" });
+      const res = await fetch(`${withBase("/app-manifest.json")}?dlcheck=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) throw new Error("manifest fetch failed");
       const m = (await res.json()) as AppManifest;
       await downloadBuildInBackground(m);
@@ -3681,6 +3683,17 @@ function winPages(): SettingsPageDef[] {
     id: "privacy", label: "プライバシーとセキュリティ", glyph: "shield-check", color: "#498205",
     body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<><DeveloperPanel /><VisitStatsPanel /></>) : null}</>),
   });
+  // H-3 (2026-12-31 handson): on the default Windows layout the
+  // developer tools were only reachable by scrolling to the very
+  // bottom of Privacy & security, while macOS et al. list a dedicated
+  // 「開発者」 entry in the sidebar. Main edition only (the panel does
+  // not exist in the public flavors), same body as macPages.
+  if (IS_MAIN_FLAVOR) {
+    pages.push({
+      id: "developer", label: "開発者", glyph: "code", color: "#0078d4",
+      body: (<><DeveloperPanel /><VisitStatsPanel /></>),
+    });
+  }
   return pages;
 }
 
@@ -4267,10 +4280,117 @@ function AndroidLayout({ pages, twoPane }: { pages: SettingsPageDef[]; twoPane: 
   );
 }
 
+/**
+ * Phone layout (M-1, 2026-12-31 handson): at phone width (≤480px the
+ * shared useIsMobile breakpoint) every desktop-style two-pane layout
+ * collapses — the 256px sidebar left the body column 134px wide on a
+ * 390px screen, wrapping headings one character per line. This layout
+ * is a single column for every OS theme: a category strip that scrolls
+ * horizontally on top, the page body at full width below, and a
+ * 「カテゴリ一覧」 list (with the settings search) to switch pages.
+ */
+function PhoneSettingsLayout({ pages }: { pages: SettingsPageDef[] }) {
+  const [pageId, setPageId] = useState(() => takeSettingsPageFor(pages) ?? pages[0].id);
+  const [showList, setShowList] = useState(false);
+  const [query, setQuery] = useState("");
+  const page = pages.find((p) => p.id === pageId) ?? pages[0];
+  const shown = pages.filter((p) => pageMatches(p, query));
+  if (showList) {
+    return (
+      <div className="flex h-full min-w-0 flex-col bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-100">
+        <header className="flex shrink-0 items-center gap-2 px-3 pb-1 pt-3">
+          <button
+            type="button"
+            onClick={() => setShowList(false)}
+            className="flex h-9 items-center gap-0.5 rounded-lg px-2 text-sm font-medium text-sky-600 hover:bg-black/5 dark:text-sky-400 dark:hover:bg-white/10"
+          >
+            <span className="text-xl leading-none">‹</span> {t("戻る")}
+          </button>
+          <h1 className="text-lg font-semibold">{t("設定")}</h1>
+        </header>
+        <div className="shrink-0 px-3 pb-2 pt-1">
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("設定の検索")}
+            aria-label={t("設定の検索")}
+            className="w-full rounded-lg bg-white px-3 py-2 text-sm text-slate-800 outline-none ring-1 ring-slate-300 focus:ring-2 focus:ring-sky-500 dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-600"
+          />
+        </div>
+        <nav className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+          {shown.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => { setPageId(p.id); setShowList(false); }}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-sm ${
+                p.id === page.id ? "bg-slate-900/10 font-medium dark:bg-white/10" : "hover:bg-black/5 dark:hover:bg-white/5"
+              }`}
+            >
+              <NavGlyph page={p} chip={26} size={15} />
+              <span className="min-w-0 flex-1 truncate">{t(p.label)}</span>
+              <span className="text-slate-400">›</span>
+            </button>
+          ))}
+          {shown.length === 0 && <p className="px-3 py-2 text-sm text-slate-500">{t("見つかりませんでした")}</p>}
+        </nav>
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full min-w-0 flex-col bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-100">
+      <div className="flex shrink-0 items-center gap-2 border-b border-black/10 px-2 py-1.5 dark:border-white/10">
+        <button
+          type="button"
+          onClick={() => setShowList(true)}
+          aria-label={t("カテゴリ一覧")}
+          className="flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-sm font-medium text-sky-600 hover:bg-black/5 dark:text-sky-400 dark:hover:bg-white/10"
+        >
+          <LucideGlyph name="chevron-left" size={16} />
+          <span className="whitespace-nowrap">{t("カテゴリ一覧")}</span>
+        </button>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">{t(page.label)}</span>
+      </div>
+      <div className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-black/5 px-2 py-1.5 dark:border-white/5" role="tablist" aria-label={t("設定のカテゴリ")}>
+        {pages.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            role="tab"
+            aria-selected={p.id === page.id}
+            onClick={() => setPageId(p.id)}
+            className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs ${
+              p.id === page.id
+                ? "bg-sky-600 font-semibold text-white"
+                : "bg-black/5 text-slate-700 hover:bg-black/10 dark:bg-white/10 dark:text-slate-200"
+            }`}
+          >
+            {t(p.label)}
+          </button>
+        ))}
+      </div>
+      <main className="min-h-0 w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3">
+        <h1 className="mb-3 text-lg font-semibold">{t(page.label)}</h1>
+        <div className="w-full min-w-0 max-w-full">{page.body}</div>
+      </main>
+    </div>
+  );
+}
+
 export default function SettingsApp() {
   const settings = useOsSettings();
   const theme = shellThemeOf(settings);
-  const layout = (() => {
+  const isMobile = useIsMobile();
+  const mobilePages =
+    theme === "macos" ? macPages()
+      : theme === "ubuntu" ? ubuntuPages()
+        : theme === "chromeos" ? chromePages()
+          : theme === "ios" || theme === "iphone" ? iosPages()
+            : theme === "android" || theme === "androidtab" ? androidPages()
+              : winPages();
+  const layout = isMobile ? (
+    <PhoneSettingsLayout pages={mobilePages} />
+  ) : (() => {
     switch (theme) {
       case "win10":
         return <WinLayout pages={winPages()} win11={false} />;

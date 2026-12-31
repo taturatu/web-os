@@ -7,6 +7,7 @@ import { checkCacheMissing } from "./bgDownload";
 import { postNotification } from "./notify";
 
 import { t } from "./i18n";
+import { withBase } from "./base";
 /**
  * App Store install theatre (2026-11-25): pressing 入手 no longer flips
  * straight to installed. A simulated download runs first (progress bar
@@ -105,7 +106,7 @@ export async function warmAppCode(appId: string, targetVersion?: string): Promis
       while (idx < list.length) {
         const file = list[idx++];
         try {
-          const res = await fetch("/" + file, { credentials: "same-origin" });
+          const res = await fetch(withBase("/" + file), { credentials: "same-origin" });
           if (!res.ok) {
             failures++;
             continue;

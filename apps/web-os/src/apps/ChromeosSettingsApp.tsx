@@ -10,6 +10,7 @@ import {
 } from "../lib/settings";
 import { setChromebookMode, useChromebookMode } from "../lib/chromebookMode";
 import { useOnlineStatus } from "../lib/useOnline";
+import { withBase } from "../lib/base";
 import { useInstalledApps } from "../lib/installedApps";
 import { useWallpaperChoices } from "../lib/supporterRewards";
 import { getActiveUser } from "../lib/users";
@@ -222,7 +223,7 @@ export default function ChromeosSettingsApp() {
       <header className="flex shrink-0 items-center gap-3 px-5 pb-1 pt-4">
         <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
           <span className="inline-flex h-7 w-7 shrink-0 overflow-hidden rounded-full">
-            <img src="/icons/chromeos/settings.png" alt="" className="h-full w-full object-cover" style={{ objectPosition: "62% 47%", transform: "scale(1.09)" }} draggable={false} />
+            <img src={withBase("/icons/chromeos/settings.png")} alt="" className="h-full w-full object-cover" style={{ objectPosition: "62% 47%", transform: "scale(1.09)" }} draggable={false} />
           </span>
           <span className="whitespace-nowrap text-lg font-medium">{t("設定")}</span>
         </div>
@@ -539,7 +540,7 @@ export default function ChromeosSettingsApp() {
                   onClick={() => openApp("appstore")}
                   className="flex items-center gap-2 rounded-full bg-[#f0f4f9] px-3 py-1.5 text-xs font-medium text-[#0b57d0] ring-1 ring-[#dadce0] transition hover:bg-[#d3e3fd]"
                 >
-                  <img src="/icons/chromeos/appstore.svg" alt="" className="h-4 w-4" draggable={false} />
+                  <img src={withBase("/icons/chromeos/appstore.svg")} alt="" className="h-4 w-4" draggable={false} />
                   {t("開く")}
                 </button>
               </Row>

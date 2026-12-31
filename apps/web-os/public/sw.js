@@ -4,9 +4,47 @@
 // service worker talks to it through the BareClient protocol, and the
 // transport configured from the page (Epoxy over Wisp) does the networking.
 /* global UVServiceWorker */
-importScripts("/uv/uv.bundle.js");
-importScripts("/uv/uv.config.js");
-importScripts("/uv/uv.sw.js");
+/* Deployment base (2026-12-31, hub sub-path build): "" on the root-served
+ * editions, "/webos" when the build is served under a prefix (tatu777
+ * hub serves the same build at /webos/). Derived from this script's own
+ * URL, so the same code works for both: the SW scope is its directory.
+ *   swBase(p)   prefixes a root-absolute app path ("/assets/x" →
+ *               "/webos/assets/x"); already-prefixed paths pass through.
+ *   localPath(p) strips the base from a request pathname so the rest of
+ *               this file keeps judging paths in root terms ("/assets/…"). */
+const SW_BASE = (function () {
+  try {
+    var p = new URL(self.location.href).pathname.replace(/\/sw\.js$/, "/");
+    return p === "/" ? "" : p.replace(/\/+$/, "");
+  } catch (e) {
+    return "";
+  }
+})();
+function swBase(p) {
+  if (!SW_BASE) return p;
+  if (p === "/") return SW_BASE + "/";
+  if (p.charAt(0) === "/" && p !== SW_BASE && p.indexOf(SW_BASE + "/") !== 0) return SW_BASE + p;
+  return p;
+}
+function localPath(p) {
+  if (!SW_BASE) return p;
+  if (p === SW_BASE) return "/";
+  if (p.indexOf(SW_BASE + "/") === 0) return p.slice(SW_BASE.length);
+  return p;
+}
+
+importScripts(swBase("/uv/uv.bundle.js"));
+importScripts(swBase("/uv/uv.config.js"));
+importScripts(swBase("/uv/uv.sw.js"));
+/* Same deployment base for the UV runtime paths the config names. The
+ * config object is shared by reference with UVServiceWorker, so fixing
+ * its paths before construction is enough. */
+if (SW_BASE && self.__uv$config) {
+  var __uvCfg = self.__uv$config;
+  ["handler", "client", "bundle", "config", "sw", "prefix"].forEach(function (k) {
+    if (typeof __uvCfg[k] === "string") __uvCfg[k] = swBase(__uvCfg[k]);
+  });
+}
 
 const uv = new UVServiceWorker();
 
@@ -98,8 +136,9 @@ function rescueLeakedRootRelative(event) {
     if (request.method !== "GET" && request.method !== "HEAD") return null;
     const url = new URL(request.url);
     if (url.origin !== self.location.origin) return null;
-    if (LOCAL_PATHS.has(url.pathname)) return null;
-    if (LOCAL_PATH_PREFIXES.some((p) => url.pathname.startsWith(p))) return null;
+    const lp = localPath(url.pathname);
+    if (LOCAL_PATHS.has(lp)) return null;
+    if (LOCAL_PATH_PREFIXES.some((p) => lp.startsWith(p))) return null;
     const cfg = self.__uv$config;
     const referrer = request.referrer || "";
     if (!cfg || !referrer.startsWith(self.location.origin + cfg.prefix)) return null;
@@ -1129,6 +1168,7 @@ async function shellCacheMatch(request) {
 
 function isHtmlForJsAsset(pathname, response) {
   if (!pathname || !response) return false;
+  pathname = localPath(pathname);
   if (!pathname.startsWith("/assets/") || !pathname.endsWith(".js")) return false;
   const type = (response.headers.get("content-type") || "").toLowerCase();
   return type.includes("text/html");
@@ -1161,7 +1201,7 @@ async function prunePoisonedAssetEntries() {
       } catch {
         continue;
       }
-      if (!pathname.startsWith("/assets/") || !pathname.endsWith(".js")) continue;
+      if (!localPath(pathname).startsWith("/assets/") || !pathname.endsWith(".js")) continue;
       const hit = await cache.match(key, { ignoreSearch: true });
       if (hit && isHtmlForJsAsset(pathname, hit)) {
         await cache.delete(key, { ignoreSearch: true });
@@ -1321,6 +1361,7 @@ function startsWithChunkMagic(buf) {
 }
 
 function isEncryptedChunkPath(pathname) {
+  pathname = localPath(pathname);
   return pathname.startsWith("/assets/") && pathname.endsWith(".js");
 }
 
@@ -1467,14 +1508,14 @@ function indexAssetRefs(html) {
   const refs = new Set();
   const re = /assets\/[\w.()\-]+\.(?:js|css)/g;
   let m;
-  while ((m = re.exec(html)) !== null) refs.add("/" + m[0]);
+  while ((m = re.exec(html)) !== null) refs.add(swBase("/" + m[0]));
   return [...refs];
 }
 
 async function cacheHasPath(pathname) {
   try {
     const cache = await caches.open(SHELL_CACHE);
-    const hit = await cache.match(new Request(self.location.origin + pathname), {
+    const hit = await cache.match(new Request(self.location.origin + swBase(pathname)), {
       ignoreSearch: true,
     });
     return !!hit;
@@ -1502,7 +1543,7 @@ async function shellIndexPut(request, response) {
         }
         if (res && res.status === 200) {
           const cache = await caches.open(SHELL_CACHE);
-          await cache.put(new Request(self.location.origin + ref), res);
+          await cache.put(new Request(self.location.origin + swBase(ref)), res);
         }
       } catch {
         /* still missing — the guard below keeps the old index */
@@ -1512,7 +1553,7 @@ async function shellIndexPut(request, response) {
     const cache = await caches.open(SHELL_CACHE);
     await cache.put(request, response.clone());
     await cache.put(
-      new Request(self.location.origin + LKG_INDEX_KEY),
+      new Request(self.location.origin + swBase(LKG_INDEX_KEY)),
       response.clone(),
     );
   } catch {
@@ -1534,7 +1575,7 @@ async function indexResponseUnsafe(response) {
 }
 
 async function lkgIndexResponse() {
-  return shellCacheMatch(new Request(self.location.origin + LKG_INDEX_KEY));
+  return shellCacheMatch(new Request(self.location.origin + swBase(LKG_INDEX_KEY)));
 }
 
 /** Synchronous eligibility check (the fetch handler must decide
@@ -1548,8 +1589,9 @@ function offlineCacheEligible(request) {
     return false;
   }
   if (url.origin !== self.location.origin) return false;
-  if (url.pathname === "/sw.js") return false;
-  if (url.pathname.startsWith("/service/")) return false;
+  const lp = localPath(url.pathname);
+  if (lp === "/sw.js") return false;
+  if (lp.startsWith("/service/")) return false;
   if (request.headers.has("range")) return false;
   return true;
 }
@@ -1559,13 +1601,14 @@ async function handleOfflineCache(event) {
   const url = new URL(request.url);
   const bypass = request.cache === "no-store" || request.cache === "reload";
   const isNavigation = request.mode === "navigate";
-  const isHashedAsset = url.pathname.startsWith("/assets/");
+  const reqPath = localPath(url.pathname);
+  const isHashedAsset = reqPath.startsWith("/assets/");
   // Anything that can carry the shell's index document: navigations
   // (the Pages SPA fallback answers every route with the index) and
   // direct fetches of / or /index.html (the background downloader's
   // landing step, update polls).
   const isIndexDoc =
-    isNavigation || url.pathname === "/" || url.pathname === "/index.html";
+    isNavigation || reqPath === "/" || reqPath === "/index.html";
 
   if (!bypass && isHashedAsset) {
     const hit = await shellCacheMatch(request);
@@ -1624,8 +1667,8 @@ async function handleOfflineCache(event) {
     }
     if (isNavigation) {
       const root =
-        (await shellCacheMatch(new Request(self.location.origin + "/"))) ||
-        (await shellCacheMatch(new Request(self.location.origin + "/index.html")));
+        (await shellCacheMatch(new Request(self.location.origin + swBase("/")))) ||
+        (await shellCacheMatch(new Request(self.location.origin + swBase("/index.html"))));
       if (root) {
         if (await indexResponseUnsafe(root)) {
           const lkg = await lkgIndexResponse();
@@ -1722,11 +1765,11 @@ self.addEventListener("message", (event) => {
         // the previous index stays.
         try {
           const res = await fetch(
-            new Request(self.location.origin + "/", { cache: "no-store" }),
+            new Request(self.location.origin + swBase("/"), { cache: "no-store" }),
           );
           if (res && res.status === 200) {
             await shellIndexPut(
-              new Request(self.location.origin + "/"),
+              new Request(self.location.origin + swBase("/")),
               res,
             );
           }
@@ -1784,7 +1827,7 @@ self.addEventListener("message", (event) => {
         try {
           const cache = await caches.open(SHELL_CACHE);
           for (const rel of event.data.urls) {
-            const abs = new URL("/" + String(rel).replace(/^\//, ""), self.location.origin).href;
+            const abs = new URL(swBase("/" + String(rel).replace(/^\//, "")), self.location.origin).href;
             let hit = await cache.match(abs, { ignoreSearch: true });
             if (!hit && rel === "index.html") {
               // The index document is stored under "/" (the
@@ -1794,8 +1837,8 @@ self.addEventListener("message", (event) => {
               // gap repair re-downloaded the whole build on every
               // session (field report 2026-12-18).
               hit =
-                (await cache.match(self.location.origin + "/", { ignoreSearch: true })) ||
-                (await cache.match(self.location.origin + LKG_INDEX_KEY, { ignoreSearch: true }));
+                (await cache.match(self.location.origin + swBase("/"), { ignoreSearch: true })) ||
+                (await cache.match(self.location.origin + swBase(LKG_INDEX_KEY), { ignoreSearch: true }));
             }
             if (!hit) missing.push(rel);
           }
@@ -1835,10 +1878,10 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       try {
-        const res = await fetch("/");
+        const res = await fetch(swBase("/"));
         if (res && res.status === 200) {
           await shellIndexPut(
-            new Request(self.location.origin + "/"),
+            new Request(self.location.origin + swBase("/")),
             res,
           );
         }
@@ -1852,7 +1895,7 @@ self.addEventListener("install", (event) => {
       try {
         const cache = await caches.open(SHELL_CACHE);
         for (const p of ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"]) {
-          const req = new Request(self.location.origin + p);
+          const req = new Request(self.location.origin + swBase(p));
           if (await cache.match(req, { ignoreSearch: true })) continue;
           const r = await fetch(req);
           if (r && r.status === 200) await cache.put(req, r.clone());
@@ -1874,11 +1917,11 @@ self.addEventListener("activate", (event) => {
       // from a root whose build is completely cached.
       try {
         const cache = await caches.open(SHELL_CACHE);
-        const rootReq = new Request(self.location.origin + "/");
+        const rootReq = new Request(self.location.origin + swBase("/"));
         let root = await cache.match(rootReq, { ignoreSearch: true });
         if (!root) {
           try {
-            const res = await fetch("/");
+            const res = await fetch(swBase("/"));
             if (res && res.status === 200) {
               await cache.put(rootReq, res.clone());
               root = res;
@@ -1888,7 +1931,7 @@ self.addEventListener("activate", (event) => {
           }
         }
         if (root && !(await indexResponseUnsafe(root))) {
-          const lkgReq = new Request(self.location.origin + LKG_INDEX_KEY);
+          const lkgReq = new Request(self.location.origin + swBase(LKG_INDEX_KEY));
           if (!(await cache.match(lkgReq, { ignoreSearch: true }))) {
             await cache.put(lkgReq, root.clone());
           }
@@ -1913,13 +1956,13 @@ self.addEventListener("activate", (event) => {
         if (keys.length > SHELL_CACHE_CAP) {
           const protect = new Set();
           const addProtect = (p) =>
-            protect.add(self.location.origin + p);
+            protect.add(self.location.origin + swBase(p));
           addProtect("/");
           addProtect("/index.html");
           addProtect(LKG_INDEX_KEY);
           try {
             const lkg = await cache.match(
-              new Request(self.location.origin + LKG_INDEX_KEY),
+              new Request(self.location.origin + swBase(LKG_INDEX_KEY)),
               { ignoreSearch: true },
             );
             if (lkg) {
@@ -1928,7 +1971,7 @@ self.addEventListener("activate", (event) => {
               }
             }
             const rootRes = await cache.match(
-              new Request(self.location.origin + "/"),
+              new Request(self.location.origin + swBase("/")),
               { ignoreSearch: true },
             );
             if (rootRes) {
@@ -1959,7 +2002,7 @@ self.addEventListener("activate", (event) => {
         const keys = await cache.keys();
         const hasRoot = keys.some((k) => {
           try {
-            return new URL(k.url).pathname === "/";
+            return localPath(new URL(k.url).pathname) === "/";
           } catch {
             return false;
           }
@@ -2197,7 +2240,7 @@ const plainModuleRealUrl = new Map(); // plain rest -> real URL
  * kicked off at script evaluation so it races ahead of the first
  * fetch, and the async repair path awaits it explicitly. */
 const IMPORTMAP_CACHE = "webos-importmap-v1";
-const IMPORTMAP_KEY = self.location.origin + "/__webos_importmap_state.json";
+const IMPORTMAP_KEY = self.location.origin + swBase("/__webos_importmap_state.json");
 let importMapRestoreP = null;
 let importMapRestoreDone = false;
 let importMapPersistP = null;
@@ -2989,8 +3032,8 @@ self.addEventListener("push", (event) => {
     typeof data.title === "string" && data.title ? data.title : "Web OS";
   const options = {
     body: typeof data.body === "string" ? data.body : "",
-    icon: "/icons/icon-192.png",
-    badge: "/icons/icon-192.png",
+    icon: swBase("/icons/icon-192.png"),
+    badge: swBase("/icons/icon-192.png"),
     data: {
       url: typeof data.url === "string" && data.url ? data.url : "/",
     },
@@ -3002,7 +3045,7 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const target =
-    (event.notification.data && event.notification.data.url) || "/";
+    (event.notification.data && event.notification.data.url) || swBase("/");
   event.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({

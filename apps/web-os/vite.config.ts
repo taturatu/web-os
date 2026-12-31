@@ -412,13 +412,110 @@ function webosReleasePlugin(): Plugin {
   };
 }
 
+/* ------------------------------------------------------------------
+ * Deployment base (2026-12-31, hub sub-path build).
+ *
+ * Root-served editions keep base "/". The tatu777 hub serves the same
+ * build under /webos/ on its own domain (reverse-proxy worker + an
+ * asset copy at dist/webos/); a root-absolute asset URL or a root-
+ * scoped service worker cannot work under a prefix, so the hub build
+ * sets VITE_BASE=/webos/ and Vite emits every asset URL (including
+ * the dynamic-import preload helper) under that prefix.
+ *   VITE_FLAVOR=instabox VITE_BASE=/webos/ npx vite build --outDir dist-hub
+ * Static files copied from public/ cannot see import.meta.env, so for
+ * a non-root base the plugin below rewrites the few that carry paths:
+ * manifest.webmanifest, uv/uv.config.js and _headers.
+ * ------------------------------------------------------------------ */
+function normalizeViteBase(raw: string | undefined): string {
+  let b = (raw || "/").trim() || "/";
+  if (!b.startsWith("/")) b = "/" + b;
+  if (!b.endsWith("/")) b = b + "/";
+  return b;
+}
+const DEPLOY_BASE = normalizeViteBase(process.env.VITE_BASE);
+
+function subpathAssetsPlugin(base: string): Plugin {
+  let outDir = "";
+  return {
+    name: "webos-subpath-assets",
+    apply: "build",
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    closeBundle() {
+      if (base === "/" || !outDir) return;
+      const pref = (p: string) =>
+        p.startsWith(base) ? p : base + p.replace(/^\//, "");
+      // manifest.webmanifest: id / start_url / scope + icon & shortcut URLs
+      try {
+        const mp = join(outDir, "manifest.webmanifest");
+        if (existsSync(mp)) {
+          const m = JSON.parse(readFileSync(mp, "utf8")) as Record<string, unknown>;
+          for (const k of ["id", "start_url", "scope"]) {
+            if (typeof m[k] === "string") m[k] = pref(m[k] as string);
+          }
+          const fixIcons = (list: unknown) => {
+            if (!Array.isArray(list)) return;
+            for (const icon of list) {
+              const it = icon as { src?: string };
+              if (typeof it.src === "string" && it.src.startsWith("/")) it.src = pref(it.src);
+            }
+          };
+          fixIcons(m.icons);
+          for (const sc of Array.isArray(m.shortcuts) ? m.shortcuts : []) {
+            const s = sc as { url?: string; icons?: unknown };
+            if (typeof s.url === "string") s.url = pref(s.url);
+            fixIcons(s.icons);
+          }
+          writeFileSync(mp, JSON.stringify(m, null, 2));
+        }
+      } catch (err) {
+        console.warn("[webos-subpath] manifest.webmanifest rewrite failed:", err);
+      }
+      // uv/uv.config.js: prefix + handler/client/bundle/config/sw
+      try {
+        const up = join(outDir, "uv", "uv.config.js");
+        if (existsSync(up)) {
+          let src = readFileSync(up, "utf8");
+          src = src.replace(
+            /(\b(?:prefix|handler|client|bundle|config|sw)\s*:\s*")(\/[^"\n]*)(")/g,
+            (_all, a: string, p: string, c: string) => `${a}${pref(p)}${c}`,
+          );
+          writeFileSync(up, src);
+        }
+      } catch (err) {
+        console.warn("[webos-subpath] uv.config.js rewrite failed:", err);
+      }
+      // _headers: prefix page rule paths (Pages rule syntax is root-relative)
+      try {
+        const hp = join(outDir, "_headers");
+        if (existsSync(hp)) {
+          const lines = readFileSync(hp, "utf8").split("\n");
+          const out = lines.map((line) => {
+            if (line.startsWith("/")) return pref(line);
+            if (/^\s*Service-Worker-Allowed:\s*\/\s*$/.test(line)) {
+              return line.replace(/\/\s*$/, base);
+            }
+            return line;
+          });
+          writeFileSync(hp, out.join("\n"));
+        }
+      } catch (err) {
+        console.warn("[webos-subpath] _headers rewrite failed:", err);
+      }
+    },
+  };
+}
+
 export default defineConfig({
+  base: DEPLOY_BASE,
   plugins: [
     react(),
     tailwindcss(),
     whatsnewDataPlugin(),
     webosReleasePlugin(),
     gateObfuscatePlugin(),
+    subpathAssetsPlugin(DEPLOY_BASE),
   ],
   server: {
     port: 5173,

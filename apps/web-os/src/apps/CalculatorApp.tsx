@@ -415,13 +415,13 @@ export default function CalculatorApp() {
   );
 
   return (
-    <div ref={rootRef} tabIndex={0} onKeyDown={onKeyDown} onPaste={onPaste} className={cb ? "flex h-full flex-col bg-[#f8f9fa] p-4 outline-none" : "flex h-full flex-col bg-slate-50 dark:bg-slate-900 p-3 outline-none"}>
+    <div ref={rootRef} tabIndex={0} onKeyDown={onKeyDown} onPaste={onPaste} className={cb ? "flex h-full flex-col bg-[#f8f9fa] p-4 outline-none" : "dark flex h-full flex-col bg-slate-900 p-3 text-slate-100 outline-none"}>
       {/* Two-tier display: expression (small) + preview/result (large) */}
-      <div className={cb ? "mb-3 rounded-3xl bg-white px-5 py-4 shadow-sm ring-1 ring-[#dadce0]" : "mb-2 rounded-2xl bg-black/40 px-4 py-3"}>
+      <div className={cb ? "mb-3 rounded-3xl bg-white px-5 py-4 shadow-sm ring-1 ring-[#dadce0]" : "mb-2 rounded-2xl bg-slate-800 px-4 py-3 ring-1 ring-white/10"}>
         <div className="flex items-center gap-2">
-          <span className={cb ? "min-w-0 flex-1 break-all text-right font-mono text-sm text-[#5f6368]" : "min-w-0 flex-1 break-all text-right font-mono text-sm text-slate-500 dark:text-slate-400"}>
+          <span className={cb ? "min-w-0 flex-1 break-all text-right font-mono text-sm text-[#5f6368]" : "min-w-0 flex-1 break-all text-right font-mono text-sm text-slate-300"}>
             {expr ? formatExpr(expr, settings.separator) : "0"}
-            {result === null && preview && preview !== "Error" && <span className={cb ? "text-[#5f6368]" : "text-slate-500"}>　{t("途中結果")}</span>}
+            {result === null && preview && preview !== "Error" && <span className={cb ? "text-[#5f6368]" : "text-slate-300"}>　{t("途中結果")}</span>}
           </span>
           <button
             className={cb ? "shrink-0 rounded-full bg-[#f0f4f9] px-2 py-1 text-sm text-[#202124] ring-1 ring-[#dadce0] hover:bg-[#d3e3fd]" : "shrink-0 rounded-lg bg-white/10 px-2 py-1 text-sm text-slate-700 dark:text-slate-200 hover:bg-white/20"}
@@ -442,7 +442,7 @@ export default function CalculatorApp() {
             {t("結果をコピー")}
           </button>
         </div>
-        <div className={cb ? "mt-1 flex items-center justify-between text-xs text-[#5f6368]" : "mt-1 flex items-center justify-between text-xs text-slate-500"}>
+        <div className={cb ? "mt-1 flex items-center justify-between text-xs text-[#5f6368]" : "mt-1 flex items-center justify-between text-xs text-slate-300"}>
           <span>{memory !== null ? t("メモリ") + ": " + formatNumber(String(memory), settings.separator) : ""}</span>
           <span className={cb ? "text-[#1a73e8]" : "text-sky-300"}>{notice}</span>
         </div>

@@ -17,12 +17,13 @@
  * so no other site's rendering is affected.
  */
 import { t as tr } from "../lib/i18n";
+import { withBase } from "../lib/base";
 
 /** Blob id of the survivor game inside the site's embeds. */
 const SURVIVOR_GAME_BLOB_ID = "88a57519-6e61-448d-91bd-3e3d0e1e751f";
 
 /** Same-origin URL of the bundled cheat screen. */
-export const SURVIVOR_CHEAT_URL = "/survivor/";
+export const SURVIVOR_CHEAT_URL = withBase("/survivor/");
 
 export function isYohalandUrl(url: string): boolean {
   if (!url) return false;

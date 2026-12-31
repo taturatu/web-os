@@ -1,5 +1,6 @@
 
-import { t } from "./i18n";/**
+import { t } from "./i18n";
+import { assetPathFromMessage } from "./base";/**
  * Stale-tab chunk recovery.
  *
  * The failure this guards against (measured 2026-11-25, incl. the 18:10
@@ -236,8 +237,7 @@ export function lastChunkErrorUrl(): string | null {
   const message =
     (lastPreloadError as { message?: string }).message ||
     String(lastPreloadError);
-  const m = /\/assets\/[^\s"')]+/.exec(message);
-  return m ? m[0] : null;
+  return assetPathFromMessage(message);
 }
 
 /* ------------------------------------------------------------------ *

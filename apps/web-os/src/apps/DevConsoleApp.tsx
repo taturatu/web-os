@@ -340,7 +340,7 @@ export default function DevConsoleApp() {
         {visible.map((e) => (
           <div key={e.id} style={rowStyle(e)}>
             <span style={{ flex: 1, minWidth: 0 }}>
-              {e.kind === "input" && <><span style={{ color: C.dim, fontWeight: 700 }}>{"&gt;"} </span><span>{e.text}</span></>}
+              {e.kind === "input" && <><span style={{ color: C.dim, fontWeight: 700 }}>{">"} </span><span>{e.text}</span></>}
               {e.kind === "result" && <><span style={{ color: C.dim }}>{"<"} </span><ValueView value={e.value} /></>}
               {e.kind === "system" && <span style={{ color: C.dim }}>{e.text}</span>}
               {(e.kind === "log" || e.kind === "info" || e.kind === "warn" || e.kind === "error" || e.kind === "debug") && (
@@ -366,7 +366,7 @@ export default function DevConsoleApp() {
         )}
         {/* REPL prompt row (inside the scroll area, like Chrome) */}
         <div style={{ display: "flex", gap: 6, padding: "4px 8px", alignItems: "flex-start" }}>
-          <span style={{ color: "#1a73e8", fontWeight: 700, lineHeight: "20px" }}>{"&gt;"}</span>
+          <span style={{ color: "#1a73e8", fontWeight: 700, lineHeight: "20px" }}>{">"}</span>
           <textarea
             ref={inputRef}
             value={input}

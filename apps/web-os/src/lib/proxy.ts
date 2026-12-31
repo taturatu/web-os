@@ -61,6 +61,7 @@ import { getWispUrl, selectWispEndpoint } from "./wisp";
 import { getGateToken, relayEndpoint } from "./proxyGate";
 import { IS_INSTABOX_FLAVOR } from "./flavor";
 import { PROXY_ORIGIN } from "./proxyBridge";
+import { BASE_URL, withBase } from "./base";
 import {
   trackProxyEngine,
   trackProxyInitResult,
@@ -153,10 +154,10 @@ const RELAY_URL = IS_INSTABOX_FLAVOR ? "off" : relayEndpoint("/fetch");
  */
 const BROWSE_URL = IS_INSTABOX_FLAVOR ? "off" : relayEndpoint("/browse");
 const TRANSPORT_PATHS: Record<TransportEngine, string> = {
-  epoxy: "/relay/epoxy.mjs",
+  epoxy: withBase("/relay/epoxy.mjs"),
   // The relay wrapper around the libcurl adapter (not the raw libcurl
   // dist) — see the header comment.
-  libcurl: "/relay/libcurl.mjs",
+  libcurl: withBase("/relay/libcurl.mjs"),
 };
 
 function loadTransportEngine(): TransportEngine {
@@ -375,8 +376,8 @@ export function forgetRememberedEngine(host: string): void {
   }
 }
 
-const BAREMUX_WORKER = "/baremux/worker.js";
-const BAREMUX_DEDICATED_WORKER = "/baremux/dedicated-worker.js";
+const BAREMUX_WORKER = withBase("/baremux/worker.js");
+const BAREMUX_DEDICATED_WORKER = withBase("/baremux/dedicated-worker.js");
 
 /** True when the browser can host the bare-mux worker as a SharedWorker. */
 export const HAS_SHARED_WORKER = typeof SharedWorker !== "undefined";
@@ -684,8 +685,8 @@ async function initProxyOnce(): Promise<void> {
     throw new Error("Service Workers are not supported in this browser");
   }
   // UV bundle + config must exist on the page so we can encode URLs.
-  await loadScript("/uv/uv.bundle.js");
-  await loadScript("/uv/uv.config.js");
+  await loadScript(withBase("/uv/uv.bundle.js"));
+  await loadScript(withBase("/uv/uv.config.js"));
   if (!window.__uv$config) throw new Error("Ultraviolet config failed to load");
 
   // Fallback mode: start answering the UV service worker's "getPort"
@@ -693,8 +694,8 @@ async function initProxyOnce(): Promise<void> {
   installSwPortResponder();
   installCookieMirrorForwarder();
 
-  const registration = await navigator.serviceWorker.register("/sw.js", {
-    scope: "/",
+  const registration = await navigator.serviceWorker.register(withBase("/sw.js"), {
+    scope: BASE_URL,
     // Always fetch sw.js + its importScripts fresh on update checks, so a
     // deployed SW fix (e.g. the hang guard) is not held back by HTTP cache.
     updateViaCache: "none",

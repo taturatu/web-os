@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getWispUrl } from "../lib/wisp";
+import { withBase } from "../lib/base";
 import { useDevMode } from "../lib/devMode";
 import { APPS, GENRES, genreDef, genreOf } from "./registry";
 
@@ -125,7 +126,7 @@ function AboutPlusPanel() {
 
   const refetchBuild = async () => {
     try {
-      const r = await fetch("/app-manifest.json", { cache: "no-store" });
+      const r = await fetch(withBase("/app-manifest.json"), { cache: "no-store" });
       const m = (await r.json()) as { buildId?: string; builtAt?: string };
       setBuild2(`${m.buildId ?? ""} / ${m.builtAt ? new Date(m.builtAt).toLocaleString("ja-JP") : ""}`);
     } catch {
@@ -318,7 +319,7 @@ export default function AboutApp() {
   };
   useEffect(() => {
     let dead = false;
-    fetch("/app-manifest.json", { cache: "no-store" })
+    fetch(withBase("/app-manifest.json"), { cache: "no-store" })
       .then((r) => r.json())
       .then((m: { buildId?: string; builtAt?: string }) => {
         if (!dead) setBuild({ buildId: m.buildId ?? "", builtAt: m.builtAt ?? "" });

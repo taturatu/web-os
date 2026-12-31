@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { runningBuildId, type AppManifest } from "./appUpdates";
+import { withBase } from "./base";
 import {
   bgDownloadStatus,
   checkCacheMissing,
@@ -184,7 +185,7 @@ async function evaluate(): Promise<void> {
       // would misclassify the fetch (measured in verification). The
       // regular poll in lib/appUpdates needs no bust — it repeats
       // every few minutes and self-corrects.
-      const res = await fetch(`/app-manifest.json?dlcheck=${Date.now()}`, { cache: "no-store" });
+      const res = await fetch(`${withBase("/app-manifest.json")}?dlcheck=${Date.now()}`, { cache: "no-store" });
       if (res.ok) manifest = (await res.json()) as AppManifest;
     } catch {
       // Still effectively offline — stay silent, but look again

@@ -22,7 +22,7 @@
 // Hand-written file: scripts/copy-assets.mjs only refreshes worker.js
 // from node_modules and must not overwrite this one.
 // build: 2026-11-24 sw-fallback1
-importScripts("/baremux/worker.js");
+importScripts("worker.js");
 
 self.onmessage = (event) => {
   const data = event.data;

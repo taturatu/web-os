@@ -145,7 +145,15 @@ export default function SupportApp() {
   useEffect(() => {
     if (takeSupportSection() !== "adgate") return;
     const id = window.setTimeout(() => {
-      adSectionRef.current?.scrollIntoView({ block: "start", behavior: "auto" });
+      // M-2 (2026-12-31 handson): scrollIntoView() also scrolls the
+      // WCAG "scrollable ancestors" chain up to the window, which slid
+      // the whole window up ~76px and pushed its title bar (close
+      // button) off-screen. Scroll only this app's own scroll box.
+      const el = adSectionRef.current;
+      const box = el?.closest<HTMLElement>(".overflow-y-auto") ?? null;
+      if (!el || !box) return;
+      const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+      box.scrollTo({ top: Math.max(0, top), behavior: "auto" });
     }, 120);
     return () => window.clearTimeout(id);
   }, []);
