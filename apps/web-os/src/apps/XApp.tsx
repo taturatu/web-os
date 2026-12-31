@@ -9,6 +9,13 @@ import {
   XapiError,
   type XapiTweet,
 } from "../lib/xTwitterApi";
+import {
+  fetchWeirPosts,
+  fetchWeirUsers,
+  WeirError,
+  type WeirPost,
+  type WeirUser,
+} from "../lib/xWeirApi";
 import { t } from "../lib/i18n";
 import "./i18n/XApp";
 import { I18nText } from "../components/I18nText";
@@ -774,6 +781,72 @@ function tweetFromXapi(raw: XapiTweet, depth = 0): XTweet | null {
   return tweet;
 }
 
+/* --- 2.6 (2026-12-31): Weir route (weirapp.io) for post/account search ---
+ * Weir is the owner's connected X data API (2,000 free credits a
+ * month; see lib/xWeirApi.ts). The relay Worker holds the API key
+ * (WEIR_API_KEY) and this app only talks to /weir. Post search tries
+ * Weir first and falls back to the search-engine route when Weir is
+ * out of monthly credits (402), busy on the free tier (429) or not
+ * configured; the notice says what happened in plain language.
+ * Account search is Weir-only (no other route can search accounts). */
+
+function tweetFromWeir(raw: WeirPost): XTweet | null {
+  const screenName = raw.author?.username;
+  if (!raw.id || !screenName) return null;
+  return {
+    id: raw.id,
+    text: raw.text,
+    authorName: raw.author.name || screenName,
+    authorScreenName: screenName,
+    authorAvatar: raw.author.profileImageUrl || "",
+    createdAt: raw.createdAt,
+    replies: raw.replyCount,
+    retweets: raw.retweetCount,
+    likes: raw.likeCount,
+    views: raw.viewCount,
+    media: (raw.media || [])
+      .filter((m) => m && m.url)
+      .map((m) => ({ type: m.type, url: m.url, poster: m.poster || "" })),
+    url: raw.url || `https://x.com/${screenName}/status/${raw.id}`,
+  };
+}
+
+/** Plain-language message for a failed Weir call (no buy prompt: billing is off-limits). */
+function weirErrorMessage(e: unknown): string {
+  if (e instanceof WeirError) {
+    if (e.code === "quota") {
+      const d = e.renewAt ? new Date(e.renewAt) : null;
+      const when =
+        d && !Number.isNaN(d.getTime())
+          ? `${d.getUTCMonth() + 1}/${d.getUTCDate()}`
+          : t("毎月1日");
+      return t(
+        "Weir の今月の無料枠（2,000クレジット）を使い切りました。{when}（UTC）にリセットされます。追加の課金は発生しません。",
+        { when },
+      );
+    }
+    if (e.code === "capacity") {
+      const secs = e.retryAfter;
+      if (typeof secs === "number" && secs > 0) {
+        return t(
+          "Weir の無料枠が混み合っているため、いまは応答できません。約{sec}秒後に再試行してください（失敗した呼び出しはクレジットを消費しません）。",
+          { sec: secs },
+        );
+      }
+      return t(
+        "Weir の無料枠が混み合っているため、いまは応答できません。少し待ってから再試行してください（失敗した呼び出しはクレジットを消費しません）。",
+      );
+    }
+    if (e.code === "bad_request") {
+      return t("検索ワードが条件に合いません（長すぎるか空です）。");
+    }
+    if (e.code === "unconfigured" || e.code === "auth") {
+      return t("Weir 検索は現在準備中です（APIキー未設定）。");
+    }
+  }
+  return t("取得できませんでした。時間をおいて再試行してください。");
+}
+
 /**
  * Primary feed (2.2): Japan trends -> one Top search per trend
  * through the gateway, each bucket ranked by full engagement.
@@ -1327,6 +1400,18 @@ export default function XApp() {
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
+  // 2.6: Weir search (posts + accounts)
+  const [searchMode, setSearchMode] = useState<"posts" | "users">("posts");
+  const [searchSort, setSearchSort] = useState<"top" | "latest">("top");
+  const [searchSource, setSearchSource] = useState<"weir" | "yahoo" | null>(null);
+  const [searchNotice, setSearchNotice] = useState<string | null>(null);
+  const [userInput, setUserInput] = useState("");
+  const [userResults, setUserResults] = useState<WeirUser[]>([]);
+  const [userLoading, setUserLoading] = useState(false);
+  const [userError, setUserError] = useState<string | null>(null);
+  const [userSearched, setUserSearched] = useState(false);
+  const [userCursor, setUserCursor] = useState<string | null>(null);
+  const [userLoadingMore, setUserLoadingMore] = useState(false);
 
   const reqRef = useRef(0);
 
@@ -1535,7 +1620,7 @@ export default function XApp() {
     }
   }, [profile]);
 
-  const runSearch = useCallback(async (raw: string) => {
+  const runSearch = useCallback(async (raw: string, sortOverride?: "top" | "latest") => {
     const q = raw.trim();
     if (!q) return;
     setXSearches((prev) => {
@@ -1545,14 +1630,41 @@ export default function XApp() {
     });
     const req = ++reqRef.current;
     setTab("search");
+    setSearchMode("posts");
     setSearchInput(q);
     setSearchLoading(true);
     setSearchError(null);
+    setSearchNotice(null);
+    setSearchSource(null);
     setSearched(true);
     try {
       const ref = parseStatusUrl(q);
-      const tweets = ref ? await hydrateRefs([ref]) : await searchPosts(q);
+      if (ref) {
+        const tweets = await hydrateRefs([ref]);
+        if (reqRef.current !== req) return;
+        setSearchResults(tweets);
+        if (tweets.length === 0) setSearchError(t("ポストが見つかりませんでした。"));
+        return;
+      }
+      // 2.6: Weir first (real X search), then the search-engine route.
+      let weirTweets: XTweet[] | null = null;
+      try {
+        const r = await fetchWeirPosts(q, { sort: sortOverride ?? searchSort, limit: 10 });
+        weirTweets = r.tweets.map(tweetFromWeir).filter((x): x is XTweet => x !== null);
+      } catch (e) {
+        if (reqRef.current !== req) return;
+        setSearchNotice(weirErrorMessage(e));
+      }
+      if (weirTweets) {
+        if (reqRef.current !== req) return;
+        setSearchSource("weir");
+        setSearchResults(weirTweets);
+        if (weirTweets.length === 0) setSearchError(t("ポストが見つかりませんでした。"));
+        return;
+      }
+      const tweets = await searchPosts(q);
       if (reqRef.current !== req) return;
+      setSearchSource("yahoo");
       setSearchResults(tweets);
       if (tweets.length === 0) setSearchError(t("ポストが見つかりませんでした。"));
     } catch {
@@ -1561,6 +1673,44 @@ export default function XApp() {
       setSearchError(t("取得できませんでした。時間をおいて再試行してください。"));
     } finally {
       if (reqRef.current === req) setSearchLoading(false);
+    }
+  }, [searchSort]);
+
+  /* 2.6: account search through Weir (/v1/x/users/search via relay). */
+  const runUserSearch = useCallback(async (raw: string, cursor?: string) => {
+    const q = raw.trim();
+    if (!q) return;
+    const req = ++reqRef.current;
+    setTab("search");
+    setSearchMode("users");
+    setUserInput(q);
+    if (cursor) {
+      setUserLoadingMore(true);
+    } else {
+      setUserLoading(true);
+      setUserError(null);
+      setUserSearched(true);
+      setUserResults([]);
+      setUserCursor(null);
+    }
+    try {
+      const r = await fetchWeirUsers(q, cursor ? { cursor, limit: 10 } : { limit: 10 });
+      if (reqRef.current !== req) return;
+      setUserResults((prev) => {
+        if (!cursor) return r.users;
+        const seen = new Set(prev.map((u) => u.id || u.username));
+        return [...prev, ...r.users.filter((u) => !seen.has(u.id || u.username))];
+      });
+      setUserCursor(r.nextCursor);
+      if (!cursor && r.users.length === 0) setUserError(t("アカウントが見つかりませんでした。"));
+    } catch (e) {
+      if (reqRef.current !== req) return;
+      if (!cursor) setUserError(weirErrorMessage(e));
+    } finally {
+      if (reqRef.current === req) {
+        setUserLoading(false);
+        setUserLoadingMore(false);
+      }
     }
   }, []);
 
@@ -1731,6 +1881,64 @@ export default function XApp() {
             </a>
           </div>
         </div>
+      </div>
+    </div>
+  );
+
+  const userCard = (u: WeirUser) => (
+    <div
+      key={u.id || u.username}
+      className="flex gap-3 rounded-lg border border-neutral-800 bg-neutral-900 p-3"
+    >
+      {u.profileImageUrl ? (
+        <img
+          src={u.profileImageUrl}
+          alt=""
+          loading="lazy"
+          className="h-10 w-10 shrink-0 rounded-full object-cover"
+        />
+      ) : (
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-800 text-xs text-neutral-400">
+          @
+        </div>
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void openProfile(u.username)}
+            className="truncate text-sm font-semibold hover:underline"
+          >
+            {u.name}
+          </button>
+          {u.verified && (
+            <span className="text-xs text-sky-400" title={t("認証済み")}>
+              ✔
+            </span>
+          )}
+          <span className="text-xs text-neutral-400">@{u.username}</span>
+          {u.protected && (
+            <span className="rounded bg-neutral-800 px-1 text-[10px] text-neutral-400">
+              {t("非公開")}
+            </span>
+          )}
+        </div>
+        {u.description && (
+          <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-xs text-neutral-300">
+            {u.description}
+          </p>
+        )}
+        <div className="mt-1 text-[11px] text-neutral-400">
+          {t("フォロワー")} {fmtCount(u.followersCount)} · {t("フォロー")} {fmtCount(u.followingCount)}
+          {u.location ? ` · ${u.location}` : ""}
+        </div>
+        <button
+          type="button"
+          onClick={() => void openProfile(u.username)}
+          className="mt-1.5 rounded-lg bg-neutral-800 px-3 py-1 text-xs text-neutral-100 hover:bg-neutral-700"
+        >
+          {t("プロフィールを開く")}
+        </button>
       </div>
     </div>
   );
@@ -2118,59 +2326,162 @@ export default function XApp() {
 
         {tab === "search" && (
           <div className="flex flex-col gap-3">
-            <div className={`flex gap-2 ${phone ? "flex-col" : "flex-row"}`}>
-              <input
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void runSearch(searchInput);
-                }}
-                placeholder={t("ポストを検索（キーワードやポストのURL）")}
-                className="min-w-0 flex-1 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500"
-              />
+            <div className="flex gap-1.5">
               <button
                 type="button"
-                onClick={() => void runSearch(searchInput)}
-                className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500"
+                onClick={() => setSearchMode("posts")}
+                className={`rounded-full px-3 py-1 text-xs ${
+                  searchMode === "posts"
+                    ? "bg-sky-600 text-white"
+                    : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                }`}
               >
-                {t("検索")}
+                {t("ポスト検索")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchMode("users")}
+                className={`rounded-full px-3 py-1 text-xs ${
+                  searchMode === "users"
+                    ? "bg-sky-600 text-white"
+                    : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                }`}
+              >
+                {t("アカウント検索")}
               </button>
             </div>
-            <p className="text-[11px] leading-relaxed text-neutral-400">
-              {dev
-                ? t("検索は検索エンジン経由のため、最新の投稿が反映されないことがあります。")
-                : t("検索では、最新の投稿が反映されないことがあります。")}
-            </p>
-            {searchLoading && <p className="text-sm text-neutral-400">{t("読み込み中…")}</p>}
-            {searchError && <p className="text-sm text-red-300">{searchError}</p>}
-            {xSearches.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <span className="text-neutral-500">{t("検索履歴")}</span>
-                {xSearches.slice(0, 8).map((s) => (
+            {searchMode === "posts" && (
+              <>
+                <div className={`flex gap-2 ${phone ? "flex-col" : "flex-row"}`}>
+                  <input
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void runSearch(searchInput);
+                    }}
+                    placeholder={t("ポストを検索（キーワードやポストのURL）")}
+                    className="min-w-0 flex-1 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500"
+                  />
                   <button
-                    key={s}
                     type="button"
-                    onClick={() => void runSearch(s)}
-                    className="rounded-full bg-neutral-800 px-2.5 py-1 text-neutral-300 hover:bg-neutral-700"
+                    onClick={() => void runSearch(searchInput)}
+                    className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500"
                   >
-                    {s}
+                    {t("検索")}
                   </button>
-                ))}
-                <button
-                  type="button"
-                  className="text-neutral-500 hover:text-neutral-300"
-                  onClick={() => {
-                    setXSearches([]);
-                    xSave(X_SEARCH_KEY, []);
-                  }}
-                >
-                  {t("履歴を消す")}
-                </button>
-              </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <span className="text-neutral-500">{t("並び順")}</span>
+                  {(["top", "latest"] as const).map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => {
+                        setSearchSort(s);
+                        if (searchInput.trim()) void runSearch(searchInput, s);
+                      }}
+                      className={`rounded-full px-2.5 py-1 ${
+                        searchSort === s
+                          ? "bg-sky-600 text-white"
+                          : "bg-neutral-800 text-neutral-300 hover:bg-neutral-700"
+                      }`}
+                    >
+                      {s === "top" ? t("話題順") : t("新着順")}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] leading-relaxed text-neutral-400">
+                  {searchSource === "weir"
+                    ? t("Weir（X検索API）経由で公開ポストを検索しました。")
+                    : searchSource === "yahoo"
+                      ? t("Weir が使えないため、検索エンジン経由の簡易表示です。最新の投稿が反映されないことがあります。")
+                      : dev
+                        ? t("Weir（X検索API）で公開ポストを検索します。混み合っているときは検索エンジン経由に切り替わります。")
+                        : t("検索では、最新の投稿が反映されないことがあります。")}
+                </p>
+                {searchNotice && (
+                  <p className="rounded-lg border border-amber-700/60 bg-amber-950/40 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
+                    {searchNotice}
+                  </p>
+                )}
+                {searchLoading && <p className="text-sm text-neutral-400">{t("読み込み中…")}</p>}
+                {searchError && <p className="text-sm text-red-300">{searchError}</p>}
+                {xSearches.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <span className="text-neutral-500">{t("検索履歴")}</span>
+                    {xSearches.slice(0, 8).map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => void runSearch(s)}
+                        className="rounded-full bg-neutral-800 px-2.5 py-1 text-neutral-300 hover:bg-neutral-700"
+                      >
+                        {s}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="text-neutral-500 hover:text-neutral-300"
+                      onClick={() => {
+                        setXSearches([]);
+                        xSave(X_SEARCH_KEY, []);
+                      }}
+                    >
+                      {t("履歴を消す")}
+                    </button>
+                  </div>
+                )}
+                <div className="flex flex-col gap-2">{searchResults.filter(xVisible).map((tw) => tweetCard(tw))}</div>
+                {!searchLoading && !searched && (
+                  <p className="text-sm text-neutral-400">{t("キーワードで公開ポストを検索できます。ポストのURLを貼ると、そのポストを直接表示します。")}</p>
+                )}
+              </>
             )}
-            <div className="flex flex-col gap-2">{searchResults.filter(xVisible).map((tw) => tweetCard(tw))}</div>
-            {!searchLoading && !searched && (
-              <p className="text-sm text-neutral-400">{t("キーワードで公開ポストを検索できます。ポストのURLを貼ると、そのポストを直接表示します。")}</p>
+            {searchMode === "users" && (
+              <>
+                <div className={`flex gap-2 ${phone ? "flex-col" : "flex-row"}`}>
+                  <input
+                    value={userInput}
+                    onChange={(e) => setUserInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void runUserSearch(userInput);
+                    }}
+                    placeholder={t("アカウントを検索（名前・@ユーザー名・プロフィール文）")}
+                    maxLength={100}
+                    className="min-w-0 flex-1 rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void runUserSearch(userInput)}
+                    className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500"
+                  >
+                    {t("検索")}
+                  </button>
+                </div>
+                <p className="text-[11px] leading-relaxed text-neutral-400">
+                  {t("Weir（X検索API）でXのアカウントを検索します。結果をタップするとプロフィールを開けます。無料枠は月2,000クレジットで、1回の検索は結果件数に応じて約11クレジット消費します。")}
+                </p>
+                {userLoading && <p className="text-sm text-neutral-400">{t("読み込み中…")}</p>}
+                {userError && (
+                  <p className="rounded-lg border border-amber-700/60 bg-amber-950/40 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
+                    {userError}
+                  </p>
+                )}
+                <div className="flex flex-col gap-2">{userResults.map((u) => userCard(u))}</div>
+                {userCursor && !userLoadingMore && (
+                  <button
+                    type="button"
+                    onClick={() => void runUserSearch(userInput, userCursor)}
+                    className="rounded-lg bg-neutral-800 px-4 py-2 text-sm text-neutral-100 hover:bg-neutral-700"
+                  >
+                    {t("もっと見る")}
+                  </button>
+                )}
+                {userLoadingMore && <p className="text-sm text-neutral-400">{t("読み込み中…")}</p>}
+                {!userLoading && !userSearched && (
+                  <p className="text-sm text-neutral-400">{t("名前やユーザー名でXのアカウントを探せます。")}</p>
+                )}
+              </>
             )}
           </div>
         )}

@@ -1747,14 +1747,14 @@ async function xapiCacheGet(keyUrl) {
   }
 }
 
-async function xapiCachePut(keyUrl, text) {
+async function xapiCachePut(keyUrl, text, ttlS = XAPI_CACHE_TTL_S) {
   try {
     await caches.default.put(
       keyUrl,
       new Response(text, {
         headers: {
           "content-type": "application/json",
-          "cache-control": `public, max-age=${XAPI_CACHE_TTL_S}`,
+          "cache-control": `public, max-age=${ttlS}`,
         },
       }),
     );
@@ -2326,6 +2326,334 @@ function slimGetxTrends(j) {
     .sort((x, y) => x.rank - y.rank)
     .map(({ name, query }) => ({ name, query }));
   return trends.length > 0 ? { trends } : null;
+}
+
+/* ================================================================== */
+/* Weir gateway (2026-12-31, owner instruction via おちゃ):             */
+/* X search and account search through Weir (weirapp.io), a prepaid   */
+/* X data API. The API key is a Worker secret (WEIR_API_KEY) and      */
+/* NEVER ships in the client bundle: the client POSTs an action to    */
+/* /weir and this Worker calls https://api.weirapp.io server-side.    */
+/*                                                                     */
+/* Contract:                                                           */
+/*   POST /weir  { action: "searchUsers", query, limit?, cursor? }     */
+/*     -> { users: [...], nextCursor }   (1 + 1 credit per account)   */
+/*   POST /weir  { action: "searchPosts", query, limit?, cursor?,       */
+/*                 sort?: "latest"|"top" }                             */
+/*     -> { tweets: [...], nextCursor }  (1 + 1 credit per post)      */
+/*                                                                     */
+/* Credit safety (the free grant is 2,000 credits/month shared with   */
+/* the owner's other Weir uses, e.g. おちゃ's MCP connection):        */
+/*   - same gate as /xapi: allowed Origin + a valid gate access       */
+/*     token (gateAccessOk) — this route spends a metered budget, so  */
+/*     the gate / Pro judgement is not weakened;                      */
+/*   - limit is clamped server-side (default 10, max 20 results),    */
+/*     and query lengths are validated (users 100 / posts 500 chars); */
+/*   - responses are cached in caches.default for 15 minutes keyed    */
+/*     by the exact request;                                          */
+/*   - upstream calls are serialized with a 2.1s gap (free tier:      */
+/*     30 req/min) through the existing xapi queue;                   */
+/*   - failed / refused upstream calls cost nothing per Weir's docs   */
+/*     (402 / 429 / 5xx are never charged), so retrying after the     */
+/*     stated delay is safe.                                          */
+/*                                                                     */
+/* Error mapping (never leaks the upstream body or key):              */
+/*   402 quota_exceeded  -> 402 { error:"weir_quota", reason,         */
+/*                              renewAt }  (free credits run out;     */
+/*                              resets on the 1st UTC; NOT retryable) */
+/*   429 rate/capacity   -> 429 { error:"weir_capacity", reason,      */
+/*                              retryAfter } (free_capacity, etc.;    */
+/*                              wait Retry-After then retry)          */
+/*   401 / 403            -> 502 { error:"weir_auth" } (key problem)  */
+/*   400                  -> 400 { error:"weir_bad_request" }         */
+/*   404                  -> 404 { error:"weir_not_found" }           */
+/*   others               -> 502 { error:"weir_upstream", status }    */
+/*                                                                     */
+/* No buy prompt is ever returned to clients: the owner's rule is no  */
+/* billing on this feature.                                            */
+/* ================================================================== */
+
+const WEIR_USERS_SEARCH_URL = "https://api.weirapp.io/v1/x/users/search";
+const WEIR_POSTS_SEARCH_URL = "https://api.weirapp.io/v1/x/search";
+const WEIR_CACHE_TTL_S = 15 * 60;
+const WEIR_GAP_MS = 2100;
+const WEIR_UPSTREAM_TIMEOUT_MS = 25000;
+const WEIR_USERS_DEFAULT_LIMIT = 10;
+const WEIR_USERS_MAX_LIMIT = 20;
+const WEIR_POSTS_DEFAULT_LIMIT = 10;
+const WEIR_POSTS_MAX_LIMIT = 20;
+
+function weirClampLimit(v, def, max) {
+  const n = typeof v === "number" && Number.isFinite(v) ? Math.floor(v) : NaN;
+  if (!Number.isFinite(n)) return def;
+  return Math.min(max, Math.max(1, n));
+}
+
+/**
+ * Validate a /weir request body and turn it into the upstream call
+ * plan. Exported for unit tests (apps/relay-worker/tests/weir.test.mjs).
+ */
+export function weirPlanRequest(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, status: 400, error: "weir_bad_request" };
+  }
+  const action = String(body.action ?? "");
+  const cursor =
+    typeof body.cursor === "string" && body.cursor.length > 0 && body.cursor.length <= 4096
+      ? body.cursor
+      : null;
+  if (action === "searchUsers") {
+    const query = String(body.query ?? "").trim();
+    if (!query || query.length > 100) {
+      return { ok: false, status: 400, error: "weir_bad_request", field: "query" };
+    }
+    const payload = {
+      query,
+      limit: weirClampLimit(body.limit, WEIR_USERS_DEFAULT_LIMIT, WEIR_USERS_MAX_LIMIT),
+    };
+    if (cursor) payload.cursor = cursor;
+    return { ok: true, action, url: WEIR_USERS_SEARCH_URL, payload };
+  }
+  if (action === "searchPosts") {
+    const query = String(body.query ?? "").trim();
+    if (!query || query.length > 500) {
+      return { ok: false, status: 400, error: "weir_bad_request", field: "query" };
+    }
+    const payload = {
+      query,
+      limit: weirClampLimit(body.limit, WEIR_POSTS_DEFAULT_LIMIT, WEIR_POSTS_MAX_LIMIT),
+      sort: body.sort === "top" ? "top" : "latest",
+    };
+    if (cursor) payload.cursor = cursor;
+    return { ok: true, action, url: WEIR_POSTS_SEARCH_URL, payload };
+  }
+  return { ok: false, status: 400, error: "weir_bad_action" };
+}
+
+/** Slim POST /v1/x/users/search to the client contract. */
+export function weirSlimUsers(json) {
+  if (!json || typeof json !== "object" || !Array.isArray(json.data)) return null;
+  const users = json.data
+    .map((u) => {
+      if (!u || typeof u !== "object") return null;
+      const username = String(u.username ?? "");
+      if (!username) return null;
+      return {
+        id: String(u.id ?? ""),
+        username,
+        name: String(u.name ?? "") || username,
+        description: u.description == null ? "" : String(u.description),
+        profileImageUrl: typeof u.profileImageUrl === "string" ? u.profileImageUrl : "",
+        verified: !!u.verified,
+        protected: !!u.protected,
+        location: typeof u.location === "string" ? u.location : "",
+        followersCount: xapiNum(u.followersCount) ?? 0,
+        followingCount: xapiNum(u.followingCount) ?? 0,
+        statusesCount: xapiNum(u.statusesCount) ?? 0,
+      };
+    })
+    .filter(Boolean);
+  const nextCursor =
+    json.meta && typeof json.meta.nextCursor === "string" && json.meta.nextCursor
+      ? json.meta.nextCursor
+      : null;
+  return { users, nextCursor };
+}
+
+/** Slim POST /v1/x/search to the client contract. */
+export function weirSlimPosts(json) {
+  if (!json || typeof json !== "object" || !Array.isArray(json.data)) return null;
+  const tweets = json.data
+    .map((p) => {
+      if (!p || typeof p !== "object") return null;
+      const id = String(p.id ?? "");
+      const a = p.author && typeof p.author === "object" ? p.author : null;
+      const username = a ? String(a.username ?? "") : "";
+      if (!id || !username) return null;
+      const media = (Array.isArray(p.media) ? p.media : [])
+        .map((m) => {
+          if (!m || typeof m !== "object") return null;
+          const type = m.type === "animated_gif" ? "gif" : m.type === "video" ? "video" : "photo";
+          const url = typeof m.url === "string" ? m.url : "";
+          const poster = typeof m.previewImageUrl === "string" ? m.previewImageUrl : "";
+          if (!url && !poster) return null;
+          return { type, url: url || poster, poster };
+        })
+        .filter(Boolean);
+      const ent = p.entities && typeof p.entities === "object" ? p.entities : {};
+      const strList = (v) =>
+        (Array.isArray(v) ? v : []).filter((x) => typeof x === "string" && x).slice(0, 30);
+      return {
+        id,
+        text: String(p.text ?? ""),
+        createdAt: String(p.createdAt ?? ""),
+        lang: typeof p.lang === "string" ? p.lang : "",
+        url:
+          typeof p.url === "string" && p.url
+            ? p.url
+            : `https://x.com/${username}/status/${id}`,
+        inReplyToId: p.inReplyToId == null ? null : String(p.inReplyToId),
+        author: {
+          username,
+          name: String(a.name ?? "") || username,
+          profileImageUrl: typeof a.profileImageUrl === "string" ? a.profileImageUrl : "",
+          verified: !!a.verified,
+        },
+        likeCount: xapiNum(p.likeCount) ?? 0,
+        retweetCount: xapiNum(p.retweetCount) ?? 0,
+        replyCount: xapiNum(p.replyCount) ?? 0,
+        viewCount: xapiNum(p.viewCount),
+        quoteCount: xapiNum(p.quoteCount) ?? 0,
+        bookmarkCount: xapiNum(p.bookmarkCount) ?? 0,
+        media,
+        entities: {
+          hashtags: strList(ent.hashtags),
+          mentions: strList(ent.mentions),
+          urls: strList(ent.urls),
+        },
+      };
+    })
+    .filter(Boolean);
+  const nextCursor =
+    json.meta && typeof json.meta.nextCursor === "string" && json.meta.nextCursor
+      ? json.meta.nextCursor
+      : null;
+  return { tweets, nextCursor };
+}
+
+/** Map a Weir upstream failure to the client error contract. */
+export function weirMapError(status, json, retryAfterHeader) {
+  const errObj =
+    json && typeof json === "object" && json.error && typeof json.error === "object"
+      ? json.error
+      : {};
+  const details =
+    errObj.details && typeof errObj.details === "object" ? errObj.details : {};
+  const reason = typeof details.reason === "string" ? details.reason.slice(0, 40) : "";
+  if (status === 402) {
+    return {
+      status: 402,
+      body: {
+        error: "weir_quota",
+        reason,
+        renewAt: typeof details.freeCreditsRenewAt === "string" ? details.freeCreditsRenewAt : null,
+      },
+    };
+  }
+  if (status === 429) {
+    let retryAfter = null;
+    const h = Number.parseInt(String(retryAfterHeader ?? ""), 10);
+    const d = Number(details.retryAfterSeconds);
+    if (Number.isFinite(d) && d > 0) retryAfter = Math.min(3600, Math.ceil(d));
+    else if (Number.isFinite(h) && h > 0) retryAfter = Math.min(3600, h);
+    return { status: 429, body: { error: "weir_capacity", reason, retryAfter } };
+  }
+  if (status === 401 || status === 403) return { status: 502, body: { error: "weir_auth" } };
+  if (status === 400 || status === 413) return { status: 400, body: { error: "weir_bad_request" } };
+  if (status === 404) return { status: 404, body: { error: "weir_not_found" } };
+  return { status: 502, body: { error: "weir_upstream", status } };
+}
+
+/**
+ * POST /weir handler. `gateOk(request)` is gateAccessOk bound to env
+ * (passed in so unit tests can stub the gate without a signing key).
+ * Exported for apps/relay-worker/tests/weir.test.mjs.
+ */
+export async function handleWeirRoute(request, env, cors, originOk, gateOk) {
+  const json = (status, obj, extra = {}) =>
+    new Response(JSON.stringify(obj), {
+      status,
+      headers: { "content-type": "application/json", ...cors, ...extra },
+    });
+  if (request.method !== "POST") {
+    return new Response("method not allowed", { status: 405, headers: cors });
+  }
+  if (!originOk) {
+    return new Response("forbidden origin", { status: 403, headers: cors });
+  }
+  if (!(await gateOk(request))) {
+    return new Response("unauthorized", { status: 401, headers: cors });
+  }
+  let body;
+  try {
+    const text = await request.text();
+    if (text.length > 4096) throw new Error("too large");
+    body = JSON.parse(text);
+  } catch (err) {
+    return new Response(`bad weir body: ${err}`, { status: 400, headers: cors });
+  }
+  const plan = weirPlanRequest(body);
+  if (!plan.ok) {
+    return json(plan.status, {
+      error: plan.error,
+      ...(plan.field ? { field: plan.field } : {}),
+    });
+  }
+  // No key configured: report honestly without touching upstream
+  // (the client falls back to its other search route).
+  if (!env.WEIR_API_KEY) {
+    return json(503, { error: "weir_not_configured" });
+  }
+  const digest = await sha256Gate(
+    new TextEncoder().encode(JSON.stringify([plan.action, plan.payload])),
+  );
+  const hex = [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const cacheKey = `https://weir-cache.internal/${plan.action}/${hex}`;
+  const cachedText = await xapiCacheGet(cacheKey);
+  if (cachedText !== null) {
+    return new Response(cachedText, {
+      status: 200,
+      headers: { "content-type": "application/json", "x-weir-cache": "hit", ...cors },
+    });
+  }
+  let upstream;
+  try {
+    upstream = await xapiSerialize(
+      () =>
+        fetch(plan.url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${env.WEIR_API_KEY}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(plan.payload),
+          signal: AbortSignal.timeout(WEIR_UPSTREAM_TIMEOUT_MS),
+        }),
+      WEIR_GAP_MS,
+    );
+  } catch {
+    return json(502, { error: "weir_upstream" });
+  }
+  if (!upstream.ok) {
+    let errJson = null;
+    try {
+      errJson = await upstream.json();
+    } catch {
+      errJson = null;
+    }
+    const mapped = weirMapError(upstream.status, errJson, upstream.headers.get("Retry-After"));
+    const extra =
+      mapped.status === 429 && mapped.body.retryAfter != null
+        ? { "retry-after": String(mapped.body.retryAfter) }
+        : {};
+    return json(mapped.status, mapped.body, extra);
+  }
+  let outText = null;
+  try {
+    const j = await upstream.json();
+    const slim = plan.action === "searchUsers" ? weirSlimUsers(j) : weirSlimPosts(j);
+    if (slim) outText = JSON.stringify(slim);
+  } catch {
+    outText = null;
+  }
+  if (outText === null) {
+    return json(502, { error: "weir_upstream" });
+  }
+  await xapiCachePut(cacheKey, outText, WEIR_CACHE_TTL_S);
+  return new Response(outText, {
+    status: 200,
+    headers: { "content-type": "application/json", "x-weir-cache": "miss", ...cors },
+  });
 }
 
 /* ================================================================== */
@@ -4782,7 +5110,7 @@ export default {
       "Access-Control-Allow-Origin": originOk ? origin : "null",
       "Access-Control-Allow-Methods": "POST, OPTIONS",
       "Access-Control-Allow-Headers": "content-type, x-proxy-token, x-gate-unlock, x-account-token, x-rx-token",
-      "Access-Control-Expose-Headers": "x-relay-meta, x-relay-error",
+      "Access-Control-Expose-Headers": "x-relay-meta, x-relay-error, x-weir-cache, retry-after",
       Vary: "Origin",
     };
 
@@ -5613,6 +5941,13 @@ export default {
           ...cors,
         },
       });
+    }
+    // Weir gateway (2026-12-31): X post search + account search via
+    // weirapp.io. The key is the Worker secret WEIR_API_KEY and never
+    // reaches the client; same gate treatment as /xapi (allowed origin
+    // + gate access token). See handleWeirRoute in the weir section.
+    if (url.pathname === "/weir") {
+      return handleWeirRoute(request, env, cors, originOk, () => gateAccessOk(request, env));
     }
     // Account sync (2026-11-30): optional cloud accounts sharing the
     // user profile + OS settings across devices. See the account
