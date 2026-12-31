@@ -1,5 +1,4 @@
 import { markRatingSentIfCurrent, pendingRatings } from "./appRatings";
-import { IS_INSTABOX_FLAVOR } from "./flavor";
 import { gateFetch, relayEndpoint } from "./proxyGate";
 
 /**
@@ -29,8 +28,12 @@ import { gateFetch, relayEndpoint } from "./proxyGate";
  *  - a flush requested while one is already running is not
  *    dropped: it sets a flag and the running flush loops again.
  *
- * The InstaBox-only flavor never contacts the Cloudflare relay
- * (same rule as feedback notes), so ratings there stay on-device.
+ * 2026-12-31 owner report (「評価とフィードバックが届かない」): the
+ * InstaBox-only (public home/hub) build now sends ratings through the
+ * SAME relay /feedback data route as every other flavor (gate token +
+ * allowed Origin; the proxy relay stays off for that flavor — only
+ * this data route is used). The 2026-12 karte の「this edition never
+ * contacts the relay」 check is gone.
  */
 
 const RATINGS_URL = relayEndpoint("/feedback");
@@ -43,7 +46,6 @@ let flushAgain = false;
 let listenerArmed = false;
 
 export async function flushPendingRatings(): Promise<void> {
-  if (IS_INSTABOX_FLAVOR) return;
   if (flushing) {
     // A rating (or its late comment) landed while a flush is in
     // flight — make the running flush take another round instead

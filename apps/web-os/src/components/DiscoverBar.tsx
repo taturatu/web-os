@@ -4,7 +4,6 @@ import { requestGuidedTour } from "../lib/guidedTour";
 import { appById, appTitle } from "../apps/registry";
 import { useWindowManager } from "../wm/WindowManager";
 import { shellThemeOf, useOsSettings } from "../lib/settings";
-import { IS_INSTABOX_FLAVOR } from "../lib/flavor";
 import { useIsMobile, useIsNarrowPhone, useIsWide2xl } from "../lib/useIsMobile";
 import { t } from "../lib/i18n";
 import "../lib/i18n/discover";
@@ -19,9 +18,8 @@ import "../lib/i18n/discover";
  *    still work as before);
  *  - the 30-second guided tour (lib/guidedTour's requestGuidedTour,
  *    the same event Settings' 「もう一度見る」 fires);
- *  - Feedback (opens the Feedback app window; in the InstaBox flavour
- *    the tooltip says sending is unavailable there, matching the
- *    app's own notice — nothing is promised that the build can't do);
+ *  - Feedback (opens the Feedback app window; since 2026-12-31 sending
+ *    works in every flavor, including the InstaBox/home build);
  *  - the Games shelf (hubgame, 「ゲームの棚」) — a one-tap entry to
  *    the game list instead of hunting through folders.
  *
@@ -84,9 +82,9 @@ export default function DiscoverBar({ inline = false }: DiscoverBarProps) {
     else wm.openWindow(app.id, appTitle(app), app.icon);
   };
 
-  const feedbackTitle = IS_INSTABOX_FLAVOR
-    ? t("フィードバック（この版では送信できません。下書きは端末に残せます）")
-    : t("改善点・不具合を伝える（フィードバック）");
+  // 2026-12-31: every flavor (incl. the public InstaBox/home build)
+  // can send feedback now — one title for all.
+  const feedbackTitle = t("改善点・不具合を伝える（フィードバック）");
 
   // Phone widths get slightly taller tap targets (h-9 / w-9 = 36px);
   // desktop keeps the compact 32px row inside the 38px strip.

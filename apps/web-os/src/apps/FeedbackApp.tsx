@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { APPS } from "./registry";
 
 import { t } from "../lib/i18n";
-import { IS_INSTABOX_FLAVOR } from "../lib/flavor";
+import { classifyRelayError, relayErrorHeadline } from "../lib/relayError";
 import "./i18n/FeedbackApp";
 /**
  * Feedback (2026-11-26, user request): a first-party app for sending
@@ -245,15 +245,9 @@ export default function FeedbackApp() {
         ? t("Web OS 全体")
         : appOptions.find((a) => a.id === appId)?.title ?? appId;
     try {
-      // InstaBox-only flavor: the feedback endpoint lives on the
-      // Cloudflare relay Worker, which this edition never contacts.
-      // Say so plainly (2026-12-30) instead of the generic "check your
-      // connection" message that made people retry forever — the
-      // note stays in the box, nothing is sent.
-      if (IS_INSTABOX_FLAVOR) {
-        setStatus(t("この版ではフィードバックを送信できません。書いた文章はそのまま残してあります。"));
-        return;
-      }
+      // 2026-12-31 owner report: every flavor (incl. the public
+      // InstaBox/home build) sends through the relay /feedback data
+      // route below — the old 「この版では送信できません」 early return is gone.
       // Send the whole form (including 種類/困り具合 and the running
       // build id): previously only appId/text/image were sent, so the
       // category and priority the user picked never reached the relay
@@ -280,9 +274,14 @@ export default function FeedbackApp() {
       setImage(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
       setStatus(t("送信しました。ありがとうございます！ 内容は定期的に確認して改善します。"));
-    } catch {
+    } catch (err) {
+      // Show WHY it failed (HTTP status / timeout / owner gate) instead
+      // of a single generic connection hint.
+      const info = classifyRelayError(err);
       setStatus(
-        t("送信できませんでした（通信環境をご確認ください）。文章は残してありますので、時間をおいてもう一度お試しください。"),
+        t(
+          `送信できませんでした（${relayErrorHeadline(info, "feedback")}）。文章は残してありますので、時間をおいてもう一度お試しください。`,
+        ),
       );
     } finally {
       setSending(false);

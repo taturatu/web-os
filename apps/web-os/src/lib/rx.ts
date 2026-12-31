@@ -5,6 +5,7 @@ import { getCloudSession } from "./cloudSync";
 import { recordAdGatePass } from "./supporterRewards";
 import { grantBrowsePassFromAdGate } from "./browsePass";
 import { trackAdGatePass, trackProActivate } from "./activityAnalytics";
+import { relayHttpError } from "./relayError";
 
 /**
  * rx — device-local entitlement, verified on-device.
@@ -668,7 +669,7 @@ async function apiGet(path: string): Promise<Record<string, unknown>> {
     /* non-JSON body */
   }
   if (!res.ok) {
-    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+    throw relayHttpError(res.status, json);
   }
   return json;
 }
@@ -695,7 +696,7 @@ async function apiPost(
     /* non-JSON body */
   }
   if (!res.ok) {
-    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+    throw relayHttpError(res.status, json);
   }
   return json;
 }
@@ -1024,7 +1025,7 @@ export async function fetchFeedbackInbox(): Promise<FeedbackInbox> {
     /* non-JSON body */
   }
   if (!res.ok) {
-    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+    throw relayHttpError(res.status, json);
   }
   return {
     items: Array.isArray(json.items) ? (json.items as FeedbackInboxItem[]) : [],
@@ -1138,7 +1139,7 @@ export async function fetchVisitStats(signal?: AbortSignal): Promise<VisitStats>
     /* non-JSON body */
   }
   if (!res.ok) {
-    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+    throw relayHttpError(res.status, json);
   }
   const num = (v: unknown): number =>
     typeof v === "number" && Number.isFinite(v) ? v : 0;
@@ -1296,7 +1297,7 @@ export async function fetchActivityStats(signal?: AbortSignal): Promise<Activity
     /* non-JSON body */
   }
   if (!res.ok) {
-    throw new Error(typeof json.error === "string" ? json.error : `http_${res.status}`);
+    throw relayHttpError(res.status, json);
   }
   const num = (v: unknown): number =>
     typeof v === "number" && Number.isFinite(v) ? v : 0;

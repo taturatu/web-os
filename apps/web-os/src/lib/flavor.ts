@@ -88,9 +88,12 @@ export const IS_LITE_FLAVOR =
  *    planned-suspend schedule. As everywhere else, the addresses
  *    themselves arrive in the gate issuer's endpoint map; no
  *    endpoint address ships in the bundle;
- *  - the native-TLS relay (Cloudflare Worker) is disabled: proxied
- *    traffic rides Wisp for every host, and app features whose only
- *    route was the relay report their normal error states.
+ *  - the native-TLS proxy relay (Cloudflare Worker /fetch, /browse)
+ *    is disabled: proxied traffic rides Wisp for every host. The
+ *    relay's DATA routes (gate issuance, /feedback, /activity,
+ *    /visit/stats, /feedback/inbox) are used like every other flavor
+ *    since 2026-12-31 — feedback, ratings and automatic error
+ *    reports from this build reach the relay directly.
  * The main, CF and Lite builds never set the flag and are
  * unaffected. Design record: web-os-renovation-progress-20261126.md.
  * ------------------------------------------------------------------ */

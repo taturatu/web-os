@@ -8,10 +8,12 @@
  * detail back.
  *
  * Rules:
- *  - It can only be switched on from the Settings app of the MAIN
- *    build (web-os-8z3.pages.dev). The other flavors do not get the
- *    input at all, and `isDevMode()` hard-gates on IS_MAIN_FLAVOR so
- *    a stray localStorage flag can never unlock details elsewhere.
+ *  - It is switched on from the Settings app of every build (2026-12-31
+ *    owner report: 「開発者モードが Ubuntu テーマ以外にない」 — the
+ *    input and the panels are now in every theme and every flavor,
+ *    including the public InstaBox/home build). The passphrase still
+ *    gates it; the owner-only data behind the panels stays protected
+ *    server-side by the rx owner token (kind "o") the relay verifies.
  *  - The password is checked against its SHA-256 hash only; the
  *    password itself is never stored in the codebase.
  *  - The on/off state persists in localStorage (per device), so it
@@ -22,7 +24,6 @@
  * module performs no DOM work at import time.
  */
 import { useSyncExternalStore } from "react";
-import { IS_MAIN_FLAVOR } from "./flavor";
 
 const STORAGE_KEY = "webos.devMode.v1";
 
@@ -50,12 +51,14 @@ function notify(): void {
 }
 
 /**
- * True when developer details may be shown: main build only, with
- * the mode switched on on this device. Every "show the mechanism"
- * surface in the apps keys off this (directly or via useDevMode).
+ * True when developer details may be shown: switched on on this
+ * device (any build/theme since 2026-12-31). Every "show the
+ * mechanism" surface in the apps keys off this (directly or via
+ * useDevMode). Owner-only data still needs the relay-verified owner
+ * token, so this flag alone never widens what a visitor can see.
  */
 export function isDevMode(): boolean {
-  return IS_MAIN_FLAVOR && flag;
+  return flag;
 }
 
 /** React binding for isDevMode(); re-renders on toggle. */

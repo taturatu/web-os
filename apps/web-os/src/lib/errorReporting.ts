@@ -22,8 +22,9 @@
  *    are replaced before anything leaves the device; the body is
  *    truncated;
  *  - offline: nothing is sent while navigator.onLine === false;
- *  - InstaBox-only edition: the Feedback app disables sending there by
- *    design (the relay is not used by that edition), so this does too.
+ *  - all flavors (2026-12-31 owner report): the InstaBox/home build
+ *    sends automatic reports too, through the same relay /feedback
+ *    data route (the proxy relay stays off for that flavor).
  *
  * Node-context safety: vite.config.ts loads parts of the tree in
  * Node, so every DOM/storage access is guarded and nothing happens
@@ -31,7 +32,6 @@
  */
 import { gateFetch, relayEndpoint } from "./proxyGate";
 import { runningBuildId } from "./appUpdates";
-import { IS_INSTABOX_FLAVOR } from "./flavor";
 import { trackErrorCategory } from "./activityAnalytics";
 
 const REPORT_PATH = "/feedback";
@@ -182,7 +182,6 @@ function composeText(
 async function sendReport(text: string, buildId: string | null): Promise<void> {
   try {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-    if (IS_INSTABOX_FLAVOR) return;
     const res = await gateFetch(relayEndpoint(REPORT_PATH), {
       method: "POST",
       headers: { "content-type": "application/json" },

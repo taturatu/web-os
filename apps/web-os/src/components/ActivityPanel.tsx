@@ -16,6 +16,7 @@ import {
 } from "../lib/activityAnalytics";
 import { SHELL_THEMES } from "../lib/settings";
 import { t } from "../lib/i18n";
+import { classifyRelayError, relayErrorHeadline, type RelayErrorInfo } from "../lib/relayError";
 
 /** Theme id -> proper name (win10 -> Windows 10, cyber -> Cyberpunk, …). */
 const THEME_NAMES: Record<string, string> = Object.fromEntries(
@@ -51,7 +52,7 @@ type PanelState =
   | { kind: "idle" }
   | { kind: "loading" }
   | { kind: "notOwner" }
-  | { kind: "error" }
+  | { kind: "error"; info?: RelayErrorInfo }
   | { kind: "loaded"; stats: ActivityStats };
 
 const CARD =
@@ -1127,8 +1128,11 @@ export default function ActivityPanel() {
     try {
       const stats = await fetchActivityStats(ac.signal);
       setState({ kind: "loaded", stats });
-    } catch {
-      setState((prev) => (prev.kind === "loaded" ? prev : { kind: "error" }));
+    } catch (err) {
+      // 2026-12-31: keep the reason (HTTP status / timeout / owner) so the
+      // panel can say WHY the relay aggregate was not obtained.
+      const info = classifyRelayError(err);
+      setState((prev) => (prev.kind === "loaded" ? prev : { kind: "error", info }));
     } finally {
       window.clearTimeout(timer);
       setRefreshing(false);
@@ -1197,7 +1201,9 @@ export default function ActivityPanel() {
         <>
           <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-[12px] text-amber-700 ring-1 ring-amber-500/20 dark:text-amber-300">
             <LucideGlyph name="triangle-alert" size={14} />
-            {t("リレーの集計を取得できませんでした（未対応の可能性）。この端末のローカル集計を表示しています。")}
+            {t(
+              `${relayErrorHeadline(state.info ?? { code: "unknown" })} この端末のローカル集計を表示しています。`,
+            )}
             <button type="button" className={`${BTN_GHOST} ml-auto h-7 px-2`} onClick={() => void load()}>
               {t("再試行")}
             </button>

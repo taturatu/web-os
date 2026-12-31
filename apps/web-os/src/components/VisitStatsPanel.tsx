@@ -12,6 +12,7 @@ import {
   type VisitStatsSession,
 } from "../lib/rx";
 import { t } from "../lib/i18n";
+import { classifyRelayError, relayErrorHeadline, type RelayErrorInfo } from "../lib/relayError";
 import ActivityPanel from "./ActivityPanel";
 
 /**
@@ -778,10 +779,12 @@ function RecentSessions({ recent }: { recent: VisitStatsSession[] }) {
 function VisitDashboard({
   stats,
   loadError,
+  loadErrorText,
   onReload,
 }: {
   stats: VisitStats;
   loadError: boolean;
+  loadErrorText?: string;
   onReload: () => void;
 }) {
   const dailyEntries = recentDays(stats.daily, 14);
@@ -906,7 +909,9 @@ function VisitDashboard({
           className="mb-3 flex items-center gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-[12px] text-amber-700 ring-1 ring-amber-500/20 dark:text-amber-300"
         >
           <LucideGlyph name="triangle-alert" size={14} />
-          {t("更新に失敗しました。前回のデータを表示しています。")}
+          {loadErrorText
+            ? `${loadErrorText} 前回のデータを表示しています。`
+            : t("更新に失敗しました。前回のデータを表示しています。")}
           <button type="button" className={`${BTN_GHOST} ml-auto h-7 px-2`} onClick={onReload}>
             {t("再試行")}
           </button>
@@ -1088,11 +1093,13 @@ export default function VisitStatsPanel() {
   });
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [errInfo, setErrInfo] = useState<RelayErrorInfo | null>(null);
   const startedRef = useRef(false);
 
   // Same read path as before: ensureRx() → isRxOwner() → fetchVisitStats().
   const load = useCallback(async () => {
     setLoadError(false);
+    setErrInfo(null);
     setRefreshing(true);
     setState((prev) => (prev.kind === "loaded" ? prev : { kind: "loading" }));
     await ensureRx();
@@ -1108,7 +1115,10 @@ export default function VisitStatsPanel() {
     try {
       const stats = await fetchVisitStats(ac.signal);
       setState({ kind: "loaded", stats });
-    } catch {
+    } catch (err) {
+      // 2026-12-31: keep WHY the read failed (HTTP status / timeout / owner)
+      // instead of a single generic message.
+      setErrInfo(classifyRelayError(err));
       setLoadError(true);
       setState((prev) => (prev.kind === "loaded" ? prev : { kind: "error" }));
     } finally {
@@ -1183,7 +1193,7 @@ export default function VisitStatsPanel() {
           </p>
         </StateCard>
       ) : state.kind === "error" ? (
-        <StateCard icon="triangle-alert" title={t("読み込みに失敗しました")}>
+        <StateCard icon="triangle-alert" title={t(relayErrorHeadline(errInfo ?? { code: "unknown" }, "visit"))}>
           <button type="button" className={BTN_GHOST} onClick={() => void load()}>
             <LucideGlyph name="refresh-cw" size={13} />
             {t("読み込む")}
@@ -1193,6 +1203,7 @@ export default function VisitStatsPanel() {
         <VisitDashboard
           stats={state.stats}
           loadError={loadError}
+          loadErrorText={errInfo ? relayErrorHeadline(errInfo, "visit") : undefined}
           onReload={() => void load()}
         />
       )}

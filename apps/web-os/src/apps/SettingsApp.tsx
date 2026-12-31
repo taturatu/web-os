@@ -38,7 +38,7 @@ import {
 import { saveDownloadedBlob } from "../lib/download";
 import { useWallpaperChoices } from "../lib/supporterRewards";
 import { isGuestSession } from "../lib/users";
-import { IS_CHROMEOS_FLAVOR, IS_MAIN_FLAVOR } from "../lib/flavor";
+import { IS_CHROMEOS_FLAVOR } from "../lib/flavor";
 import DeveloperPanel from "../components/DeveloperPanel";
 import VisitStatsPanel from "../components/VisitStatsPanel";
 import { requestOobe } from "../lib/oobe";
@@ -3681,19 +3681,17 @@ function winPages(): SettingsPageDef[] {
   ];
   pages.push({
     id: "privacy", label: "プライバシーとセキュリティ", glyph: "shield-check", color: "#498205",
-    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<><DeveloperPanel /><VisitStatsPanel /></>) : null}</>),
+    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel /><DeveloperPanel /><VisitStatsPanel /></>),
   });
-  // H-3 (2026-12-31 handson): on the default Windows layout the
-  // developer tools were only reachable by scrolling to the very
-  // bottom of Privacy & security, while macOS et al. list a dedicated
-  // 「開発者」 entry in the sidebar. Main edition only (the panel does
-  // not exist in the public flavors), same body as macPages.
-  if (IS_MAIN_FLAVOR) {
-    pages.push({
-      id: "developer", label: "開発者", glyph: "code", color: "#0078d4",
-      body: (<><DeveloperPanel /><VisitStatsPanel /></>),
-    });
-  }
+  // H-3 (2026-12-31 handson) + 2026-12-31 owner report (「開発者モードが
+  // Ubuntu テーマ以外にない」): a dedicated 「開発者」 entry in the sidebar
+  // of every theme and every flavor (incl. the public InstaBox/home build).
+  // Same body as macPages. The passphrase lock and the relay-verified
+  // owner token still gate the content.
+  pages.push({
+    id: "developer", label: "開発者", glyph: "code", color: "#0078d4",
+    body: (<><DeveloperPanel /><VisitStatsPanel /></>),
+  });
   return pages;
 }
 
@@ -3741,12 +3739,10 @@ function macPages(): SettingsPageDef[] {
       body: <AccessibilityPanel />,
     },
   ];
-  if (IS_MAIN_FLAVOR) {
-    pages.push({
-      id: "developer", label: "開発者", glyph: "code", color: "#ff9f0a",
-      body: (<><DeveloperPanel /><VisitStatsPanel /></>),
-    });
-  }
+  pages.push({
+    id: "developer", label: "開発者", glyph: "code", color: "#ff9f0a",
+    body: (<><DeveloperPanel /><VisitStatsPanel /></>),
+  });
   return pages;
 }
 
@@ -3780,7 +3776,12 @@ function iosPages(): SettingsPageDef[] {
   ];
   pages.push({
     id: "privacy", label: "プライバシーとセキュリティ", glyph: "shield-check", color: "#5e5ce6",
-    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<><DeveloperPanel /><VisitStatsPanel /></>) : null}</>),
+    body: (<><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel /><DeveloperPanel /><VisitStatsPanel /></>),
+  });
+  // 開発者 (2026-12-31): dedicated page in every theme / flavor.
+  pages.push({
+    id: "developer", label: "開発者", glyph: "code", color: "#ff9f0a",
+    body: (<><DeveloperPanel /><VisitStatsPanel /></>),
   });
   return pages;
 }
@@ -3794,7 +3795,7 @@ function androidPages(): SettingsPageDef[] {
     {
       id: "security", label: "セキュリティ", glyph: "shield-check", color: "#9334e6",
       body: (<><UserSection /><LoginHistoryPanel />
-          <KeywalletLinkPanel /><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel />{IS_MAIN_FLAVOR ? (<><DeveloperPanel /><VisitStatsPanel /></>) : null}</>),
+          <KeywalletLinkPanel /><DataEncryptionPanel /><ScreenLockPanel /><BrowserDataPanel /><DeveloperPanel /><VisitStatsPanel /></>),
     },
     {
       id: "apps", label: "アプリ", glyph: "layout-grid", color: "#e37400",
@@ -3821,6 +3822,11 @@ function androidPages(): SettingsPageDef[] {
       body: <AccessibilityPanel />,
     },
   ];
+  // 開発者 (2026-12-31): dedicated page in every theme / flavor.
+  pages.push({
+    id: "developer", label: "開発者", glyph: "code", color: "#9334e6",
+    body: (<><DeveloperPanel /><VisitStatsPanel /></>),
+  });
   return pages;
 }
 
@@ -3857,7 +3863,7 @@ function ubuntuPages(): SettingsPageDef[] {
     },
     {
       id: "system", label: "システム", glyph: "cog", color: "#888a85",
-      body: (<><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection />{IS_MAIN_FLAVOR ? (<><DeveloperPanel /><VisitStatsPanel /></>) : null}</>),
+      body: (<><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection /><DeveloperPanel /><VisitStatsPanel /></>),
     },
     {
       id: "privacy", label: "プライバシー", glyph: "shield-check", color: "#2c6e49",
@@ -3872,6 +3878,11 @@ function ubuntuPages(): SettingsPageDef[] {
       body: <AccessibilityPanel />,
     },
   ];
+  // 開発者 (2026-12-31): dedicated page in every theme / flavor.
+  pages.push({
+    id: "developer", label: "開発者", glyph: "code", color: "#e95420",
+    body: (<><DeveloperPanel /><VisitStatsPanel /></>),
+  });
   return pages;
 }
 
@@ -3896,7 +3907,7 @@ function chromePages(): SettingsPageDef[] {
     },
     {
       id: "advanced", label: "詳細設定", glyph: "cog", color: "#80868b",
-      body: (<><LanguagePanel /><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection />{IS_MAIN_FLAVOR ? (<><DeveloperPanel /><VisitStatsPanel /></>) : null}</>),
+      body: (<><LanguagePanel /><ShellModePanel /><SetupPanel /><SettingsPlusPanel /><SettingsSafetyPanel /><RestorePointsPanel /><DefaultAppsPanel /><HotkeysPanel /><AppDataPanel /><PushNotificationPanel /><DiagnosticsPanel /><ChromebookModeSection /><DeveloperPanel /><VisitStatsPanel /></>),
     },
     {
       id: "privacy", label: "プライバシーとセキュリティ", glyph: "shield-check", color: "#9334e6",
@@ -3907,6 +3918,11 @@ function chromePages(): SettingsPageDef[] {
       body: <AccessibilityPanel />,
     },
   ];
+  // 開発者 (2026-12-31): dedicated page in every theme / flavor.
+  pages.push({
+    id: "developer", label: "開発者", glyph: "code", color: "#80868b",
+    body: (<><DeveloperPanel /><VisitStatsPanel /></>),
+  });
   return pages;
 }
 

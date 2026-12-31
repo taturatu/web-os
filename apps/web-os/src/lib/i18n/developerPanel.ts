@@ -4,6 +4,8 @@
 import { registerDict, type Dict } from "../i18n";
 
 const dict: Dict = {
+  // Settings page label (every theme, 2026-12-31)
+  "開発者": { en: "Developer" },
   // Unlock card
   "ロック中": { en: "Locked" },
   "パスフレーズを入力して解錠すると、診断情報・詳細なエラー・フィードバック一覧など開発者向けの情報が表示されます。": {

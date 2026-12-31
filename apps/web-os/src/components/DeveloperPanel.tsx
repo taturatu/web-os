@@ -12,6 +12,7 @@ import {
 import { appById, appTitle } from "../apps/registry";
 import { useWindowManager } from "../wm/WindowManager";
 import { t } from "../lib/i18n";
+import { classifyRelayError, relayErrorHeadline, type RelayErrorInfo } from "../lib/relayError";
 import "../lib/i18n/developerPanel";
 
 /**
@@ -563,11 +564,13 @@ function FeedbackTab({
   state,
   refreshing,
   loadError,
+  errTitle,
   onReload,
 }: {
   state: InboxState;
   refreshing: boolean;
   loadError: boolean;
+  errTitle?: string;
   onReload: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -616,7 +619,7 @@ function FeedbackTab({
   }
   if (state.kind === "error") {
     return (
-      <StateCard icon="circle-alert" title={t("読み込みに失敗しました")}>
+      <StateCard icon="circle-alert" title={(errTitle ?? t("読み込みに失敗しました"))}>
         <button type="button" className={BTN_GHOST} onClick={onReload}>
           <LucideGlyph name="refresh-cw" size={14} />
           {t("読み込む")}
@@ -655,7 +658,7 @@ function FeedbackTab({
         {loadError && (
           <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-300">
             <LucideGlyph name="circle-alert" size={11} />
-            {t("読み込みに失敗しました")}
+            {(errTitle ?? t("読み込みに失敗しました"))}
           </span>
         )}
       </div>
@@ -740,11 +743,13 @@ function RatingsTab({
   state,
   refreshing,
   loadError,
+  errTitle,
   onReload,
 }: {
   state: InboxState;
   refreshing: boolean;
   loadError: boolean;
+  errTitle?: string;
   onReload: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -811,7 +816,7 @@ function RatingsTab({
   }
   if (state.kind === "error") {
     return (
-      <StateCard icon="circle-alert" title={t("読み込みに失敗しました")}>
+      <StateCard icon="circle-alert" title={(errTitle ?? t("読み込みに失敗しました"))}>
         <button type="button" className={BTN_GHOST} onClick={onReload}>
           <LucideGlyph name="refresh-cw" size={14} />
           {t("読み込む")}
@@ -918,7 +923,7 @@ function RatingsTab({
       {loadError && (
         <p className="mb-2 inline-flex items-center gap-1 text-[11.5px] text-red-600 dark:text-red-300">
           <LucideGlyph name="circle-alert" size={11} />
-          {t("読み込みに失敗しました")}
+          {(errTitle ?? t("読み込みに失敗しました"))}
         </p>
       )}
 
@@ -1009,11 +1014,13 @@ function DevDashboard() {
   const [state, setState] = useState<InboxState>({ kind: "idle" });
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [errInfo, setErrInfo] = useState<RelayErrorInfo | null>(null);
 
   // Same read path as the previous viewer: ensureRx() → isRxOwner()
   // → fetchFeedbackInbox(). Read-only; nothing is sent back.
   const load = useCallback(async () => {
     setLoadError(false);
+    setErrInfo(null);
     setRefreshing(true);
     setState((prev): InboxState => (prev.kind === "loaded" ? prev : { kind: "loading" }));
     await ensureRx();
@@ -1025,7 +1032,9 @@ function DevDashboard() {
     try {
       const inbox = await fetchFeedbackInbox();
       setState({ kind: "loaded", inbox });
-    } catch {
+    } catch (err) {
+      // 2026-12-31: keep WHY the inbox read failed (status/timeout/owner).
+      setErrInfo(classifyRelayError(err));
       setLoadError(true);
       setState((prev): InboxState => (prev.kind === "loaded" ? prev : { kind: "error" }));
     } finally {
@@ -1123,6 +1132,7 @@ function DevDashboard() {
             state={state}
             refreshing={refreshing}
             loadError={loadError}
+            errTitle={relayErrorHeadline(errInfo ?? { code: "unknown" }, "feedback")}
             onReload={() => void load()}
           />
         )}
@@ -1131,6 +1141,7 @@ function DevDashboard() {
             state={state}
             refreshing={refreshing}
             loadError={loadError}
+            errTitle={relayErrorHeadline(errInfo ?? { code: "unknown" }, "feedback")}
             onReload={() => void load()}
           />
         )}
