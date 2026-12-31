@@ -4,6 +4,7 @@ import FriendShareCard from "./FriendShareCard";
 import { appById, appTitle } from "../apps/registry";
 import { useWindowManager } from "../wm/WindowManager";
 import { useIsMobile, useIsNarrowPhone } from "../lib/useIsMobile";
+import { usePhoneShellActive, usePhoneShellInApp } from "../lib/phoneShellState";
 import { requestSupportSection } from "../lib/supportIntent";
 import { supporterBalance, useSupporterState } from "../lib/supporterRewards";
 import { isGuestSession } from "../lib/users";
@@ -28,6 +29,15 @@ import "../lib/i18n/quickDock";
  * Wording rule (owner decision 2026-12-30): the ad gate alone gives
  * points / draws / wallpapers — never Pro. The chips say 「広告で特典」
  * and never promise Pro.
+ *
+ * 2026-12-31 owner requests:
+ *   - 「感想・要望」 pill next to 「友だちに送る」 opens the existing
+ *     Feedback app (no new backend);
+ *   - M-2/M-4 handson fixes: the dock hides while an app window is
+ *     open on the desktop, and while the smartphone shell shows a
+ *     full-screen app (it used to float over the app's bottom buttons
+ *     at 390px and over window bodies/sidebars at 1366px). The phone
+ *     home screen keeps it elevated above the dock row.
  */
 export default function QuickDock() {
   const wm = useWindowManager();
@@ -35,9 +45,24 @@ export default function QuickDock() {
   // the dock row sits at the bottom (above the 56px hint bar), so the
   // pills are lifted above it instead of covering the dock (2026-12-30 QA).
   const isMobile = useIsMobile() || useIsNarrowPhone();
+  const phoneShellActive = usePhoneShellActive();
+  const phoneInApp = usePhoneShellInApp();
+  // M-4: any non-minimized window on the active desk covers the dock
+  // corner — the desktop keeps its widgets out of the window's way.
+  const hasOpenWindow = wm.windows.some(
+    (w) =>
+      !w.minimized &&
+      !w.minimizing &&
+      (w.deskId ?? wm.desks[0]?.id) === wm.activeDeskId,
+  );
+  const hidden = phoneInApp || (!phoneShellActive && hasOpenWindow);
   const supporter = useSupporterState();
   const [shareOpen, setShareOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (hidden) setShareOpen(false);
+  }, [hidden]);
 
   useEffect(() => {
     if (!shareOpen) return;
@@ -55,7 +80,7 @@ export default function QuickDock() {
     };
   }, [shareOpen]);
 
-  if (isGuestSession()) return null;
+  if (isGuestSession() || hidden) return null;
 
   const balance = supporterBalance(supporter);
   const progress = supporter.passes % 3;
@@ -72,6 +97,17 @@ export default function QuickDock() {
     // Land on the 広告でおトクに解放 section (the chip is 「広告で特典」).
     requestSupportSection("adgate");
     wm.openWindow(app.id, appTitle(app), app.icon);
+  };
+
+  // 「感想・要望」 (2026-12-31 owner request): opens the existing
+  // Feedback app window — the same destination DiscoverBar uses.
+  const openFeedback = () => {
+    setShareOpen(false);
+    const app = appById("feedback");
+    if (!app) return;
+    const existing = wm.windows.find((w) => w.appId === "feedback");
+    if (existing) wm.taskbarActivate(existing.id);
+    else wm.openWindow(app.id, appTitle(app), app.icon);
   };
 
   return (
@@ -105,13 +141,13 @@ export default function QuickDock() {
           <FriendShareCard onDone={() => setShareOpen(false)} />
         </div>
       )}
-      <div className="pointer-events-auto flex items-center gap-1.5">
+      <div className={`pointer-events-auto flex items-center ${isMobile ? "gap-1" : "gap-1.5"}`}>
         <button
           type="button"
           onClick={openSupport}
           title={rewardTitle}
           aria-label={`${t("広告で特典")} — ${rewardTitle}`}
-          className="flex h-9 items-center gap-1.5 rounded-full bg-white/90 px-3 text-[12px] font-semibold text-slate-800 shadow-md ring-1 ring-black/10 backdrop-blur-xl transition hover:bg-white active:scale-[0.97] dark:bg-slate-900/85 dark:text-slate-100 dark:ring-white/15 dark:hover:bg-slate-900"
+          className={`flex h-9 items-center gap-1.5 rounded-full bg-white/90 text-slate-800 shadow-md ring-1 ring-black/10 backdrop-blur-xl transition hover:bg-white active:scale-[0.97] dark:bg-slate-900/85 dark:text-slate-100 dark:ring-white/15 dark:hover:bg-slate-900 ${isMobile ? "px-2.5 text-[11.5px] font-semibold" : "px-3 text-[12px] font-semibold"}`}
         >
           <span aria-hidden="true" className="text-[14px] leading-none">🎁</span>
           <span className="whitespace-nowrap">{t("広告で特典")}</span>
@@ -126,10 +162,20 @@ export default function QuickDock() {
         </button>
         <button
           type="button"
+          onClick={openFeedback}
+          title={t("感想・要望を送る（フィードバック）")}
+          aria-label={t("感想・要望を送る（フィードバック）")}
+          className={`flex h-9 items-center gap-1.5 rounded-full bg-white/90 shadow-md ring-1 ring-black/10 backdrop-blur-xl transition hover:bg-white active:scale-[0.97] dark:bg-slate-900/85 dark:text-slate-100 dark:ring-white/15 dark:hover:bg-slate-900 ${isMobile ? "px-2.5 text-[11.5px] font-semibold text-slate-800" : "px-3 text-[12px] font-semibold text-slate-800"}`}
+        >
+          <LucideGlyph name="messages-square" size={14} />
+          <span className="whitespace-nowrap">{t("感想・要望")}</span>
+        </button>
+        <button
+          type="button"
           onClick={() => setShareOpen((v) => !v)}
           aria-expanded={shareOpen}
           aria-haspopup="dialog"
-          className="flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-sky-500 to-indigo-600 px-3.5 text-[12.5px] font-bold text-white shadow-md shadow-sky-500/30 transition hover:brightness-110 active:scale-[0.97]"
+          className={`flex h-9 items-center gap-1.5 rounded-full bg-gradient-to-r from-sky-500 to-indigo-600 font-bold text-white shadow-md shadow-sky-500/30 transition hover:brightness-110 active:scale-[0.97] ${isMobile ? "px-3 text-[12px]" : "px-3.5 text-[12.5px]"}`}
         >
           <LucideGlyph name="share-2" size={14} color="#fff" />
           <span className="whitespace-nowrap">{t("友だちに送る")}</span>

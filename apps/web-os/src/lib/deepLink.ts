@@ -41,6 +41,12 @@ export interface DeepLink {
   app?: string;
   demo: boolean;
   quick?: boolean;
+  /** ?notify=1 (2026-12-30): open straight on the notification
+   *  permission card. Used by the Apps Script iframe fallback:
+   *  the embedded frame cannot ask for permission, so it opens
+   *  this top-level page and the user taps 「通知を ON にする」
+   *  here. */
+  notify?: boolean;
 }
 
 const PENDING_KEY = "webos.sys.deepLink.v1";
@@ -53,6 +59,7 @@ function readPending(): DeepLink | null {
     const parsed = JSON.parse(raw) as Partial<DeepLink>;
     const out: DeepLink = { demo: parsed.demo === true };
     if (parsed.quick === true) out.quick = true;
+    if (parsed.notify === true) out.notify = true;
     if (typeof parsed.theme === "string" && parsed.theme.length <= 32) {
       out.theme = parsed.theme;
     }
@@ -67,7 +74,7 @@ function readPending(): DeepLink | null {
 
 function writePending(link: DeepLink | null): void {
   try {
-    if (link === null || (!link.theme && !link.app && !link.demo && !link.quick)) {
+    if (link === null || (!link.theme && !link.app && !link.demo && !link.quick && !link.notify)) {
       sessionStorage.removeItem(PENDING_KEY);
     } else {
       sessionStorage.setItem(PENDING_KEY, JSON.stringify(link));
@@ -99,12 +106,14 @@ export function captureDeepLink(): DeepLink | null {
   const app = params.get("app");
   const demo = params.get("demo") === "1";
   const quick = params.get("quick") === "1";
-  if (!theme && !app && !demo && !quick) return readPending();
+  const notify = params.get("notify") === "1";
+  if (!theme && !app && !demo && !quick && !notify) return readPending();
 
   const link: DeepLink = { demo };
   if (theme && theme.length <= 32) link.theme = theme;
   if (app && APP_ID_RE.test(app)) link.app = app;
   if (quick) link.quick = true;
+  if (notify) link.notify = true;
   // Merge over a still-pending link (e.g. the guest-mode reload
   // re-enters the boot path): fresh parameters win per-field.
   const prev = readPending();
@@ -113,6 +122,7 @@ export function captureDeepLink(): DeepLink | null {
     theme: link.theme ?? prev?.theme,
     app: link.app ?? prev?.app,
     quick: quick || prev?.quick === true,
+    notify: notify || prev?.notify === true,
   };
   writePending(merged);
 
@@ -124,6 +134,7 @@ export function captureDeepLink(): DeepLink | null {
     url.searchParams.delete("app");
     url.searchParams.delete("demo");
     url.searchParams.delete("quick");
+    url.searchParams.delete("notify");
     window.history.replaceState(null, "", url.toString());
   } catch {
     /* ignore */
@@ -175,5 +186,18 @@ export function takeDeepLinkQuick(): boolean {
   const link = readPending();
   if (!link?.quick) return false;
   writePending({ ...link, quick: undefined });
+  return true;
+}
+
+/**
+ * Take the notification-card flag (?notify=1, 2026-12-30). The push
+ * card in ShellOverlays calls this on mount and, when set, shows
+ * itself right away on this top-level page (where the browser's
+ * permission prompt is allowed). Consumed once, like the others.
+ */
+export function takeDeepLinkNotify(): boolean {
+  const link = readPending();
+  if (!link?.notify) return false;
+  writePending({ ...link, notify: undefined });
   return true;
 }

@@ -204,7 +204,10 @@ const DEFAULT_SIZES: Record<string, { width: number; height: number }> = {
   notepad: { width: 920, height: 560 },
   codeeditor: { width: 860, height: 560 },
   files: { width: 900, height: 560 },
-  settings: { width: 560, height: 560 },
+  // M-3 (2026-12-31 handson): 560px left only 304px of content — the
+  // developer tiles were cut off. 720x600 fits inside 1280/1366 screens
+  // (openWindow still clamps to innerWidth-24 on narrow screens).
+  settings: { width: 720, height: 600 },
   rxpanel: { width: 560, height: 660 },
   calculator: { width: 660, height: 520 },
   clock: { width: 520, height: 440 },

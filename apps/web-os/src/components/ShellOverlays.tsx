@@ -27,10 +27,15 @@ import { useCcPrefs } from "../lib/ccPrefs";
 import { useIsMobile, useIsNarrowPhone } from "../lib/useIsMobile";
 import CbCalendarPanel from "./CbCalendarPanel";
 import { t } from "../lib/i18n";
+import { takeDeepLinkNotify } from "../lib/deepLink";
 import {
+  autoRequestPushPermissionOnBoot,
   enablePush,
+  openPushNotifyPopup,
   preparePushPrompt,
   PUSH_CHANGED_EVENT,
+  pushInEmbeddedFrame,
+  pushNotifyTabUrl,
   pushSupported,
   syncPushRegistration,
 } from "../lib/push";
@@ -318,6 +323,60 @@ function PushPromptCard() {
   const [perm, setPerm] = useState<NotificationPermission | null>(() =>
     pushSupported() ? Notification.permission : null,
   );
+  // Embedded frame (Google Apps Script ?shell=1 / /exec wrapper,
+  // 2026-12-30): the browser refuses Notification.requestPermission()
+  // in a cross-origin iframe (it answers "denied" with no prompt), so
+  // this card becomes the top-level fallback instead: a button that
+  // opens the OS on its own origin with ?notify=1.
+  const embedded = pushInEmbeddedFrame();
+  // ?notify=1 (the top-level page opened by that fallback): show the
+  // card right away instead of waiting for the after-unlock timing.
+  // Lazy initializer: the auto-request effect below must know the
+  // flag before its first run.
+  const [notifyDeepLink] = useState<boolean>(() => {
+    try {
+      return takeDeepLinkNotify();
+    } catch {
+      /* storage blocked: the normal timing still applies */
+      return false;
+    }
+  });
+  // Popup mode (2026-12-31 owner request): the page was opened as a
+  // small window by window.open(..., 'webos-notify', ...) so
+  // window.opener exists. After the permission flow settles — or at
+  // once when the permission was already granted — it shows a short
+  // completion note and closes itself. A plain tab (no opener) is
+  // never closed.
+  const hasOpener = (() => {
+    try {
+      return !!window.opener;
+    } catch {
+      return false;
+    }
+  })();
+  const notifyPopup = notifyDeepLink && hasOpener;
+  const [popupBlocked, setPopupBlocked] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+  const autoCloseStartedRef = useRef(false);
+  const beginAutoClose = useCallback(() => {
+    if (autoCloseStartedRef.current) return;
+    autoCloseStartedRef.current = true;
+    setClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      try {
+        window.close();
+      } catch {
+        /* not script-opened: the completion card stays with its 閉じる button */
+      }
+    }, 800);
+  }, []);
+  useEffect(
+    () => () => {
+      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    },
+    [],
+  );
   const cardRef = useRef<HTMLDivElement>(null);
   const primaryRef = useRef<HTMLButtonElement>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
@@ -378,6 +437,16 @@ function PushPromptCard() {
       if (Notification.permission === "granted") {
         void syncPushRegistration();
       }
+      // First run of this load: launch-time browser permission prompt
+      // (2026-12-31 owner request) — top-level pages only and
+      // permission "default" only (lib/push's
+      // autoRequestPushPermissionOnBoot retries once on the first
+      // user gesture when the browser dropped the prompt without a
+      // gesture). The ?notify=1 popup skips it — that page has its own
+      // card and auto-close flow.
+      if (!embedded && !notifyDeepLink) {
+        autoRequestPushPermissionOnBoot();
+      }
       showTimer = setTimeout(
         () => setReady(true),
         oobePendingAtBoot ? 2 * 60 * 1000 : 800,
@@ -387,11 +456,34 @@ function PushPromptCard() {
       clearInterval(timer);
       if (showTimer) clearTimeout(showTimer);
     };
-  }, []);
+  }, [embedded, notifyDeepLink]);
 
-  const want =
-    ready && !closed && perm !== null && perm !== "granted" &&
-    !(perm === "denied" && blockedSeen);
+  // ?notify=1 popup whose permission already stands granted when it
+  // opened: finish the subscription/relay registration first, then
+  // show the completion note and close (2026-12-31 owner request).
+  useEffect(() => {
+    if (!notifyPopup || perm !== "granted" || closed) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await syncPushRegistration();
+      } catch {
+        /* recorded in lib/push; closing still leaves the panel's reason visible */
+      }
+      if (!cancelled) beginAutoClose();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [notifyPopup, perm, closed, beginAutoClose]);
+
+  // Embedded frame: always the top-level guidance (the iframe's own
+  // Notification.permission is "denied" without a prompt, which must
+  // not be shown as a browser-level block). Top level: ask while the
+  // permission is not granted; ?notify=1 skips the after-unlock wait.
+  const want = !closed && perm !== null && (embedded
+    ? ready && perm !== "granted"
+    : perm !== "granted" && (ready || notifyDeepLink) && !(perm === "denied" && blockedSeen));
   // Same queue treatment as the donation card: boot-grace
   // exempt (its own timing outranks the grace) but still
   // silenced by the settings hide-popups switch. POPUP_PRIORITY
@@ -407,10 +499,10 @@ function PushPromptCard() {
   // reload does not replay it (M-3); the state stays as it is for
   // this session's modal, which the user can still close normally.
   useEffect(() => {
-    if (showing && perm === "denied") {
+    if (showing && perm === "denied" && !embedded) {
       markPushBlockedSeen();
     }
-  }, [showing, perm]);
+  }, [showing, perm, embedded]);
 
   // Dialog focus basics (skill checklist §1; ShareSheet's
   // established pattern): when the modal takes the slot, focus
@@ -449,10 +541,44 @@ function PushPromptCard() {
     }
   };
 
+  if (notifyPopup && closing) {
+    // Completion note of the ?notify=1 popup: shown for ~800ms while
+    // window.close() runs; keeps a manual 閉じる button for browsers
+    // that refuse to close the window.
+    return (
+      <div
+        className="pointer-events-auto fixed inset-0 z-[15000] flex items-center justify-center bg-black/55 p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("通知のお願い")}
+      >
+        <div className="w-[min(94vw,340px)] rounded-2xl bg-slate-900 p-5 text-center text-slate-100 shadow-2xl ring-1 ring-sky-400/40">
+          <p className="text-lg font-bold leading-snug">
+            {t("許可しました！この窓を閉じます")}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                window.close();
+              } catch {
+                /* ignore */
+              }
+            }}
+            className="mt-3 min-h-11 rounded-full bg-sky-700 px-5 py-2.5 text-base font-bold text-white shadow transition hover:bg-sky-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
+            {t("閉じる")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!showing) return null;
 
   const close = () => setClosed(true);
   const denied = perm === "denied";
+  const embeddedGuide = embedded;
   const accept = async () => {
     if (busy) return;
     setBusy(true);
@@ -466,6 +592,12 @@ function PushPromptCard() {
       // prompt itself was dismissed) keeps the ask on screen so
       // the user can retry or close it with ✕.
       if (pushSupported()) setPerm(Notification.permission);
+    }
+    // ?notify=1 popup: enablePush() already waited for the push
+    // subscription + relay registration; granted → completion note
+    // and auto-close.
+    if (notifyPopup && pushSupported() && Notification.permission === "granted") {
+      beginAutoClose();
     }
   };
   // Modal presentation, same as DonationPromptCard (2026-12-14):
@@ -502,16 +634,43 @@ function PushPromptCard() {
           </span>
           <div className="min-w-0 flex-1">
             <p className="text-lg font-bold leading-snug">
-              {denied
-                ? t("通知がブロックされています")
-                : t("Web OS からのお知らせを受け取りますか？")}
+              {embeddedGuide
+                ? t("この画面では通知を許可できません")
+                : denied
+                  ? t("通知がブロックされています")
+                  : t("Web OS からのお知らせを受け取りますか？")}
             </p>
             <p className="mt-1 text-base leading-relaxed text-slate-300">
-              {denied
-                ? t("ブラウザの設定で、このサイトの通知が拒否されています。アドレスバーの左にあるサイト設定を開き、「通知」を許可に変えてください。")
-                : t("新しい機能や大切なお知らせを、ブラウザの通知でお届けします。あとから設定アプリでいつでも切り替えられます。")}
+              {embeddedGuide
+                ? t("埋め込み画面（Google Apps Script）ではブラウザが通知の許可ダイアログを出せません。別タブで開いて「通知を ON にする」を押すと許可できます。")
+                : denied
+                  ? t("ブラウザの設定で、このサイトの通知が拒否されています。アドレスバーの左にあるサイト設定を開き、「通知」を許可に変えてください。")
+                  : t("新しい機能や大切なお知らせを、ブラウザの通知でお届けします。あとから設定アプリでいつでも切り替えられます。")}
             </p>
-            {denied ? (
+            {embeddedGuide ? (
+              <>
+                <button
+                  ref={primaryRef}
+                  onClick={() => {
+                    const win = openPushNotifyPopup();
+                    if (!win) setPopupBlocked(true);
+                  }}
+                  className="mt-3 min-h-11 rounded-full bg-sky-700 px-5 py-2.5 text-base font-bold text-white shadow transition hover:bg-sky-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  {t("別タブで開いて通知を許可する")}
+                </button>
+                {popupBlocked && (
+                  <a
+                    href={pushNotifyTabUrl()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 block text-sm font-semibold text-sky-300 underline"
+                  >
+                    {t("ポップアップがブロックされました。タップして別タブで開く")}
+                  </a>
+                )}
+              </>
+            ) : denied ? (
               <button
                 ref={primaryRef}
                 onClick={close}
@@ -1426,16 +1585,17 @@ function ProBanner() {
       return false;
     }
   });
-  // Maximized-window cover (2026-12-18, UX report): the pill is
-  // a fixed fixture at z-9000, so a maximized app window still
-  // rendered UNDER it and the pill floated over the app's own
-  // bottom-left corner. While any window on the active desk is
-  // maximized, the pill steps aside entirely; it returns as
-  // soon as the window is restored or closed.
-  const coveredByMaximized = wm.windows.some(
+  // Window cover (2026-12-18 UX report; widened 2026-12-31 M-4
+  // handson): the pill is a fixed fixture at z-9000, so an open app
+  // window rendered UNDER it and the pill floated over the window's
+  // bottom-left corner (settings sidebar / body). While any window on
+  // the active desk is open (minimized ones do not count), the pill
+  // steps aside entirely; it returns once every window is closed or
+  // minimized.
+  const coveredByWindow = wm.windows.some(
     (w) =>
-      w.maximized &&
       !w.minimized &&
+      !w.minimizing &&
       (w.deskId ?? wm.desks[0]?.id) === wm.activeDeskId,
   );
   // Phone shell (2026-12-30 QA): its home dock sits right where the
@@ -1443,7 +1603,7 @@ function ProBanner() {
   // the QuickDock pills. The phone shell keeps its own chrome, so the
   // desktop fixture steps aside there.
   const phoneShell = useIsMobile() || useIsNarrowPhone();
-  if (!ready || pro || dismissed || coveredByMaximized || phoneShell) return null;
+  if (!ready || pro || dismissed || coveredByWindow || phoneShell) return null;
   return (
     <div
       className="pointer-events-none fixed z-[9000]"

@@ -89,7 +89,10 @@ import {
   enablePush,
   getLastPushError,
   getPushState,
+  openPushNotifyPopup,
   PUSH_CHANGED_EVENT,
+  pushInEmbeddedFrame,
+  pushNotifyTabUrl,
   pushSupported,
   syncPushRegistration,
   type PushState,
@@ -2023,6 +2026,7 @@ function PushNotificationPanel() {
   const settings = useOsSettings();
   const [state, setState] = useState<PushState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [popupBlocked, setPopupBlocked] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -2049,6 +2053,11 @@ function PushNotificationPanel() {
   }, []);
 
   const supported = pushSupported();
+  // Embedded frame (Google Apps Script ?shell=1 / /exec, 2026-12-30):
+  // the iframe cannot show the browser's permission prompt, so the
+  // panel points to the top-level page instead (?notify=1, opened as a
+  // small popup window on PC; same-tab link fallback when blocked).
+  const embedded = pushInEmbeddedFrame();
   const lastPushError = getLastPushError();
   const on = state === "subscribed";
   const toggle = async (next: boolean) => {
@@ -2075,16 +2084,41 @@ function PushNotificationPanel() {
         />
       </label>
       <p className="mt-2 text-xs leading-relaxed text-slate-500">
-        {!supported
-          ? t("このブラウザは通知に対応していないため、通知は届きません。")
-          : state === "denied"
-            ? t("ブラウザの設定で通知がブロックされています。許可するにはブラウザのサイト設定から変更してください。")
-            : state === "subscribed"
-              ? t("オン：新しい機能や大切なお知らせをブラウザの通知でお届けします。")
-              : state === "granted"
-                ? t("ブラウザの許可はされていますが、購読の登録が完了していません。この画面を開いている間に自動で復旧を試みます。")
-                : t("オフ：通知は届きません。オンにするとブラウザの許可ダイアログが表示されます。")}
+        {embedded
+          ? t("この画面（Google Apps Script の埋め込み）では通知を許可できません。別タブで開いて「通知を ON にする」を押すと許可できます。")
+          : !supported
+            ? t("このブラウザは通知に対応していないため、通知は届きません。")
+            : state === "denied"
+              ? t("ブラウザの設定で通知がブロックされています。許可するにはブラウザのサイト設定から変更してください。")
+              : state === "subscribed"
+                ? t("オン：新しい機能や大切なお知らせをブラウザの通知でお届けします。")
+                : state === "granted"
+                  ? t("ブラウザの許可はされていますが、購読の登録が完了していません。この画面を開いている間に自動で復旧を試みます。")
+                  : t("オフ：通知は届きません。オンにするとブラウザの許可ダイアログが表示されます。")}
       </p>
+      {embedded && (
+        <>
+          <button
+            onClick={() => {
+              const win = openPushNotifyPopup();
+              if (!win) setPopupBlocked(true);
+            }}
+            className="mt-2 rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white"
+          >
+            {t("別タブで開いて通知を許可する")}
+          </button>
+          {popupBlocked && (
+            <a
+              href={pushNotifyTabUrl()}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-2 block text-sm font-semibold text-sky-600 underline dark:text-sky-300"
+            >
+              {t("ポップアップがブロックされました。タップして別タブで開く")}
+            </a>
+          )}
+        </>
+      )}
       {supported && state !== null && state !== "denied" && lastPushError && (
         <p className="mt-1 text-xs leading-relaxed text-red-600 dark:text-red-300">
           {t("サーバーへの登録に失敗しました（{reason}）。通信環境のよいところで開き直すと自動で再試行します。", {

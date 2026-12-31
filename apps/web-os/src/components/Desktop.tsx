@@ -53,6 +53,7 @@ import StartMenu from "./StartMenu";
 import PinMenuHost from "./PinMenu";
 import CustomIconPickerHost from "./CustomIconPicker";
 import QuickDock from "./QuickDock";
+import QuickFeedbackCard from "./QuickFeedbackCard";
 import DiscoverBar from "./DiscoverBar";
 import { setActivityTheme } from "../lib/activityAnalytics";
 import { requestIconPicker } from "../lib/customIcons";
@@ -3660,6 +3661,11 @@ export default function Desktop() {
           chip (points / every-3rd-pass progress) — small anchored pills,
           no modal, no auto-popup. */}
       <QuickDock />
+      {/* Quick rating card (2026-12-31 owner request: 「みんなから評価とか
+         フィードバックを貰いたい」): a quiet corner card (★1〜5 + tags +
+         ひとこと) shown every few days on the free desktop, hidden while
+         a window / phone app is in front. */}
+      <QuickFeedbackCard />
     </>
   );
 }

@@ -19,6 +19,7 @@ import LiveWallpaper from "./LiveWallpaper";
 import { isLiveWallpaperId } from "../lib/liveWallpaper";
 import { useClock } from "../lib/useClock";
 import { useHomeDrag } from "../lib/homeDrag";
+import { setPhoneShellActive, setPhoneShellInApp } from "../lib/phoneShellState";
 
 
 
@@ -307,6 +308,22 @@ export default function PhoneShell({ renderApp, onExitToDesktop, variant = "gene
     .filter((w) => !w.minimized)
     .sort((a, b) => b.z - a.z)[0];
   const inApp = !showHome && !!topWin;
+  // M-2 (2026-12-31 handson): publish that the phone shell is mounted
+  // and whether a full-screen app is in front, so the desktop
+  // wrapper's fixed corner widgets (QuickDock, the quick-rating card)
+  // hide while an app is open — they used to cover the app's bottom
+  // buttons at 390px.
+  useEffect(() => {
+    setPhoneShellActive(true);
+    return () => {
+      setPhoneShellActive(false);
+      setPhoneShellInApp(false);
+    };
+  }, []);
+  useEffect(() => {
+    setPhoneShellInApp(inApp);
+    return () => setPhoneShellInApp(false);
+  }, [inApp]);
 
   const hh = String(now.getHours()).padStart(2, "0");
   const mm = String(now.getMinutes()).padStart(2, "0");

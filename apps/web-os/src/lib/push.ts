@@ -55,6 +55,213 @@ export function pushSupported(): boolean {
   );
 }
 
+/* ------------------------------------------------------------------ *
+ * Embedded-frame contexts (2026-12-30, owner report: "Google Apps
+ * Script版は通知が許可できないから直して" — both ?shell=1 and the
+ * normal /exec wrapper).
+ *
+ * Inside Google Apps Script the OS runs in an iframe:
+ *   - ?shell=1: shell.html runs in the GAS sandbox (googleusercontent
+ *     origin, window.__WOS_GAS__ set by the shell loader);
+ *   - /exec: the GAS wrapper nests the normal edition's own origin
+ *     (qbr7z…pages.dev) in a GAS iframe.
+ * Chrome refuses Notification.requestPermission() in cross-origin
+ * iframes (it answers "denied" without ever showing a prompt), and
+ * a sandboxed frame has no push registration of its own, so asking
+ * there can never succeed. Instead the notification UI opens the
+ * same OS top-level on its own HTTPS origin with ?notify=1 (deep
+ * link handled by lib/deepLink → the push card in ShellOverlays),
+ * where the ordinary permission prompt + PushManager subscription
+ * work. Nothing here pretends the permission was granted.
+ * ------------------------------------------------------------------ */
+export function pushInEmbeddedFrame(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    /* cross-origin parent: reading window.top throws */
+    return true;
+  }
+}
+
+/** Top-level origin where notifications can be permitted: the
+ *  shell's extBase when running inside the Apps Script shell.html,
+ *  otherwise this page's own origin; the main edition as last
+ *  resort (never a script.google / googleusercontent origin). */
+export function pushTopLevelOrigin(): string {
+  try {
+    const gas = (window as unknown as { __WOS_GAS__?: { extBase?: string } }).__WOS_GAS__;
+    if (gas && typeof gas.extBase === "string" && /^https:\/\//.test(gas.extBase)) {
+      return gas.extBase.replace(/\/+$/, "");
+    }
+    const host = window.location.hostname;
+    if (
+      /^https:\/\//.test(window.location.origin) &&
+      !/(^|\.)(google|googleusercontent)\.com$/.test(host)
+    ) {
+      return window.location.origin;
+    }
+  } catch {
+    /* fall through */
+  }
+  return "https://web-os-8z3.pages.dev";
+}
+
+/** URL of the top-level page that runs the notification permission
+ *  flow (deep link ?notify=1). */
+export function pushNotifyTabUrl(): string {
+  return `${pushTopLevelOrigin()}/?notify=1`;
+}
+
+/** Window name of the notification-permission popup (2026-12-31
+ *  owner request): a fixed name lets repeated clicks reuse the same
+ *  small window instead of stacking new ones. */
+export const PUSH_NOTIFY_WINDOW_NAME = "webos-notify";
+
+/** Features of the notification-permission popup: a small floating
+ *  window on desktop (phones open a tab regardless). `noopener=no`
+ *  keeps window.opener on the ?notify=1 page so it knows it was
+ *  opened as a popup and may close itself once the permission is
+ *  settled (see ShellOverlays' PushPromptCard). */
+export const PUSH_NOTIFY_POPUP_FEATURES =
+  "popup,width=420,height=360,noopener=no";
+
+/**
+ * Open the top-level ?notify=1 page as a small popup window (2026-12-31
+ * owner request: PC keeps the original screen and shows a small window
+ * on top). Must be called from a click. Returns the opened window, or
+ * null when the popup blocker refused it — callers then offer the
+ * plain new-tab link fallback (pushNotifyTabUrl()).
+ */
+export function openPushNotifyPopup(): Window | null {
+  try {
+    return window.open(
+      pushNotifyTabUrl(),
+      PUSH_NOTIFY_WINDOW_NAME,
+      PUSH_NOTIFY_POPUP_FEATURES,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** Boolean wrapper kept for existing callers. */
+export function openPushNotifyTab(): boolean {
+  return !!openPushNotifyPopup();
+}
+
+/* ------------------------------------------------------------------ *
+ * Auto permission request on launch (2026-12-31 owner request:
+ * 「起動したらブラウザの通知許可ポップアップが出るように」).
+ *
+ * Top-level page only (an embedded iframe cannot prompt — Chrome
+ * answers "denied" without ever showing anything, see the
+ * embedded-frame notes above) and only while the permission is still
+ * "default": granted needs no ask, denied must not be asked again.
+ *
+ * Browsers may refuse Notification.requestPermission() without a user
+ * gesture (it settles "default" immediately without showing anything),
+ * so in that case the first real user gesture retries once
+ * (pointerdown / keydown / touchstart, capture phase so no handler can
+ * swallow it). When the launch prompt WAS actually shown (it took the
+ * user time to answer) a dismissal is respected: the gesture fallback
+ * is dropped and the normal in-OS card stays for later. After a grant
+ * the shared subscription + relay registration tail runs so the
+ * device is ready to receive pushes.
+ * ------------------------------------------------------------------ */
+export function shouldAutoRequestPushPermission(
+  embedded: boolean,
+  supported: boolean,
+  permission: NotificationPermission | string | null | undefined,
+): boolean {
+  return !embedded && supported && permission === "default";
+}
+
+/** Below this many ms a "default" answer means the browser dropped
+ *  the call silently (no prompt shown) instead of the user closing
+ *  the prompt without choosing. */
+const AUTO_REQUEST_BLOCKED_MS = 600;
+
+let autoPushRequestArmed = false;
+
+/** Reset the once-per-load guard (tests / hot reload). */
+export function __resetAutoPushRequestForTests(): void {
+  autoPushRequestArmed = false;
+}
+
+export function autoRequestPushPermissionOnBoot(): void {
+  if (autoPushRequestArmed) return;
+  let supported = false;
+  let embedded = true;
+  let permission: NotificationPermission = "denied";
+  try {
+    supported = pushSupported();
+    embedded = pushInEmbeddedFrame();
+    permission = Notification.permission;
+  } catch {
+    return;
+  }
+  if (!shouldAutoRequestPushPermission(embedded, supported, permission)) return;
+  autoPushRequestArmed = true;
+
+  let finished = false;
+  let asking = false;
+  const gestureEvents = ["pointerdown", "keydown", "touchstart"] as const;
+  const dropGestureFallback = () => {
+    for (const ev of gestureEvents) {
+      window.removeEventListener(ev, onFirstGesture, true);
+    }
+  };
+  const finish = () => {
+    finished = true;
+    dropGestureFallback();
+  };
+  const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+  const ask = async (fromGesture: boolean): Promise<void> => {
+    if (finished || asking) return;
+    if (Notification.permission !== "default") {
+      finish();
+      return;
+    }
+    asking = true;
+    const startedAt = now();
+    let result: NotificationPermission = "default";
+    try {
+      result = await Notification.requestPermission();
+    } catch {
+      /* some browsers reject without a gesture; the gesture fallback retries */
+    } finally {
+      asking = false;
+    }
+    if (finished) return;
+    if (result === "granted") {
+      finish();
+      notifyChanged();
+      try {
+        await ensureSubscriptionAndRegister();
+      } catch (err) {
+        recordPushError("subscribe", errDetail(err));
+      }
+      return;
+    }
+    if (result === "denied") {
+      finish();
+      notifyChanged();
+      return;
+    }
+    // Still "default": a quick answer means the browser dropped the
+    // call without showing a prompt (keep the gesture fallback); a
+    // slow one means the user closed the prompt (stop asking).
+    if (fromGesture || now() - startedAt >= AUTO_REQUEST_BLOCKED_MS) finish();
+  };
+  function onFirstGesture(): void {
+    void ask(true);
+  }
+  for (const ev of gestureEvents) {
+    window.addEventListener(ev, onFirstGesture, { capture: true, passive: true });
+  }
+  void ask(false);
+}
+
 function notifyChanged(): void {
   try {
     window.dispatchEvent(new CustomEvent(PUSH_CHANGED_EVENT));

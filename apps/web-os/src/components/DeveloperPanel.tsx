@@ -277,7 +277,12 @@ function UnlockCard() {
             )}
           </form>
 
-          <div className="mt-5 grid gap-2 sm:grid-cols-3">
+          {/* M-3 (2026-12-31 handson): a viewport-based sm:grid-cols-3
+              packed three tiles into the 304px content column of the
+              560px Settings window, cutting off the right tile. Fit as
+              many 150px tiles as really fit instead (responsive to the
+              window width, not the viewport). */}
+          <div className="mt-5 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(150px,1fr))]">
             {perks.map((p) => (
               <div
                 key={p.label}

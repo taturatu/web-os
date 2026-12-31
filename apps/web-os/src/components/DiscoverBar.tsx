@@ -73,6 +73,14 @@ export default function DiscoverBar({ inline = false }: DiscoverBarProps) {
   const desktopBottom = wide2xl ? themeBottom : Math.max(themeBottom, 128);
   // Ubuntu's dock owns the left edge; start the strip after it.
   const leftPad = theme === "ubuntu" ? 60 : 8;
+  // M-4 (2026-12-31 handson): any open window on the active desk hides
+  // the fixed strip (see the guard below the inline return).
+  const hasOpenWindow = wm.windows.some(
+    (w) =>
+      !w.minimized &&
+      !w.minimizing &&
+      (w.deskId ?? wm.desks[0]?.id) === wm.activeDeskId,
+  );
 
   const openApp = (appId: string) => {
     const app = appById(appId);
@@ -165,6 +173,12 @@ export default function DiscoverBar({ inline = false }: DiscoverBarProps) {
       </div>
     );
   }
+
+  // M-4 (2026-12-31 handson): while any non-minimized window is open on
+  // the active desk the strip steps aside so it no longer covers window
+  // bodies / sidebars (1366px). It returns once every window is closed
+  // or minimized. The inline phone-home strip above is unaffected.
+  if (hasOpenWindow) return null;
 
   if (phoneWidth) {
     // Phone-width windowed shell: compact layout, centred just above
