@@ -42,6 +42,80 @@
 /** The token issuer — the ONLY proxy-related address in the bundle. */
 export const ISSUER_BASE = "https://web-os-relay.example.workers.dev";
 
+/* Replica issuer fallback (2027-01-01, owner report: the analytics
+ * panel showed a network error while both relays answered fine from
+ * elsewhere — the owner's device/network could not reach the primary
+ * relay host at the network layer, and issuance + data fetches were
+ * pinned to that one host with no fallback).
+ *
+ * The replica relay is the same Worker code/bindings under a second
+ * name whose first host label carries a "-2" suffix. The alternate
+ * base is DERIVED from ISSUER_BASE at runtime (toggle the suffix on
+ * the first label) rather than written as a second literal, so the
+ * deploy-time address substitution that rewrites ISSUER_BASE carries
+ * the replica address with it and no real address is added here.
+ * Fallback triggers only on network-layer failure / timeout of a
+ * fetch (never on an HTTP answer, so gate/Pro refusals are not
+ * retried around), and the working issuer is remembered for the tab
+ * session so later calls start on the relay that answered. */
+function alternateIssuerBase(base: string): string {
+  const m = base.match(/^(https?:\/\/)([^./]+)(\..*)$/);
+  if (!m) return base;
+  const label = m[2].endsWith("-2") ? m[2].slice(0, -2) : `${m[2]}-2`;
+  return `${m[1]}${label}${m[3]}`;
+}
+const ISSUER_BASE_ALT = alternateIssuerBase(ISSUER_BASE);
+const ISSUER_CHOICE_KEY = "webos.gateIssuer.v1";
+function isIssuerBase(v: unknown): v is string {
+  return v === ISSUER_BASE || v === ISSUER_BASE_ALT;
+}
+function storedIssuerBase(): string {
+  try {
+    if (typeof sessionStorage === "undefined") return ISSUER_BASE;
+    const v = sessionStorage.getItem(ISSUER_CHOICE_KEY);
+    return isIssuerBase(v) ? v : ISSUER_BASE;
+  } catch {
+    return ISSUER_BASE;
+  }
+}
+let activeIssuerBase: string = storedIssuerBase();
+function rememberIssuerBase(base: string): void {
+  activeIssuerBase = base;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(ISSUER_CHOICE_KEY, base);
+    }
+  } catch {
+    /* storage unavailable — the in-memory choice still applies */
+  }
+}
+/** Tag a fetch rejection as network-layer (no HTTP answer arrived). */
+function markNetworkError(err: unknown): unknown {
+  try {
+    (err as { gateNetwork?: boolean }).gateNetwork = true;
+  } catch {
+    /* non-object rejection — classification falls back to message */
+  }
+  return err;
+}
+function isNetworkError(err: unknown): boolean {
+  return !!(err as { gateNetwork?: boolean } | null)?.gateNetwork;
+}
+/** Rewrite an issuer-based URL onto the currently active relay. */
+function rewriteIssuerUrl(url: string): string {
+  for (const base of [ISSUER_BASE, ISSUER_BASE_ALT]) {
+    if (url === base || url.startsWith(`${base}/`)) {
+      return activeIssuerBase + url.slice(base.length);
+    }
+  }
+  return url;
+}
+function isIssuerUrl(url: string): boolean {
+  return [ISSUER_BASE, ISSUER_BASE_ALT].some(
+    (base) => url === base || url.startsWith(`${base}/`),
+  );
+}
+
 /* The issuance path segment rotates on every deploy (the deploy
  * tooling exports VITE_GATE_SEGMENT; the relay accepts the current
  * and previous segments). Read defensively, in the same pattern as
@@ -63,15 +137,15 @@ const GATE_SEGMENT = (viteGateSegment ?? nodeGateSegment) || "__token";
 
 /** Issuance endpoint URLs for the current segment. The retired
  *  fixed segment keeps its historical path shape. */
-function gateChallengeUrl(): string {
+function gateChallengeUrl(base: string): string {
   return GATE_SEGMENT === "__token"
-    ? `${ISSUER_BASE}/__token/challenge`
-    : `${ISSUER_BASE}/x/${GATE_SEGMENT}/challenge`;
+    ? `${base}/__token/challenge`
+    : `${base}/x/${GATE_SEGMENT}/challenge`;
 }
-function gateIssueUrl(): string {
+function gateIssueUrl(base: string): string {
   return GATE_SEGMENT === "__token"
-    ? `${ISSUER_BASE}/__token`
-    : `${ISSUER_BASE}/x/${GATE_SEGMENT}`;
+    ? `${base}/__token`
+    : `${base}/x/${GATE_SEGMENT}`;
 }
 
 /* The entry gate's unlock token (lib/entryGate stores it under
@@ -139,9 +213,12 @@ function storedRxToken(): string | null {
   }
 }
 
-/** Absolute URL of a relay data endpoint (host = the issuer host). */
+/** Absolute URL of a relay data endpoint (host = the active issuer
+ *  host; gateFetch rewrites captured URLs if the active relay
+ *  switches after a network failure). */
 export function relayEndpoint(path: string): string {
-  return ISSUER_BASE + path;
+  const issuer = cached?.issuer;
+  return (isIssuerBase(issuer) ? issuer : activeIssuerBase) + path;
 }
 
 export interface GateEndpoint {
@@ -163,6 +240,8 @@ export interface GateEndpoints {
 
 interface GateState {
   token: string;
+  /** Issuer base that minted this session (primary or replica). */
+  issuer?: string;
   /** Epoch ms when the token stops being accepted. */
   exp: number;
   /** Null for origins that only need a token (the proxy host). */
@@ -207,7 +286,9 @@ function storedGateState(): GateState | null {
     const v = JSON.parse(raw) as GateState | null;
     if (!v || typeof v.token !== "string" || typeof v.exp !== "number") return null;
     if (v.exp - Date.now() <= REFRESH_SKEW_MS) return null;
-    return { token: v.token, exp: v.exp, endpoints: v.endpoints ?? null };
+    const issuer = isIssuerBase(v.issuer) ? v.issuer : undefined;
+    if (issuer) activeIssuerBase = issuer;
+    return { token: v.token, exp: v.exp, endpoints: v.endpoints ?? null, issuer };
   } catch {
     return null;
   }
@@ -521,7 +602,7 @@ function reportGateMetric(detail: { ok?: boolean; ms?: number; stage?: string; r
   }
 }
 
-async function fetchGateOnce(timeoutMs = 6000): Promise<GateState> {
+async function fetchGateOnce(base: string, timeoutMs = 6000): Promise<GateState> {
   const startedAt = Date.now();
   const unlock = storedUnlockToken();
   const rx = storedRxToken();
@@ -543,13 +624,13 @@ async function fetchGateOnce(timeoutMs = 6000): Promise<GateState> {
   };
   let chRes: Response;
   try {
-    chRes = await timedFetch(gateChallengeUrl(), {
+    chRes = await timedFetch(gateChallengeUrl(base), {
       method: "POST",
       headers: authHeaders,
     });
   } catch (err) {
     reportGateMetric({ ok: false, ms: Date.now() - startedAt, stage: "challenge" });
-    throw err;
+    throw markNetworkError(err);
   }
   if (!chRes.ok) {
     reportGateMetric({ ok: false, ms: Date.now() - startedAt, stage: "challenge" });
@@ -566,7 +647,7 @@ async function fetchGateOnce(timeoutMs = 6000): Promise<GateState> {
   const dh = deviceHashHex();
   let res: Response;
   try {
-    res = await timedFetch(gateIssueUrl(), {
+    res = await timedFetch(gateIssueUrl(base), {
       method: "POST",
       headers: { "content-type": "application/json", ...authHeaders },
       // dh = SHA-256 hex of the persistent device id (never the raw id).
@@ -574,7 +655,7 @@ async function fetchGateOnce(timeoutMs = 6000): Promise<GateState> {
     });
   } catch (err) {
     reportGateMetric({ ok: false, ms: Date.now() - startedAt, stage: "issue" });
-    throw err;
+    throw markNetworkError(err);
   }
   if (!res.ok) {
     reportGateMetric({ ok: false, ms: Date.now() - startedAt, stage: "issue" });
@@ -586,22 +667,41 @@ async function fetchGateOnce(timeoutMs = 6000): Promise<GateState> {
     endpoints: GateEndpoints | null;
   };
   reportGateMetric({ ok: true, ms: Date.now() - startedAt });
-  return { token: data.token, exp: data.exp, endpoints: data.endpoints };
+  rememberIssuerBase(base);
+  return { token: data.token, exp: data.exp, endpoints: data.endpoints, issuer: base };
 }
 
 async function fetchGate(): Promise<GateState> {
-  const before = storedUnlockToken();
-  try {
-    return await fetchGateOnce();
-  } catch (err) {
-    // Entry-gate race: an issuance attempted just before the user
-    // finished unlocking the entry gate fails (403), but by the
-    // time it comes back the unlock token is in storage. Retry
-    // once when the stored token appeared or changed meanwhile.
-    const after = storedUnlockToken();
-    if (after && after !== before) return fetchGateOnce();
-    throw err;
+  // Primary first (or whichever relay answered last this session);
+  // on a network-layer failure / timeout, re-issue against the
+  // replica relay. An HTTP answer (403/404/5xx) is NOT retried on
+  // the other relay — a refusal must stay a refusal.
+  const bases = [activeIssuerBase, alternateIssuerBase(activeIssuerBase)];
+  let lastErr: unknown = null;
+  for (const base of bases) {
+    const before = storedUnlockToken();
+    try {
+      return await fetchGateOnce(base);
+    } catch (err) {
+      lastErr = err;
+      // Entry-gate race: an issuance attempted just before the user
+      // finished unlocking the entry gate fails (403), but by the
+      // time it comes back the unlock token is in storage. Retry
+      // once when the stored token appeared or changed meanwhile.
+      const after = storedUnlockToken();
+      if (after && after !== before) {
+        try {
+          return await fetchGateOnce(base);
+        } catch (err2) {
+          lastErr = err2;
+          if (!isNetworkError(err2)) throw err2;
+          continue;
+        }
+      }
+      if (!isNetworkError(err)) throw err;
+    }
   }
+  throw lastErr;
 }
 
 /**
@@ -679,9 +779,37 @@ export async function gateFetch(url: string, init: RequestInit = {}): Promise<Re
     const headers = new Headers(init.headers ?? {});
     const token = getGateToken();
     if (token) headers.set("x-proxy-token", token);
-    return fetch(url, { ...init, headers });
+    // URLs captured at module load name the primary relay; send the
+    // request to whichever relay is currently active instead.
+    return fetch(rewriteIssuerUrl(url), { ...init, headers });
   };
-  let res = await attempt();
+  let res: Response;
+  try {
+    res = await attempt();
+  } catch (err) {
+    // Network-layer failure on the data fetch (issuance already
+    // falls back inside fetchGate, so a tagged issuance error here
+    // means BOTH relays were unreachable — do not loop). Switch the
+    // active relay, drop the session minted by the unreachable one,
+    // and retry once on the replica when the request is safe to
+    // repeat: idempotent methods and the read-only stats/inbox
+    // POSTs. Other writes are not silently duplicated; they fail
+    // this once and the next call starts on the working relay.
+    const callerAborted = !!init.signal?.aborted;
+    if (callerAborted || isNetworkError(err) || !isIssuerUrl(url)) throw err;
+    rememberIssuerBase(alternateIssuerBase(activeIssuerBase));
+    cached = null;
+    clearStoredGateState();
+    const method = (init.method ?? "GET").toUpperCase();
+    const path = url.slice(url.indexOf("/", url.indexOf("://") + 3));
+    const readOnlyPost = ["/visit/stats", "/activity/stats", "/feedback/inbox", "/feedback/replies"].some(
+      (p) => path === p || path.startsWith(`${p}?`),
+    );
+    if (!(method === "GET" || method === "HEAD" || method === "OPTIONS" || readOnlyPost)) {
+      throw err;
+    }
+    res = await attempt();
+  }
   if (res.status === 401) {
     reportGateMetric({ retry: true });
     cached = null;
