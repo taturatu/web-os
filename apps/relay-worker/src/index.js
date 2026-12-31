@@ -81,7 +81,43 @@ function d1Store(db, ns) {
         cursor: complete ? undefined : page[page.length - 1].k,
       };
     },
+    // Bulk read in ONE query (2027-01-01): aggregations used to
+    // list() then get() each record sequentially — with D1 that is
+    // up to 1,000 round trips and /activity/stats timed out with a
+    // Cloudflare 500 (measured ~55 s). Values ride along here.
+    async listValues(opts = {}) {
+      const prefix = opts.prefix || "";
+      const limit = Math.min(opts.limit || 1000, 1000);
+      const { results } = await db
+        .prepare(
+          "SELECT k, v FROM kv_store WHERE ns=? AND k>=? AND k<? AND (exp IS NULL OR exp>?) ORDER BY k LIMIT ?",
+        )
+        .bind(ns, prefix, prefix + "\ufffd", nowS(), limit)
+        .all();
+      return (results || [])
+        .filter((r) => r.k.startsWith(prefix))
+        .map((r) => ({ name: r.k, value: r.v }));
+    },
   };
+}
+/** [{name, value}] for a prefix: one D1 query when available,
+ *  bounded-concurrency gets on the KV fallback. */
+async function storeListValues(kv, prefix, limit) {
+  if (kv && typeof kv.listValues === "function") {
+    return kv.listValues({ prefix, limit });
+  }
+  const list = await kv.list({ prefix, limit });
+  const keys = list.keys || [];
+  const out = new Array(keys.length);
+  let next = 0;
+  async function worker() {
+    while (next < keys.length) {
+      const i = next++;
+      out[i] = { name: keys[i].name, value: await kv.get(keys[i].name) };
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(20, keys.length) }, worker));
+  return out.filter((r) => r && r.value);
 }
 function syncStore(env) {
   return env.STORE_DB ? d1Store(env.STORE_DB, "sync") : env.SYNC_KV;
@@ -4205,33 +4241,19 @@ async function handleProRoute(request, env, cors, originOk, sub) {
  * Settings developer page on the owner's own device).
  */
 async function readFeedbackInbox(kv) {
-  const list = await kv.list({ prefix: "fb/", limit: 200 });
-  const items = [];
-  for (const k of list.keys) {
-    const v = await kv.get(k.name);
-    if (v) {
-      try {
-        items.push({ id: k.name, ...JSON.parse(v) });
-      } catch {
-        /* skip corrupt record */
-      }
+  const parseAll = (rows) => {
+    const out = [];
+    for (const r of rows) {
+      try { out.push({ id: r.name, ...JSON.parse(r.value) }); } catch { /* skip corrupt */ }
     }
-  }
-  items.sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
-  const ratingList = await kv.list({ prefix: "rating/", limit: 500 });
-  const ratings = [];
-  for (const k of ratingList.keys) {
-    const v = await kv.get(k.name);
-    if (v) {
-      try {
-        ratings.push({ id: k.name, ...JSON.parse(v) });
-      } catch {
-        /* skip corrupt record */
-      }
-    }
-  }
-  ratings.sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
-  return { items, ratings };
+    out.sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
+    return out;
+  };
+  const [fbRows, ratingRows] = await Promise.all([
+    storeListValues(kv, "fb/", 200),
+    storeListValues(kv, "rating/", 500),
+  ]);
+  return { items: parseAll(fbRows), ratings: parseAll(ratingRows) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -4497,13 +4519,11 @@ function topEntries(rec, limit, valueFn) {
 }
 
 export async function readActivityStats(kv) {
-  const list = await kv.list({ prefix: "act/", limit: 1000 });
+  const rows = await storeListValues(kv, "act/", 1000);
   const records = [];
-  for (const k of list.keys) {
-    const v = await kv.get(k.name);
-    if (!v) continue;
+  for (const r of rows) {
     try {
-      records.push(JSON.parse(v));
+      records.push(JSON.parse(r.value));
     } catch {
       /* skip corrupt record */
     }
@@ -5303,14 +5323,9 @@ export default {
       const dh = String(body?.dh ?? "");
       if (!/^[0-9a-f]{64}$/.test(dh)) return new Response("bad dh", { status: 400, headers: cors });
       const replies = [];
-      let cursor;
-      do {
-        const page = await kv.list({ prefix: "reply/", cursor, limit: 200 });
-        for (const k of page.keys || []) {
-          try { const r = JSON.parse((await kv.get(k.name)) || "null"); if (r && r.dh === dh) replies.push({ id: r.id, target: r.target, text: r.text, ts: r.ts }); } catch {}
-        }
-        cursor = page.list_complete ? undefined : page.cursor;
-      } while (cursor);
+      for (const row of await storeListValues(kv, "reply/", 1000)) {
+        try { const r = JSON.parse(row.value || "null"); if (r && r.dh === dh) replies.push({ id: r.id, target: r.target, text: r.text, ts: r.ts }); } catch {}
+      }
       replies.sort((a, b) => b.ts - a.ts);
       return new Response(JSON.stringify({ replies: replies.slice(0, 20) }), { headers: { "content-type": "application/json", ...cors } });
     }
