@@ -13,6 +13,7 @@ import { appById, appTitle } from "../apps/registry";
 import { useWindowManager } from "../wm/WindowManager";
 import { t } from "../lib/i18n";
 import { classifyRelayError, relayErrorHeadline, type RelayErrorInfo } from "../lib/relayError";
+import { OwnerActivationCard, useOwnerCert } from "./OwnerActivation";
 import "../lib/i18n/developerPanel";
 
 /**
@@ -614,7 +615,9 @@ function FeedbackTab({
   if (state.kind === "loading" || state.kind === "idle") return <SkeletonList />;
   if (state.kind === "notOwner") {
     return (
-      <StateCard icon="lock-keyhole" title={t("オーナーとして有効化した端末でのみ表示できます")} />
+      <StateCard icon="lock-keyhole" title={t("オーナーとして有効化した端末でのみ表示できます")}>
+        <OwnerActivationCard variant="compact" onActivated={onReload} />
+      </StateCard>
     );
   }
   if (state.kind === "error") {
@@ -811,7 +814,9 @@ function RatingsTab({
   if (state.kind === "loading" || state.kind === "idle") return <SkeletonList />;
   if (state.kind === "notOwner") {
     return (
-      <StateCard icon="lock-keyhole" title={t("オーナーとして有効化した端末でのみ表示できます")} />
+      <StateCard icon="lock-keyhole" title={t("オーナーとして有効化した端末でのみ表示できます")}>
+        <OwnerActivationCard variant="compact" onActivated={onReload} />
+      </StateCard>
     );
   }
   if (state.kind === "error") {
@@ -1046,6 +1051,13 @@ function DevDashboard() {
     void load();
   }, [load]);
 
+  // 2026-12-31: the owner certificate was just issued (ここで有効化)
+  // on this page — retry the inbox read that answered notOwner.
+  const ownerCert = useOwnerCert();
+  useEffect(() => {
+    if (ownerCert.owner && state.kind === "notOwner") void load();
+  }, [ownerCert.owner, state.kind, load]);
+
   const counts = state.kind === "loaded" ? state.inbox : null;
   const tabs: { id: TabId; label: string; icon: string; count?: number }[] = [
     { id: "overview", label: t("概要"), icon: "code" },
@@ -1093,6 +1105,12 @@ function DevDashboard() {
             {t("無効にする")}
           </button>
         </div>
+      </div>
+
+      {/* Owner certificate (kind "o"): status + one-tap activation.
+          Developer mode alone never unlocks the owner-only data. */}
+      <div className="mb-3">
+        <OwnerActivationCard variant="full" onActivated={() => void load()} />
       </div>
 
       {/* tabs */}

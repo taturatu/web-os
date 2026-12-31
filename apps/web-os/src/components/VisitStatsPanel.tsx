@@ -14,6 +14,7 @@ import {
 import { t } from "../lib/i18n";
 import { classifyRelayError, relayErrorHeadline, type RelayErrorInfo } from "../lib/relayError";
 import ActivityPanel from "./ActivityPanel";
+import { OwnerActivationCard, useOwnerCert } from "./OwnerActivation";
 
 /**
  * Visit analytics panel shown under Settings → 開発者 (main build only).
@@ -1134,6 +1135,14 @@ export default function VisitStatsPanel() {
     if (state.kind === "idle" || !isStatsMemoFresh("visit")) void load();
   }, [dev, state.kind, load]);
 
+  // 2026-12-31: the owner certificate was just issued (ここで有効化 in
+  // the developer panel above, or from this card) — retry the read
+  // that answered notOwner.
+  const ownerCert = useOwnerCert();
+  useEffect(() => {
+    if (dev && ownerCert.owner && state.kind === "notOwner") void load();
+  }, [dev, ownerCert.owner, state.kind, load]);
+
   if (!dev) return null;
 
   return (
@@ -1191,6 +1200,7 @@ export default function VisitStatsPanel() {
           <p className="max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-400">
             {t("訪問集計にはIPアドレスが含まれるため、オーナー端末以外には表示しません。")}
           </p>
+          <OwnerActivationCard variant="compact" onActivated={() => void load()} />
         </StateCard>
       ) : state.kind === "error" ? (
         <StateCard icon="triangle-alert" title={t(relayErrorHeadline(errInfo ?? { code: "unknown" }, "visit"))}>

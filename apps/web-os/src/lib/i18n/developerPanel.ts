@@ -67,6 +67,36 @@ const dict: Dict = {
   "折りたたむ": { en: "Show less" },
   "すべて": { en: "All" },
   "コメントなし": { en: "No comment" },
+
+  // Owner certificate activation (shared OwnerActivation card, 2026-12-31)
+  "所有者証（Pro・集計の解錠）": { en: "Owner certificate (Pro / analytics unlock)" },
+  "所有者証（Pro）は取得済みです": { en: "Owner certificate (Pro) is active on this device" },
+  "取得済み": { en: "Active" },
+  "未取得": { en: "Not activated" },
+  "所有者証が有効です。フィードバック・評価・訪問集計などのオーナー専用画面を表示できます。": {
+    en: "The owner certificate is active. Owner-only views such as feedback, ratings and visit analytics can be shown.",
+  },
+  "有効期限": { en: "Valid until" },
+  "有効化しています…": { en: "Activating…" },
+  "所有者として有効化（Pro・集計を解錠）": {
+    en: "Activate as owner (Pro + unlock analytics)",
+  },
+  "所有者としての有効化に失敗しました（通信環境をご確認ください）": {
+    en: "Activating as owner failed (please check your connection)",
+  },
+  "開発者モードが有効でも、オーナー専用のフィードバック・評価・訪問集計は、この端末に所有者証（Pro）がないと表示されません。": {
+    en: "Even with developer mode on, owner-only feedback, ratings and visit analytics stay locked until this device holds the owner certificate (Pro).",
+  },
+  "有効化には Tachan5（クラウドアカウント）でのログインが必要です。設定 → アカウント で Tachan5 としてログインしてください。": {
+    en: "Activation needs the Tachan5 cloud account. Sign in as Tachan5 in Settings → Account.",
+  },
+  "現在は「{accountId}」でログイン中です。設定 → アカウント で Tachan5 にログインし直すと有効化できます。": {
+    en: "You are signed in as \"{accountId}\". Sign in as Tachan5 in Settings → Account to activate.",
+  },
+  "設定 → アカウント を開く": { en: "Open Settings → Account" },
+  "この端末は Scratch タスクの Pro が有効ですが、所有者証（kind: o）ではありません。": {
+    en: "This device has a Scratch-task Pro, not the owner certificate (kind: o).",
+  },
 };
 
 registerDict(dict);

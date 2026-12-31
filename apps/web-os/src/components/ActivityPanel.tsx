@@ -17,6 +17,7 @@ import {
 import { SHELL_THEMES } from "../lib/settings";
 import { t } from "../lib/i18n";
 import { classifyRelayError, relayErrorHeadline, type RelayErrorInfo } from "../lib/relayError";
+import { OwnerActivationCard, useOwnerCert } from "./OwnerActivation";
 
 /** Theme id -> proper name (win10 -> Windows 10, cyber -> Cyberpunk, …). */
 const THEME_NAMES: Record<string, string> = Object.fromEntries(
@@ -1146,6 +1147,13 @@ export default function ActivityPanel() {
     if (state.kind === "idle" || !isStatsMemoFresh("activity")) void load();
   }, [dev, state.kind, load]);
 
+  // 2026-12-31: the owner certificate was just issued — retry the read
+  // that answered notOwner.
+  const ownerCert = useOwnerCert();
+  useEffect(() => {
+    if (dev && ownerCert.owner && state.kind === "notOwner") void load();
+  }, [dev, ownerCert.owner, state.kind, load]);
+
   // The local fallback is only formed when it is actually shown.
   useEffect(() => {
     if (state.kind === "error") ensureLocal();
@@ -1194,8 +1202,9 @@ export default function ActivityPanel() {
           </div>
         </div>
       ) : state.kind === "notOwner" ? (
-        <div className={`${CARD} p-4 text-xs text-slate-500 dark:text-slate-400`}>
-          {t("オーナーとして有効化した端末でのみ表示できます。")}
+        <div className={`${CARD} flex flex-col items-center p-4 text-center text-xs text-slate-500 dark:text-slate-400`}>
+          <p>{t("オーナーとして有効化した端末でのみ表示できます。")}</p>
+          <OwnerActivationCard variant="compact" onActivated={() => void load()} />
         </div>
       ) : state.kind === "error" ? (
         <>
