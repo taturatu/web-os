@@ -14,7 +14,9 @@
  * Trust rules (the host origin is a sacrificial zone — a proxied page
  * is same-origin WITH THE HOST and can script it):
  *  - every host→shell message is accepted only when event.origin is
- *    exactly PROXY_ORIGIN, event.source is the exact iframe window
+ *    exactly the candidate origin the channel was attached for
+ *    (one of PROXY_ORIGINS, never the shell origin), event.source
+ *    is the exact iframe window
  *    the channel was attached to, and (after the init handshake) the
  *    message carries the per-instance nonce the shell issued. The
  *    nonce never touches the host's window object or DOM (module
@@ -28,6 +30,87 @@ import { getGateEndpoints, relayEndpoint } from "./proxyGate";
 import { t } from "./i18n";
 export const PROXY_ORIGIN = "https://md6txy9qhkk6ygsna74zkik6s.pages.dev";
 export const PROXY_HOST_URL = `${PROXY_ORIGIN}/`;
+
+/* Proxy-host fallback chain (2026-12-28, owner instruction: "if one
+ * fails, go to the next" + "make as many as possible"). The same
+ * proxy-host project answers on sibling subdomains of the hub host
+ * (measured live 2026-12-28); each is a separate origin, so the
+ * isolation model is unchanged — proxied pages stay confined to
+ * whichever host origin served them, never the shell origin. The
+ * shell tries candidates in order until one answers host-ready,
+ * and remembers the winner on-device. */
+export const PROXY_ORIGINS: string[] = [
+  PROXY_ORIGIN,
+  "https://p1.tatu777.f5.si",
+  "https://p2.tatu777.f5.si",
+  "https://p3.tatu777.f5.si",
+  // 2026-12-31: hub-host embed routes (/__ph forwards to the same
+  // proxy-host project). Each is a distinct origin from the shell
+  // (same-origin candidates are filtered in orderedProxyOrigins),
+  // so one blocked domain advances to the next automatically.
+  "https://ep1.tatu777.f5.si/__ph",
+  "https://ep2.tatu777.f5.si/__ph",
+  "https://ep3.tatu777.f5.si/__ph",
+  "https://ep4.tatu777.f5.si/__ph",
+  "https://tatu777.ddnsfree.com/__ph",
+  "https://tatu777.pages.dev/__ph",
+  "https://tatu777.kozow.com/__ph",
+  "https://tatu777.ddnsgeek.com/__ph",
+  "https://tatu777.gleeze.com/__ph",
+  "https://tatu777.bbroot.com/__ph",
+  "https://tatu777.ccwu.cc/__ph",
+  "https://tatu777.kz.ci/__ph",
+];
+
+/** Origin part of a proxy-host base (candidates may carry the
+ *  /__ph path; postMessage origins never do). */
+export function proxyBaseOrigin(base: string): string {
+  try {
+    return new URL(base).origin;
+  } catch {
+    return base;
+  }
+}
+
+const PROXY_REMEMBER_KEY = "webos.sys.proxyOrigin.v1";
+
+export function orderedProxyOrigins(): string[] {
+  // Never embed a same-origin host: proxied pages must stay confined
+  // to a sacrificial origin, never the shell origin.
+  const here = (() => {
+    try {
+      return window.location.origin;
+    } catch {
+      return "";
+    }
+  })();
+  const list = PROXY_ORIGINS.filter((b) => proxyBaseOrigin(b) !== here);
+  try {
+    const remembered = localStorage.getItem(PROXY_REMEMBER_KEY);
+    if (remembered && list.includes(remembered)) {
+      list.splice(list.indexOf(remembered), 1);
+      list.unshift(remembered);
+    }
+  } catch {
+    /* storage unavailable */
+  }
+  return list;
+}
+
+export function rememberProxyOrigin(origin: string): void {
+  try {
+    // Accept either a candidate base (with /__ph) or its bare
+    // origin; store the candidate base so orderedProxyOrigins can
+    // match it. Never remember the shell's own origin.
+    const base = PROXY_ORIGINS.includes(origin)
+      ? origin
+      : PROXY_ORIGINS.find((b) => proxyBaseOrigin(b) === proxyBaseOrigin(origin));
+    if (!base || proxyBaseOrigin(base) === window.location.origin) return;
+    localStorage.setItem(PROXY_REMEMBER_KEY, base);
+  } catch {
+    /* ignore */
+  }
+}
 
 /**
  * Native-TLS relay endpoint. Since 2026-11-28 the relay host is
@@ -46,8 +129,16 @@ export const RELAY_URL = relayEndpoint("/fetch");
  */
 export const BROWSE_URL = relayEndpoint("/browse");
 
+/** Relay/browse endpoint candidates handed to the proxy host so its
+ *  relay legs can move to the next address when one is blocked.
+ *  The prod gate (lib/proxyGate) currently issues a single relay
+ *  host, so these are one-element lists until it grows candidates;
+ *  the array shape is what the host consumes. */
+export const RELAY_URLS: string[] = [RELAY_URL];
+export const BROWSE_URLS: string[] = [BROWSE_URL];
+
 export interface HostWispEndpoint {
-  id: "primary" | "fallback";
+  id: "primary" | "fallback" | "alt";
   label: string;
   url: string;
 }
@@ -85,6 +176,7 @@ export interface HostWispEndpoint {
 export function getHostWispEndpoints(): {
   primary: HostWispEndpoint;
   fallback: HostWispEndpoint;
+  alt: HostWispEndpoint[];
 } {
   const envPrimary = import.meta.env.VITE_WISP_URL as string | undefined;
   const envFallback = import.meta.env.VITE_WISP_FALLBACK_URL as string | undefined;
@@ -110,16 +202,24 @@ export function getHostWispEndpoints(): {
             : t("Cloudflare Worker (予備)"),
       url: envFallback ?? envPrimary ?? "",
     };
-    return { primary, fallback };
+    return { primary, fallback, alt: [] };
   }
   const host = getGateEndpoints()?.host;
   if (!host) {
     const empty: HostWispEndpoint = { id: "primary", label: "self-hosted", url: "" };
-    return { primary: empty, fallback: { ...empty, id: "fallback" } };
+    return { primary: empty, fallback: { ...empty, id: "fallback" }, alt: [] };
   }
   return {
     primary: { id: "primary", label: t(host.primary.label), url: host.primary.url },
     fallback: { id: "fallback", label: t(host.fallback.label), url: host.fallback.url },
+    // Extra Wisp bridges (hub-host routes) when the gate map carries
+    // them; the prod gate type has no alt section yet, so this is
+    // empty until lib/proxyGate grows one.
+    alt: ((host as { alt?: { label: string; url: string }[] }).alt ?? []).map((a) => ({
+      id: "alt" as const,
+      label: t(a.label),
+      url: a.url,
+    })),
   };
 }
 
@@ -135,6 +235,7 @@ export interface HostMessage {
 }
 
 interface Channel {
+  origin: string;
   nonce: string;
   onEvent: (msg: HostMessage) => void;
 }
@@ -147,11 +248,11 @@ function ensureListener(): void {
   if (listenerInstalled) return;
   listenerInstalled = true;
   window.addEventListener("message", (event) => {
-    if (event.origin !== PROXY_ORIGIN) return;
+    if (!PROXY_ORIGINS.some((b) => proxyBaseOrigin(b) === event.origin)) return;
     const data = event.data as HostMessage | null;
     if (!data || data.ns !== "webos-proxy" || typeof data.type !== "string") return;
     const channel = channels.get(event.source as Window);
-    if (!channel) return;
+    if (!channel || channel.origin !== event.origin) return;
     // host-ready is the one message sent before the host knows the
     // nonce; it carries nothing sensitive and is accepted on the
     // strength of origin+source alone. Everything else must echo
@@ -181,18 +282,23 @@ export function attachHostChannel(
   win: Window,
   nonce: string,
   onEvent: (msg: HostMessage) => void,
+  origin: string = PROXY_ORIGIN,
 ): () => void {
   ensureListener();
-  channels.set(win, { nonce, onEvent });
+  const channel: Channel = { origin: proxyBaseOrigin(origin), nonce, onEvent };
+  channels.set(win, channel);
   return () => {
-    if (channels.get(win)?.nonce === nonce) channels.delete(win);
+    // Identity check: re-attaching the same window for the next
+    // fallback candidate (same nonce, new origin) must not be
+    // undone by the previous attachment's detach.
+    if (channels.get(win) === channel) channels.delete(win);
   };
 }
 
 /** Post a message to a proxy host window (targetOrigin pinned). */
 export function postToHost(win: Window, msg: HostMessage): void {
   try {
-    win.postMessage(msg, PROXY_ORIGIN);
+    win.postMessage(msg, channels.get(win)?.origin ?? PROXY_ORIGIN);
   } catch {
     /* host window went away */
   }

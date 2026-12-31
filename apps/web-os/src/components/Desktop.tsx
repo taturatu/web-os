@@ -441,6 +441,11 @@ const daily19 = () => import("../apps/packs/daily19");
 const daily20 = () => import("../apps/packs/daily20");
 const daily22 = () => import("../apps/packs/daily22");
 const daily23 = () => import("../apps/packs/daily23");
+const daily24 = () => import("../apps/packs/daily24");
+const daily25 = () => import("../apps/packs/daily25");
+const daily26 = () => import("../apps/packs/daily26");
+const daily27 = () => import("../apps/packs/daily27");
+const daily28 = () => import("../apps/packs/daily28");
 const newmedia = () => import("../apps/packs/newmedia");
 const newhealth = () => import("../apps/packs/newhealth");
 const newtool = () => import("../apps/packs/newtool");
@@ -514,6 +519,11 @@ const NEW_APPS: Record<string, ComponentType> = {
   sleepcalc: lazyPack(daily22, "SleepcalcApp"),
   decisionwheel: lazyPack(daily22, "DecisionwheelApp"),
   postage: lazyPack(daily23, "PostageApp"), karaokelist: lazyPack(daily23, "KaraokelistApp"), mahjongscore: lazyPack(daily23, "MahjongscoreApp"),
+  dewpoint: lazyPack(daily24, "DewpointApp"), parkingfee: lazyPack(daily24, "ParkingfeeApp"), haikucount: lazyPack(daily24, "HaikucountApp"),
+  otoshidama: lazyPack(daily25, "OtoshidamaApp"), dofcalc: lazyPack(daily25, "DofcalcApp"), bpmdelay: lazyPack(daily25, "BpmdelayApp"),
+  evrange: lazyPack(daily26, "EvrangeApp"), bakerspercent: lazyPack(daily26, "BakerspercentApp"), fukubukuro: lazyPack(daily26, "FukubukuroApp"),
+  thawtime: lazyPack(daily27, "ThawtimeApp"), pipefreeze: lazyPack(daily27, "PipefreezeApp"), sobaamount: lazyPack(daily27, "SobaamountApp"),
+  mochicalc: lazyPack(daily28, "MochicalcApp"), sunrise: lazyPack(daily28, "SunriseApp"), karuta: lazyPack(daily28, "KarutaApp"),
   salary: lazyPack(newcalc, "SalaryApp"),
   // Wave 10 (2026-12-14)
   hubcalc: lazyPack(wave10sys, "HubCalcApp"), keywallet: lazyPack(wave10sys, "KeywalletApp"),

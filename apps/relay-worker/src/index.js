@@ -4824,6 +4824,100 @@ export default {
       return handleGateRoute(request, env, cors, originOk, gateKind);
     }
 
+    // Feedback reply notification (2026-12-31): the owner replies
+    // to a feedback/rating record from the developer panel; the
+    // sender device (dh = SHA-256 of its deviceId, never the raw
+    // id) fetches replies on its next access and shows them as an
+    // OS notification. /feedback/reply is owner-only (rx kind
+    // "o", same authorisation as /feedback/inbox below);
+    // /feedback/replies only ever returns replies whose stored dh
+    // matches the caller's dh.
+    if (url.pathname === "/feedback/reply" || url.pathname === "/feedback/replies") {
+      if (request.method !== "POST") {
+        return new Response("method not allowed", { status: 405, headers: cors });
+      }
+      if (!originOk) {
+        return new Response("forbidden origin", { status: 403, headers: cors });
+      }
+      if (!(await gateAccessOk(request, env))) {
+        return new Response("unauthorized", { status: 401, headers: cors });
+      }
+      const kv = env.FEEDBACK_KV;
+      if (!kv) {
+        return new Response("feedback storage not configured", {
+          status: 503,
+          headers: cors,
+        });
+      }
+      let body = {};
+      try {
+        body = JSON.parse((await request.text()).slice(0, 8192));
+      } catch {
+        return new Response("bad body", { status: 400, headers: cors });
+      }
+      if (url.pathname === "/feedback/reply") {
+        const rxPayload = await proTokenPayload(
+          request.headers.get("x-rx-token") || "",
+        );
+        if (!rxPayload || rxPayload.k !== "o") {
+          return new Response(JSON.stringify({ error: "not_owner" }), {
+            status: 403,
+            headers: { "content-type": "application/json", ...cors },
+          });
+        }
+        const target = String(body?.id ?? "");
+        const text = String(body?.text ?? "").trim().slice(0, 1000);
+        if (!/^(fb|rating)\/[A-Za-z0-9-]+$/.test(target) || !text) {
+          return new Response("bad reply", { status: 400, headers: cors });
+        }
+        let rec = null;
+        try {
+          rec = JSON.parse((await kv.get(target)) || "null");
+        } catch {
+          /* unreadable record: treated as not found below */
+        }
+        if (!rec) {
+          return new Response("not found", { status: 404, headers: cors });
+        }
+        const reply = {
+          id: `reply/${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+          target,
+          dh: typeof rec.dh === "string" ? rec.dh : "",
+          text,
+          ts: Date.now(),
+        };
+        await kv.put(reply.id, JSON.stringify(reply));
+        return new Response(
+          JSON.stringify({ ok: true, id: reply.id, deliverable: !!reply.dh }),
+          { headers: { "content-type": "application/json", ...cors } },
+        );
+      }
+      const dh = String(body?.dh ?? "");
+      if (!/^[0-9a-f]{64}$/.test(dh)) {
+        return new Response("bad dh", { status: 400, headers: cors });
+      }
+      const replies = [];
+      let cursor;
+      do {
+        const page = await kv.list({ prefix: "reply/", cursor, limit: 200 });
+        for (const k of page.keys || []) {
+          try {
+            const r = JSON.parse((await kv.get(k.name)) || "null");
+            if (r && r.dh === dh) {
+              replies.push({ id: r.id, target: r.target, text: r.text, ts: r.ts });
+            }
+          } catch {
+            /* skip unreadable reply records */
+          }
+        }
+        cursor = page.list_complete ? undefined : page.cursor;
+      } while (cursor);
+      replies.sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
+      return new Response(JSON.stringify({ replies: replies.slice(0, 20) }), {
+        headers: { "content-type": "application/json", ...cors },
+      });
+    }
+
     // Feedback inbox read for the owner (2026-12-21, owner
     // instruction): the Settings developer page on the owner's own
     // device reads feedback + ratings here, so the owner can check
@@ -4915,8 +5009,10 @@ export default {
         // improvement note. The client-generated id doubles as the
         // KV key suffix, which makes re-sends idempotent (a retry
         // after a lost response overwrites the same record instead
-        // of duplicating it). No UA / device info is stored for
-        // ratings — just app, score, version and timestamps.
+        // of duplicating it). No UA is stored for ratings — just
+        // app, score, version, timestamps and (2026-12-31) dh, the
+        // SHA-256 of the sender device id, so an owner reply can be
+        // delivered back to that device (see /feedback/reply).
         if (data?.kind === "rating") {
           const appId = String(data?.appId ?? "").slice(0, 64);
           const score = data?.score;
@@ -4937,6 +5033,9 @@ export default {
             score,
             appVersion: String(data?.appVersion ?? "").slice(0, 16),
             buildId: String(data?.buildId ?? "").slice(0, 128),
+            ...(typeof data?.dh === "string" && /^[0-9a-f]{64}$/.test(data.dh)
+              ? { dh: data.dh }
+              : {}),
           };
           // Optional low-rating reason (2026-12-02): the prompt only
           // offers the field at score 1–2 and the client only sends
@@ -4971,6 +5070,11 @@ export default {
             ? { priority: data.priority.slice(0, 16) }
             : {}),
           buildId: String(data?.buildId ?? "").slice(0, 128),
+          // 2026-12-31: dh (SHA-256 of the sender device id) so an
+          // owner reply can be delivered back (see /feedback/reply).
+          ...(typeof data?.dh === "string" && /^[0-9a-f]{64}$/.test(data.dh)
+            ? { dh: data.dh }
+            : {}),
           ua: (request.headers.get("user-agent") || "").slice(0, 200),
         };
         // Optional image attachment (feedback): store only a valid

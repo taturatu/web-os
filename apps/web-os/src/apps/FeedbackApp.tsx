@@ -15,6 +15,7 @@ import "./i18n/FeedbackApp";
  */
 
 import { gateFetch, relayEndpoint } from "../lib/proxyGate";
+import { deviceHash } from "../lib/feedbackReplies";
 import { runningBuildId } from "../lib/appUpdates";
 import { RATING_STEPS, clearRatings, ratingStep, useAppRatings } from "../lib/appRatings";
 import { LucideGlyph, StarRating } from "../components/AppIcon";
@@ -254,6 +255,10 @@ export default function FeedbackApp() {
       // and could not be shown in the developer inbox.
       const buildId = runningBuildId();
       const payload: Record<string, unknown> = {
+        // dh lets an owner reply reach this device as a
+        // notification (lib/feedbackReplies); omitted if hashing
+        // is unavailable, the note itself still sends.
+        dh: await deviceHash().catch(() => undefined),
         appId,
         text: note,
         category,

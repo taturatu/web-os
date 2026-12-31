@@ -4,6 +4,7 @@ import { setDevMode, tryEnableDevMode, useDevMode } from "../lib/devMode";
 import {
   ensureRx,
   fetchFeedbackInbox,
+  replyToFeedback,
   isRxOwner,
   type FeedbackInbox,
   type FeedbackInboxItem,
@@ -566,6 +567,41 @@ function SearchBox({
   );
 }
 
+/* Owner reply box (2026-12-31): the reply reaches the sender
+   device as an OS notification on its next access
+   (lib/feedbackReplies). Records sent before dh existed cannot be
+   delivered to; the relay still stores the reply. */
+function ReplyBox({ id }: { id: string }) {
+  const [text, setText] = useState("直したよ！");
+  const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
+  return (
+    <div className="mt-2 flex gap-1.5">
+      <input
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        className="min-w-0 flex-1 rounded-lg bg-black/5 px-2 py-1 text-[12px] dark:bg-white/10"
+        placeholder="返信（相手の次回アクセス時に通知）"
+      />
+      <button
+        type="button"
+        className={BTN_GHOST}
+        disabled={sent || sending || !text.trim()}
+        onClick={async () => {
+          setSending(true);
+          try {
+            if (await replyToFeedback(id, text.trim())) setSent(true);
+          } finally {
+            setSending(false);
+          }
+        }}
+      >
+        {sent ? "送信済み" : "返信する"}
+      </button>
+    </div>
+  );
+}
+
 function FeedbackTab({
   state,
   refreshing,
@@ -736,6 +772,7 @@ function FeedbackTab({
                     {open ? t("折りたたむ") : t("続きを読む")}
                   </button>
                 )}
+                <ReplyBox id={it.id} />
               </li>
             );
           })}
@@ -1008,6 +1045,7 @@ function RatingsTab({
                     {t("コメントなし")}
                   </p>
                 )}
+                <ReplyBox id={r.id} />
               </li>
             );
           })}

@@ -62,13 +62,33 @@ export const APP_VERSIONS: Record<string, string> = {
   // 2026-12-16 日次追加の3本（packs/daily20）は新規のため 1.0。
   // 2026-12-17 日次追加の3本（packs/daily21、ハブ内セクション）は新規のため 1.0。
   // 2026-12-19 日次追加の3本（packs/daily22）は新規のため 1.0。
-  daycounter: "1.0",
-  sleepcalc: "1.0",
-  decisionwheel: "1.0",
+  daycounter: "1.1", // 1.1 (2026-12-24, daily rotation): see packs/daily22 improvements.
+  sleepcalc: "1.1", // 1.1 (2026-12-24, daily rotation): see packs/daily22 improvements.
+  decisionwheel: "1.1", // 1.1 (2026-12-24, daily rotation): see packs/daily22 improvements.
   // 2026-12-21 日次追加の3本（packs/daily23）は新規のため 1.0。
-  postage: "1.0",
-  karaokelist: "1.0",
-  mahjongscore: "1.0",
+  postage: "1.1", // 1.1 (2026-12-28, daily rotation): simplified registered mail, Letter Pack option guard, cheapest-type comparison, weight-tier margin, weight quick chips
+  karaokelist: "1.1", // 1.1 (2026-12-28, daily rotation): sing count/last-sung, sorting, delete undo, duplicate guard, random avoids repeat
+  mahjongscore: "1.1", // 1.1 (2026-12-28, daily rotation): honba + deposited riichi sticks, kiriage mangan toggle, 20/25 fu validity warnings, history total/delete
+  // 2026-12-23 日次追加の3本（packs/daily24）は新規のため 1.0。
+  dewpoint: "1.1", // 1.1 (2026-12-30, daily rotation): wet-bulb temp, 2C-margin humidity limit / needed surface temp, comfort range advice
+  parkingfee: "1.1", // 1.1 (2026-12-30, daily rotation): partner discount %, minutes until next fee rise
+  haikucount: "1.1", // 1.1 (2026-12-30, daily rotation): senryu/tanka modes, kireji detection, seasonal-word dedup, small-kana mora fix
+  // 2026-12-25 日次追加の3本（packs/daily25）は新規のため 1.0。
+  otoshidama: "1.0",
+  dofcalc: "1.0",
+  bpmdelay: "1.0",
+  // 2026-12-27 日次追加の3本（packs/daily26）は新規のため 1.0。
+  evrange: "1.0",
+  bakerspercent: "1.0",
+  fukubukuro: "1.0",
+  // 2026-12-29 日次追加の3本（packs/daily27）は新規のため 1.0。
+  thawtime: "1.0",
+  pipefreeze: "1.0",
+  sobaamount: "1.0",
+  // 2026-12-31 日次追加の3本（packs/daily28）は新規のため 1.0。
+  mochicalc: "1.0",
+  sunrise: "1.0",
+  karuta: "1.0",
   // W7 P1 batch (2026-11-26): taskmanager drops the fake random
   // meters for measured FPS / JS heap / uptime; about is rewritten in
   // Japanese with live app count + build info; calculator gains

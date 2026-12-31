@@ -18,13 +18,17 @@
 #
 # Security headers (2026-12-15, encryption full audit): nosniff /
 # Referrer-Policy / CSP now match the shells'. The CSP differs in
-# exactly one directive: frame-ancestors names the shells' origin
-# family (https://*.pages.dev) instead of 'self' — this origin
-# exists precisely to be iframed BY the shells cross-origin, so the
-# shells' 'self' would break the proxy host outright. object-src /
-# base-uri are the shells' values unchanged. Proxied documents are
-# served by the service worker with their own headers and are not
-# affected by these rules.
+# exactly one directive: frame-ancestors names the shells' origins
+# instead of 'self' — this origin exists precisely to be iframed BY
+# the shells cross-origin, so the shells' 'self' would break the
+# proxy host outright. 2026-12-31: the list grew from the Pages
+# family (https://*.pages.dev, kept) to every shell entry / mirror
+# domain (hub + subdomains, free-DNS mirrors, GitHub Pages,
+# Firebase, Vercel stage, Apps Script) so the proxy-host fallback
+# chain is frameable from whichever shell origin the user opened.
+# object-src / base-uri are the shells' values unchanged. Proxied
+# documents are served by the service worker with their own headers
+# and are not affected by these rules.
 #
 # CORP: cross-origin on everything, plus COEP: credentialless on
 # the host document itself — together these let the shell (COEP:
@@ -40,7 +44,7 @@
   Cross-Origin-Resource-Policy: cross-origin
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
-  Content-Security-Policy: object-src 'none'; base-uri 'none'; frame-ancestors https://*.pages.dev
+  Content-Security-Policy: object-src 'none'; base-uri 'none'; frame-ancestors https://*.pages.dev https://tatu777.f5.si https://*.tatu777.f5.si https://tatu777.duckdns.org https://tatu777.ndjp.net https://tatu777.us.ci https://tatu777.cc.cd https://tatu777.invite-to.me https://tatu777.eu1z.net https://tatu777.podu.dev https://tatu777.ddnsfree.com https://tatu777.mooo.com https://tatu777.kozow.com https://tatu777.ddnsgeek.com https://tatu777.gleeze.com https://tatu777.bbroot.com https://tatu777.ccwu.cc https://tatu777.kz.ci https://www.tatu777.dynv6.net https://taturatu.github.io https://web-os-tatu.web.app https://web-os-tatu.firebaseapp.com https://stage-nine-psi.vercel.app https://*.googleusercontent.com
 
 /
   Cache-Control: no-cache

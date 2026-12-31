@@ -1,5 +1,6 @@
 import { markRatingSentIfCurrent, pendingRatings } from "./appRatings";
 import { gateFetch, relayEndpoint } from "./proxyGate";
+import { deviceHash } from "./feedbackReplies";
 
 /**
  * Rating delivery (2026-12-01): uploads the on-device app ratings
@@ -60,6 +61,9 @@ export async function flushPendingRatings(): Promise<void> {
       flushAgain = false;
       const pending = pendingRatings();
       if (pending.length === 0) return;
+      // dh lets an owner reply reach this device as a notification
+      // (lib/feedbackReplies); omitted if hashing is unavailable.
+      const dh = await deviceHash().catch(() => undefined);
       for (const r of pending) {
         if (!r.id) continue;
         const commentSnapshot = r.comment ?? "";
@@ -70,6 +74,7 @@ export async function flushPendingRatings(): Promise<void> {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               kind: "rating",
+              ...(dh ? { dh } : {}),
               id: r.id,
               appId: r.appId,
               score: r.score,

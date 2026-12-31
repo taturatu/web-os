@@ -347,6 +347,26 @@ const APPS_RAW: Omit<AppDef, "version">[] = [
   { id: "postage", title: "郵便料金計算", icon: "mail", description: "郵便物の種類と重さから料金の目安を計算し、速達・特定記録の追加料金と複数通の合計を表示" },
   { id: "karaokelist", title: "カラオケ持ち歌帳", icon: "mic", description: "持ち歌をキー調整・点数・ジャンルつきで記録し、絞り込み・ランダム選曲・平均点と最高点の曲を表示" },
   { id: "mahjongscore", title: "麻雀点数計算", icon: "trophy", description: "翻・符・親子・ロン／ツモから点数と支払い内訳を計算し、満貫以上の役と計算履歴に対応" },
+  // ---- 2026-12-23 日次追加の3アプリ（packs/daily24、遅延読み込み） ----
+  { id: "dewpoint", title: "露点・結露チェッカー", icon: "droplets", description: "室温・湿度・表面温度から露点・絶対湿度・湿球温度と結露の危険度、余裕2℃の湿度上限・必要な表面温度を計算し、条件を記録" },
+  { id: "parkingfee", title: "駐車料金計算", icon: "car", description: "入庫・出庫時刻と単位料金・無料時間・24時間上限・提携割引から駐車料金の合計と内訳、あと何分で上がるかを計算し、料金を記録" },
+  { id: "haikucount", title: "俳句音数チェッカー", icon: "pen-line", description: "俳句・川柳・短歌の音数を数えて字余り・字足らず、切れ字と季語の候補を表示し、作品を保存" },
+  // ---- 2026-12-25 日次追加の3アプリ（packs/daily25、遅延読み込み） ----
+  { id: "otoshidama", title: "お年玉配分プランナー", icon: "gift", description: "渡す相手と年齢を登録し、年齢帯ごとの金額で合計・予算との差・用意する紙幣の内訳を計算（個別金額・渡し済み管理対応）" },
+  { id: "dofcalc", title: "被写界深度計算", icon: "camera", description: "センサーサイズ・焦点距離・絞り・撮影距離からピント範囲（近端〜遠端）と過焦点距離を計算し、条件を記録" },
+  { id: "bpmdelay", title: "BPMディレイ計算", icon: "audio-lines", description: "BPMから付点・3連符を含む音符ごとのディレイ時間とLFO周波数を計算（タップテンポ・お気に入り保存対応）" },
+  // ---- 2026-12-27 日次追加の3アプリ（packs/daily26、遅延読み込み） ----
+  { id: "evrange", title: "EV航続・充電計算", icon: "zap", description: "電池容量・電費・外気温から航続距離の目安と、充電器の出力から充電時間・途中の充電回数を計算し記録" },
+  { id: "bakerspercent", title: "パン生地配合計算", icon: "chef-hat", description: "粉を100%としたベーカーズ%で水・塩・イースト等のグラム数を計算し、生地合計からの逆算と配合の保存に対応" },
+  { id: "fukubukuro", title: "福袋損得計算", icon: "shopping-bag", description: "福袋の価格と中身の定価・自分で使う価値の割合から、定価合計と自分にとっての価値の両方で損得を計算" },
+  // ---- 2026-12-29 日次追加の3アプリ（packs/daily27、遅延読み込み） ----
+  { id: "thawtime", title: "解凍時間計算", icon: "timer", description: "食品の種類・重さ・厚さ・解凍方法から解凍にかかる時間の幅と、今始めると終わる頃を計算し記録" },
+  { id: "pipefreeze", title: "水道凍結チェッカー", icon: "thermometer", description: "最低気温・氷点下の時間・配管の場所と保温から凍結リスクを判定し、水を流し続ける場合の水量・水道代と対策チェックリストを表示" },
+  { id: "sobaamount", title: "年越しそば量計算", icon: "chef-hat", description: "大人・子どもの人数と麺の形・食べる量からそばの目安・買う袋数・余りと、つゆの原液と水の量を計算" },
+  // ---- 2026-12-31 日次追加の3アプリ（packs/daily28、遅延読み込み） ----
+  { id: "mochicalc", title: "餅つき・切り餅計算", icon: "party-popper", description: "もち米の量からつき上がり・鏡餅を除いた切り餅の個数・升換算・1個のカロリーと、人数と日数から必要なもち米を逆算" },
+  { id: "sunrise", title: "日の出・日の入り計算", icon: "cloud-sun", description: "日付と場所（プリセット・緯度経度）から日の出・南中・日の入り・昼の長さを計算し記録" },
+  { id: "karuta", title: "百人一首かるた", icon: "book-open", description: "よく知られた24首から毎回10問、上の句（読み上げ付き）から下の句を選ぶクイズ。自己ベスト保存対応" },
         // ---- Scratch（公式エディタをプロキシ経由で表示） ----
   { id: "scratch", title: "Scratch", icon: "blocks", description: "ブロックを組んでスプライトを動かすビジュアルプログラミング（公式Scratchエディタ、.sb3保存可）" },
   { id: "oonabe", title: "大鍋チャーハン", icon: "chef-hat", description: "大きな鍋でチャーハンを炒めまくるHTML5ゲーム（unboring-studio）" },
@@ -764,6 +784,22 @@ GENRE_GROUPS.text.push("textbox");
 GENRE_GROUPS.time.push("timebox");
 GENRE_GROUPS.music.push("musicbox");
 GENRE_GROUPS.image.push("imagebox");
+
+// 2026-12-27: daily23〜26 の棚割り（未割当でシステム扱いだった分を含む）
+GENRE_GROUPS.life.push("postage", "evrange", "bakerspercent");
+GENRE_GROUPS.fun.push("karaokelist");
+GENRE_GROUPS.game.push("mahjongscore");
+GENRE_GROUPS.calc.push("dewpoint", "parkingfee", "dofcalc");
+GENRE_GROUPS.text.push("haikucount");
+GENRE_GROUPS.money.push("otoshidama", "fukubukuro");
+GENRE_GROUPS.music.push("bpmdelay");
+// 2026-12-29: daily27 の棚割り
+GENRE_GROUPS.life.push("thawtime", "sobaamount");
+GENRE_GROUPS.calc.push("pipefreeze");
+// 2026-12-31: daily28 の棚割り
+GENRE_GROUPS.life.push("mochicalc");
+GENRE_GROUPS.calc.push("sunrise");
+GENRE_GROUPS.fun.push("karuta");
 
 const GENRE_OF: Record<string, string> = {};
 for (const [genre, ids] of Object.entries(GENRE_GROUPS)) {

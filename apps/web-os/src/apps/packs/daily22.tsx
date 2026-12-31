@@ -50,22 +50,47 @@ const addDays = (dateStr: string, days: number) => { const d = new Date(`${dateS
 
 /* ---------------- 記念日カウンター ---------------- */
 interface DayEvent { id: number; name: string; date: string; yearly: boolean }
+const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+/** Yearly occurrence in a given year; Feb 29 falls back to Feb 28 in non-leap years. */
+function occurrenceInYear(m: number, d: number, y: number): string {
+  const dd = m === 2 && d === 29 && !isLeap(y) ? 28 : d;
+  return `${y}-${pad2(m)}-${pad2(dd)}`;
+}
 function nextOccurrence(ev: DayEvent, today: string): string {
   if (!ev.yearly) return ev.date;
   const [, m, d] = ev.date.split("-").map(Number);
   const y = Number(today.slice(0, 4));
-  const cand = `${y}-${pad2(m)}-${pad2(d)}`;
-  return cand >= today ? cand : `${y + 1}-${pad2(m)}-${pad2(d)}`;
+  const cand = occurrenceInYear(m, d, y);
+  return cand >= today ? cand : occurrenceInYear(m, d, y + 1);
 }
+/** Next round-number milestone (100, 200, ... days since the start date). */
+function nextMilestone(ev: DayEvent, today: string): { days: number; date: string; until: number } | null {
+  const since = dayDiff(ev.date, today);
+  if (since < 0) return null;
+  const days = (Math.floor(since / 100) + 1) * 100;
+  const date = addDays(ev.date, days);
+  return { days, date, until: dayDiff(today, date) };
+}
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+const weekdayOf = (dateStr: string) => WEEKDAYS[new Date(`${dateStr}T00:00:00`).getDay()];
 export function DaycounterApp() {
   const [events, setEvents] = useLocal<DayEvent[]>("webos.daycounter.events.v1", []);
   const [form, setForm] = useState({ name: "", date: todayStr(), yearly: true });
+  const [query, setQuery] = useState("");
+  const [lastDeleted, setLastDeleted] = useState<DayEvent | null>(null);
   const today = todayStr();
   const rows = useMemo(() => events.map((ev) => {
     const next = nextOccurrence(ev, today);
-    return { ev, next, until: dayDiff(today, next), since: dayDiff(ev.date, today) };
-  }).sort((a, b) => a.until - b.until), [events, today]);
-  const nearest = rows[0];
+    const years = ev.yearly ? Number(next.slice(0, 4)) - Number(ev.date.slice(0, 4)) : 0;
+    return { ev, next, until: dayDiff(today, next), since: dayDiff(ev.date, today), years, milestone: nextMilestone(ev, today) };
+  }).sort((a, b) => {
+    // Upcoming first (soonest first); past one-off dates go last, most recent first.
+    const ap = a.until < 0, bp = b.until < 0;
+    if (ap !== bp) return ap ? 1 : -1;
+    return ap ? b.until - a.until : a.until - b.until;
+  }), [events, today]);
+  const visible = query.trim() ? rows.filter((r) => r.ev.name.includes(query.trim())) : rows;
+  const nearest = rows.find((r) => r.until >= 0);
   const thisMonth = rows.filter((r) => r.next.slice(0, 7) === today.slice(0, 7)).length;
   const add = () => {
     if (!form.name.trim() || !form.date) return;
@@ -89,16 +114,24 @@ export function DaycounterApp() {
         <Kpi k={t("今月の記念日")} v={`${fmtN(thisMonth)} ${t("件")}`} acc="sky" />
       </div>
       {events.length === 0 && <button className={BTN2} onClick={loadSample}>{t("サンプルを読み込む")}</button>}
+      {events.length > 0 && <input className={IN} placeholder={t("名前で絞り込む")} value={query} onChange={(e) => setQuery(e.target.value)} />}
+      {lastDeleted && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+          <span>{lastDeleted.name} {t("を削除しました")}</span>
+          <button className={BTN2} onClick={() => { setEvents((p) => [...p, lastDeleted]); setLastDeleted(null); }}>{t("元に戻す")}</button>
+        </div>
+      )}
+      {visible.length === 0 && events.length > 0 && <p className="text-xs text-slate-400">{t("絞り込みに一致する記念日がありません。")}</p>}
       <div className="space-y-2">
-        {rows.map((r) => (
+        {visible.map((r) => (
           <div key={r.ev.id} className="flex items-center justify-between gap-2 rounded-2xl bg-slate-800/60 p-3 ring-1 ring-slate-600">
             <div className="min-w-0">
               <div className="truncate font-semibold">{r.ev.name}</div>
-              <div className="text-xs text-slate-400">{r.ev.date}{r.ev.yearly ? ` ・ ${t("毎年")}` : ""} ・ {t("次は")} {r.next} ・ {t("開始から")} {fmtN(r.since)} {t("日")}</div>
+              <div className="text-xs text-slate-400">{r.ev.date}{r.ev.yearly ? ` ・ ${t("毎年")}` : ""} ・ {t("次は")} {r.next}（{weekdayOf(r.next)}）{r.years > 0 ? ` ・ ${fmtN(r.years)}${t("年目")}` : ""} ・ {t("開始から")} {fmtN(r.since)} {t("日")}{r.milestone ? ` ・ ${fmtN(r.milestone.days)}${t("日目")}（${r.milestone.date}）${t("まであと")} ${fmtN(r.milestone.until)}${t("日")}` : ""}</div>
             </div>
             <div className="shrink-0 text-right">
-              <div className="font-mono text-lg font-semibold">{r.until === 0 ? t("今日！") : `${t("あと")} ${fmtN(r.until)}${t("日")}`}</div>
-              <button className={BTN2} onClick={() => setEvents((p) => p.filter((x) => x.id !== r.ev.id))}>{t("削除")}</button>
+              <div className="font-mono text-lg font-semibold">{r.until === 0 ? t("今日！") : r.until > 0 ? `${t("あと")} ${fmtN(r.until)}${t("日")}` : `${fmtN(-r.until)}${t("日前")}`}</div>
+              <button className={BTN2} onClick={() => { setLastDeleted(r.ev); setEvents((p) => p.filter((x) => x.id !== r.ev.id)); }}>{t("削除")}</button>
             </div>
           </div>
         ))}
@@ -120,16 +153,24 @@ export function DaycounterApp() {
 /* ---------------- 睡眠サイクル計算 ---------------- */
 function timeToMin(s: string): number { const [h, m] = s.split(":").map(Number); return (h || 0) * 60 + (m || 0); }
 function minToTime(min: number): string { const v = ((min % 1440) + 1440) % 1440; return `${pad2(Math.floor(v / 60))}:${pad2(v % 60)}`; }
+interface SleepPlan { id: number; date: string; label: string }
 export function SleepcalcApp() {
   const [mode, setMode] = useLocal<"wake" | "sleep">("webos.sleepcalc.mode.v1", "wake");
   const [time, setTime] = useLocal<string>("webos.sleepcalc.time.v1", "07:00");
   const [latency, setLatency] = useLocal<number>("webos.sleepcalc.latency.v1", 15);
+  const [cycleMin, setCycleMin] = useLocal<number>("webos.sleepcalc.cycle.v1", 90);
+  const [plans, setPlans] = useLocal<SleepPlan[]>("webos.sleepcalc.plans.v1", []);
   const base = timeToMin(time || "07:00");
   const results = useMemo(() => [6, 5, 4, 3].map((cycles) => {
-    const sleepMin = cycles * 90;
+    const sleepMin = cycles * cycleMin;
     const at = mode === "wake" ? base - latency - sleepMin : base + latency + sleepMin;
     return { cycles, sleepMin, at: minToTime(at) };
-  }), [base, latency, mode]);
+  }), [base, latency, mode, cycleMin]);
+  const useNow = () => { const d = new Date(); setMode("sleep"); setTime(`${pad2(d.getHours())}:${pad2(d.getMinutes())}`); };
+  const savePlan = (r: { cycles: number; at: string }) => {
+    const label = mode === "wake" ? `${r.at} ${t("に寝る")} → ${time} ${t("に起きる")}（${r.cycles} ${t("サイクル")}）` : `${time} ${t("に寝る")} → ${r.at} ${t("に起きる")}（${r.cycles} ${t("サイクル")}）`;
+    setPlans((p) => [{ id: Date.now(), date: todayStr(), label }, ...p].slice(0, 20));
+  };
   const summary = [t("睡眠サイクル計算"), mode === "wake" ? `${t("起きたい時刻")}：${time}` : `${t("寝る時刻")}：${time}`, `${t("寝つくまでの時間")}：${fmtN(latency)}${t("分")}`, ...results.map((r) => `・${r.cycles} ${t("サイクル")}（${Math.floor(r.sleepMin / 60)}${t("時間")}${r.sleepMin % 60 ? ` ${r.sleepMin % 60}${t("分")}` : ""}）：${r.at}`)].join("\n");
   return (
     <div className={ROOT}>
@@ -138,6 +179,7 @@ export function SleepcalcApp() {
       <div className="flex flex-wrap gap-2">
         <button className={mode === "wake" ? BTN : BTN2} onClick={() => setMode("wake")}>{t("起きたい時刻から計算")}</button>
         <button className={mode === "sleep" ? BTN : BTN2} onClick={() => setMode("sleep")}>{t("寝る時刻から計算")}</button>
+        <button className={BTN2} onClick={useNow}>{t("今すぐ寝る場合で計算")}</button>
       </div>
       <div className="flex flex-wrap gap-2">
         <div>
@@ -148,19 +190,41 @@ export function SleepcalcApp() {
           <div className={LBL}>{t("寝つくまでの時間（分）")}</div>
           <input className={IN} type="number" min={0} max={120} step={5} value={latency} onChange={(e) => setLatency(Math.max(0, Math.min(120, parseInt(e.target.value) || 0)))} />
         </div>
+        <div>
+          <div className={LBL}>{t("1サイクルの長さ（分）")}</div>
+          <div className="flex gap-1">
+            {[80, 90, 100].map((v) => <button key={v} className={cycleMin === v ? BTN : BTN2} onClick={() => setCycleMin(v)}>{v}</button>)}
+          </div>
+        </div>
       </div>
       <div className="space-y-2">
         {results.map((r) => (
           <div key={r.cycles} className={`flex items-center justify-between rounded-2xl p-3 ring-1 ${r.cycles === 5 || r.cycles === 6 ? "bg-violet-500/15 ring-violet-400/40" : "bg-slate-800/60 ring-slate-600"}`}>
             <div>
               <div className="font-semibold">{r.cycles} {t("サイクル")}{(r.cycles === 5 || r.cycles === 6) ? ` ・ ${t("おすすめ")}` : ""}</div>
-              <div className="text-xs text-slate-400">{t("睡眠時間")}：{Math.floor(r.sleepMin / 60)}{t("時間")}{r.sleepMin % 60 ? ` ${r.sleepMin % 60}${t("分")}` : ""}</div>
+              <div className="text-xs text-slate-400">{t("睡眠時間")}：{Math.floor(r.sleepMin / 60)}{t("時間")}{r.sleepMin % 60 ? ` ${r.sleepMin % 60}${t("分")}` : ""} ・ {t("布団の中の時間")}：{Math.floor((r.sleepMin + latency) / 60)}{t("時間")}{(r.sleepMin + latency) % 60 ? ` ${(r.sleepMin + latency) % 60}${t("分")}` : ""}</div>
             </div>
-            <div className="font-mono text-2xl font-semibold">{r.at}</div>
+            <div className="shrink-0 text-right">
+              <div className="font-mono text-2xl font-semibold">{r.at}</div>
+              <button className={BTN2} onClick={() => savePlan(r)}>{t("この予定を記録")}</button>
+            </div>
           </div>
         ))}
       </div>
       <p className="text-xs text-slate-400">{mode === "wake" ? t("この時刻に布団に入ると、サイクルの切れ目で起きやすくなります。") : t("この時刻に起きると、サイクルの切れ目で起きやすくなります。")}</p>
+      {plans.length > 0 && (
+        <div>
+          <div className={LBL}>{t("記録した予定")}</div>
+          <div className="space-y-1 text-xs">
+            {plans.slice(0, 8).map((pl) => (
+              <div key={pl.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-800/50 px-2 py-1 ring-1 ring-slate-700">
+                <span><span className="text-slate-400">{pl.date}</span> ・ {pl.label}</span>
+                <button className={BTN2} onClick={() => setPlans((p) => p.filter((x) => x.id !== pl.id))}>{t("削除")}</button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <CopyBtn text={summary} label={t("結果をコピー")} />
     </div>
   );
@@ -217,6 +281,14 @@ export function DecisionwheelApp() {
     rafRef.current = requestAnimationFrame(tick);
   };
   const addEntry = () => { const v = input.trim(); if (!v) return; setEntries((p) => [...p, v]); setInput(""); };
+  const shuffle = () => setEntries((p) => { const a = [...p]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; });
+  const removeWinner = () => { setEntries((p) => { const i = p.indexOf(result); return i < 0 ? p : p.filter((_, ix) => ix !== i); }); setResult(""); };
+  const stats = useMemo(() => { const m = new Map<string, number>(); history.forEach((h) => m.set(h.result, (m.get(h.result) ?? 0) + 1)); return [...m.entries()].sort((a, b) => b[1] - a[1]); }, [history]);
+  const PRESETS: { label: string; items: string[] }[] = [
+    { label: t("昼ごはん"), items: [t("ラーメン"), t("カレー"), t("寿司"), t("パスタ"), t("そば"), t("定食")] },
+    { label: t("はい・いいえ"), items: [t("はい"), t("いいえ")] },
+    { label: t("数字1〜6"), items: ["1", "2", "3", "4", "5", "6"] },
+  ];
   const summary = [t("ルーレット決定"), `${t("候補")}：${entries.join("、")}`, result ? `${t("結果")}：${result}` : ""].filter(Boolean).join("\n");
   return (
     <div className={ROOT}>
@@ -227,7 +299,8 @@ export function DecisionwheelApp() {
         <canvas ref={canvasRef} width={260} height={260} className="max-w-full" />
         <button className={BTN} onClick={spin} disabled={spinning || entries.length < 2}>{spinning ? t("回転中…") : t("回す")}</button>
         {result && <div className="text-lg font-semibold">{t("結果")}：{result}</div>}
-        {result && <button className={BTN2} onClick={() => { setEntries((p) => p.filter((x) => x !== result)); setResult(""); }}>{t("この候補を外す")}</button>}
+        {result && <button className={BTN2} onClick={removeWinner}>{t("この候補を外す")}</button>}
+        {entries.length < 2 && <p className="text-xs text-slate-400">{t("候補を2つ以上登録すると回せます。")}</p>}
       </div>
       <div>
         <div className={LBL}>{t("候補")}</div>
@@ -239,7 +312,11 @@ export function DecisionwheelApp() {
         <div className="mt-2 flex gap-2">
           <input className={IN} placeholder={t("候補を追加")} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addEntry(); }} />
           <button className={BTN2} onClick={addEntry}>{t("追加")}</button>
-          <button className={BTN2} onClick={() => setEntries((p) => [...p].sort(() => Math.random() - 0.5))}>{t("シャッフル")}</button>
+          <button className={BTN2} onClick={shuffle}>{t("シャッフル")}</button>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-xs text-slate-400">{t("プリセット")}：</span>
+          {PRESETS.map((pr) => <button key={pr.label} className={BTN2} onClick={() => { setEntries(pr.items); setResult(""); }}>{pr.label}</button>)}
         </div>
       </div>
       {history.length > 0 && (
@@ -247,6 +324,10 @@ export function DecisionwheelApp() {
           <div className={LBL}>{t("最近の結果")}</div>
           <div className="space-y-1 text-xs">
             {history.slice(0, 8).map((h) => <div key={h.id} className="flex justify-between rounded-lg bg-slate-800/50 px-2 py-1 ring-1 ring-slate-700"><span className="text-slate-400">{h.date}</span><span className="font-semibold">{h.result}</span></div>)}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-400">{t("当選回数")}：{stats.map(([k, v]) => `${k} ${fmtN(v)}${t("回")}`).join(" ・ ")}</span>
+            <button className={BTN2} onClick={() => setHistory([])}>{t("履歴を消す")}</button>
           </div>
         </div>
       )}

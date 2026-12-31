@@ -49,17 +49,23 @@ type PathMode = "auto" | "wisp" | "relay";
 type BridgeMode = "browser" | "service" | "scratch" | "ocha";
 
 interface HostEndpoint {
-  id: "primary" | "fallback";
+  id: "primary" | "fallback" | "alt";
   label: string;
   url: string;
 }
 
 interface HostConfig {
-  endpoints: { primary: HostEndpoint; fallback: HostEndpoint };
+  endpoints: {
+    primary: HostEndpoint;
+    fallback: HostEndpoint;
+    alt?: HostEndpoint[];
+  };
   /** Device-held entitlement token mirrored from the shell (see
    * applyRxToken below); null when no entitlement is stored. */
   rxToken?: string | null;
   relayUrl: string;
+  relayUrls?: string[];
+  browseRelayUrls?: string[];
   /** General browsing relay URL (or "off") + the path mode the
    *  shell's Browser preference currently selects (2026-12-08).
    *  relay-core.mjs orders the request legs from these options;
@@ -105,6 +111,48 @@ const PARENT_ORIGINS = new Set([
   // (2026-12-11): a single-game site whose only job is opening
   // that game through this host (src/uwaki-site/).
   "https://934144ec86c3bfd60b6bb1c4f.pages.dev",
+  // GitHub Pages copy of the home flavor shell (2026-12-22): same
+  // build served from taturatu.github.io. It was missing here AND
+  // from the frame-ancestors in proxy-host.headers, so on real
+  // devices the browser refused to frame this host at all and the
+  // bridge init would have been dropped even if framed.
+  "https://taturatu.github.io",
+  // Firebase Hosting copy of the home flavor shell (2026-12-22).
+  "https://web-os-tatu.web.app",
+  "https://web-os-tatu.firebaseapp.com",
+  // Vercel Hosting copy of the home flavor shell (2026-12-23).
+  "https://stage-nine-psi.vercel.app",
+  // Hub / mirror domains serving the home flavor shell
+  // (2026-12-26..31). The shell embeds this host from whichever
+  // mirror the visitor landed on — including the /__ph fallback
+  // candidates in lib/proxyBridge — so every mirror origin must be
+  // accepted as a parent or init is silently dropped.
+  "https://tatu777.f5.si",
+  "https://tatu777.duckdns.org",
+  "https://tatu777.ndjp.net",
+  "https://tatu777.us.ci",
+  "https://tatu777.cc.cd",
+  "https://tatu777.invite-to.me",
+  "https://tatu777.eu1z.net",
+  "https://tatu777.podu.dev",
+  "https://tatu777.ddnsfree.com",
+  "https://ep1.tatu777.f5.si",
+  "https://ep2.tatu777.f5.si",
+  "https://ep3.tatu777.f5.si",
+  "https://ep4.tatu777.f5.si",
+  "https://tatu777.mooo.com",
+  "https://tatu777.kozow.com",
+  "https://tatu777.ddnsgeek.com",
+  "https://tatu777.gleeze.com",
+  "https://tatu777.bbroot.com",
+  "https://tatu777.ccwu.cc",
+  "https://tatu777.kz.ci",
+  "https://www.tatu777.dynv6.net",
+  "https://tatu777.pages.dev",
+  // Apps Script shell wrapper (script.google.com webapp embedding
+  // the home flavor; the shell document itself runs on this
+  // googleusercontent origin).
+  "https://n-33xtj3lqwmaa7sylzqjgnsv5tarmu4nb3zdeljq-0lu-script.googleusercontent.com",
   "http://localhost:5173",
   "http://localhost:5174",
 ]);
@@ -289,21 +337,40 @@ async function runSelection(): Promise<HostEndpoint> {
     /* gate unreachable — probes fail and the retry flow runs */
   }
   const { primary, fallback } = config!.endpoints;
-  if (primary.url === fallback.url) {
-    activeEndpoint = primary;
-    return primary;
+  // Fallback chain (2026-12-28): primary, fallback, then the same
+  // bridges through hub hosts (alt), probed in order until one
+  // opens. Remembered winner (by URL) is probed first.
+  const seen = new Set<string>();
+  const chain = [primary, fallback, ...(config!.endpoints.alt ?? [])].filter(
+    (e) => {
+      if (!/^wss?:\/\//.test(e.url) || seen.has(e.url)) return false;
+      seen.add(e.url);
+      return true;
+    },
+  );
+  try {
+    const remembered = localStorage.getItem("webos-proxy-host.wispEp");
+    const idx = remembered ? chain.findIndex((e) => e.url === remembered) : -1;
+    if (idx > 0) chain.unshift(chain.splice(idx, 1)[0]);
+  } catch {
+    /* storage unavailable */
   }
-  // Parallel probe (2026-12-30, mirrors lib/wisp.ts): both candidates
-  // are probed together and the higher-priority opener wins; bounded
-  // by one probe timeout instead of one per dead candidate.
-  const [primaryOk, fallbackOk] = await Promise.all([
-    probeEndpoint(primary.url),
-    probeEndpoint(fallback.url),
-  ]);
-  if (primaryOk) {
-    activeEndpoint = primary;
-  } else if (fallbackOk) {
-    activeEndpoint = fallback;
+  // Parallel probe batches (2026-12-30, mirrors lib/wisp.ts):
+  // highest-priority opener in the batch wins; bounded by one
+  // probe timeout per batch instead of one per dead candidate.
+  outer: for (let i = 0; i < chain.length; i += 4) {
+    const batch = chain.slice(i, i + 4);
+    const results = await Promise.all(batch.map((ep) => probeEndpoint(ep.url)));
+    const winner = batch[results.findIndex(Boolean)];
+    if (winner) {
+      activeEndpoint = winner;
+      try {
+        localStorage.setItem("webos-proxy-host.wispEp", winner.url);
+      } catch {
+        /* ignore */
+      }
+      break outer;
+    }
   }
   // Both unreachable: keep the current endpoint (or primary) — the
   // caller's retry logic surfaces the meaningful error.
@@ -311,7 +378,7 @@ async function runSelection(): Promise<HostEndpoint> {
   try {
     localStorage.setItem(
       SELECTION_KEY,
-      JSON.stringify({ id: activeEndpoint.id, at: Date.now() }),
+      JSON.stringify({ id: activeEndpoint.id, url: activeEndpoint.url, at: Date.now() }),
     );
   } catch {
     /* storage unavailable */
@@ -324,10 +391,16 @@ function selectEndpoint(opts?: { force?: boolean }): Promise<HostEndpoint> {
     try {
       const raw = localStorage.getItem(SELECTION_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as { id?: string; at?: number };
+        const parsed = JSON.parse(raw) as { id?: string; url?: string; at?: number };
         if (parsed.at && Date.now() - parsed.at < SELECTION_TTL_MS) {
+          const all = [
+            config!.endpoints.primary,
+            config!.endpoints.fallback,
+            ...(config!.endpoints.alt ?? []),
+          ];
           const hit =
-            parsed.id === "fallback" ? config!.endpoints.fallback : config!.endpoints.primary;
+            all.find((e) => parsed.url && e.url === parsed.url) ??
+            (parsed.id === "fallback" ? config!.endpoints.fallback : config!.endpoints.primary);
           activeEndpoint = hit;
           return Promise.resolve(hit);
         }
@@ -447,6 +520,14 @@ async function newConnection(): Promise<BareMuxConnection> {
 
 async function applyTransport(engine: TransportEngine): Promise<void> {
   await selectEndpoint();
+  // Never hand an empty/non-ws URL to the transport (epoxy's
+  // "The Websocket URL must use the ws:// or wss:// protocols"
+  // field failure, 2026-12-27 — the shell handed over an empty
+  // endpoint map after a failed gate issuance). Fail meaningfully
+  // so the shell's retry/auto-repair paths can act.
+  if (!activeEndpoint || !/^wss?:\/\//.test(activeEndpoint.url)) {
+    throw new Error("proxy gate session unavailable (no Wisp endpoint)");
+  }
   const transportPath = TRANSPORT_PATHS[engine];
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -458,7 +539,9 @@ async function applyTransport(engine: TransportEngine): Promise<void> {
             {
               wisp: gateConnectUrl(activeEndpoint!.url),
               relay: config!.relayUrl,
+              relayUrls: config!.relayUrls ?? [],
               browse: config!.browseRelayUrl,
+              browseUrls: config!.browseRelayUrls ?? [],
               pathMode: currentPathMode,
               relayToken: getGateToken() ?? undefined,
             },

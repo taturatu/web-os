@@ -111,6 +111,16 @@ export const APP_PACK: Record<string, string> = {
   daycounter: "daily22", sleepcalc: "daily22", decisionwheel: "daily22",
   // daily23
   postage: "daily23", karaokelist: "daily23", mahjongscore: "daily23",
+  // daily24
+  dewpoint: "daily24", parkingfee: "daily24", haikucount: "daily24",
+  // daily25
+  otoshidama: "daily25", dofcalc: "daily25", bpmdelay: "daily25",
+  // daily26
+  evrange: "daily26", bakerspercent: "daily26", fukubukuro: "daily26",
+  // daily27
+  thawtime: "daily27", pipefreeze: "daily27", sobaamount: "daily27",
+  // daily28
+  mochicalc: "daily28", sunrise: "daily28", karuta: "daily28",
     // newcalc (400本化)
   salary: "newcalc",   // newlife (400本化)
   medlog: "newlife", diary: "newlife", emergency: "newlife", trashday: "newlife",

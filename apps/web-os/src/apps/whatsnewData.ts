@@ -28,6 +28,13 @@
  * the 2026-12-03 listing rule, at feature-name level.
  */
 export const WHATS_NEW_NOTES: string[] = [
+  // 2026-12-31: browser domain fallback exception, plus recent OS
+  // capabilities that were missing from the notes.
+  "ブラウザの接続先がブロックされても、自動で次のドメインへ切り替わるようになりました",
+  "開発者モードがすべてのテーマで使えるようになりました",
+  "所有者証をワンタップで出せるようになりました",
+  "通知を小さな窓で確認できるようになりました",
+  "アプリの評価をカードから送れるようになりました",
   // 2026-12-18 (feature batch A): routines, the window power
   // policy and Spotlight history/event search — new OS
   // capabilities, announced at feature-name level only.

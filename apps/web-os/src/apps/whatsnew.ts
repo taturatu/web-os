@@ -67,7 +67,7 @@ export interface WhatsNew {
 }
 
 const WHATS_NEW_ALL: WhatsNew = {
-  release: "2026-12-05",
+  release: "2026-12-31",
   notes: WHATS_NEW_NOTES,
 };
 

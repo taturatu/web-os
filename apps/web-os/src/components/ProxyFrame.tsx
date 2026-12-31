@@ -8,12 +8,17 @@ import {
 import {
   attachHostChannel,
   BROWSE_URL,
+  BROWSE_URLS,
   getHostWispEndpoints,
+  orderedProxyOrigins,
   postToHost,
-  PROXY_HOST_URL,
+  PROXY_ORIGIN,
   RELAY_URL,
+  RELAY_URLS,
+  rememberProxyOrigin,
   type HostMessage,
 } from "../lib/proxyBridge";
+import { t } from "../lib/i18n";
 import {
   getPathMode,
   getTransportEngine,
@@ -27,9 +32,10 @@ import { trackProxyHostResult, trackProxyLeg } from "../lib/activityAnalytics";
 
 /**
  * ProxyFrame — the shell-side half of the origin-isolated proxy
- * (2026-11-27). Renders an iframe pointing at the proxy host page
- * (https://md6txy9qhkk6ygsna74zkik6s.pages.dev) and speaks the postMessage
- * protocol in lib/proxyBridge.ts. Everything the apps used to do by
+ * (2026-11-27). Renders an iframe pointing at a proxy host page
+ * (orderedProxyOrigins() candidates, tried in order until one
+ * reaches "ready"; the winner is remembered on-device) and speaks
+ * the postMessage protocol in lib/proxyBridge.ts. Everything the apps used to do by
  * reaching into a same-origin iframe (URL/title sync, UV error
  * detection, download hooks, find/reader/screenshot, engine control)
  * is now a command to, or an event from, the host page — the shell
@@ -148,6 +154,20 @@ interface PendingCall {
   timer: number;
 }
 
+/* Candidate watchdog (2026-12-31 fallback wiring): a candidate that
+ * does not even answer host-ready within ~9 s is treated as blocked
+ * (domain filtered / framing refused) and the next candidate is
+ * tried automatically. Once a host HAS answered, its boot tail
+ * (service-worker activation, endpoint probes, transport apply —
+ * prestage overlaps most of it, but a cold origin can still take
+ * well over 9 s) gets a longer grace before the candidate is given
+ * up on, so a slow-but-healthy host is not churned through the
+ * whole chain. A host-reported init error keeps the pre-existing
+ * behaviour first: one silent reload of the SAME candidate, and
+ * only a second error advances to the next candidate. */
+const HOST_ANSWER_TIMEOUT_MS = 9000;
+const HOST_READY_GRACE_MS = 21000;
+
 /* The device-held entitlement token (lib/rx stores it under this
  * RAW key) is mirrored to the proxy host so the host's own gate
  * issuance can present it and the bridges / Wisp workers can act
@@ -194,6 +214,27 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
   /** One silent host reload per error episode (see the state
    *  handler). */
   const errorRetriedRef = useRef(false);
+  /** Proxy-host fallback candidates for this mount, in try order
+   *  (remembered winner first; same-origin entries already filtered
+   *  by orderedProxyOrigins). Fixed per mount: a hard reset /
+   *  remount re-reads the remembered winner. */
+  const candidatesRef = useRef<string[] | null>(null);
+  if (!candidatesRef.current) {
+    const ordered = orderedProxyOrigins();
+    candidatesRef.current = ordered.length > 0 ? ordered : [PROXY_ORIGIN];
+  }
+  const candidateIdxRef = useRef(0);
+  /** Bumped per load attempt (candidate switch / silent reload) so
+   *  timers and in-flight init composition from a superseded
+   *  attempt can tell they are stale. */
+  const attemptRef = useRef(0);
+  const detachRef = useRef<(() => void) | null>(null);
+  const watchdogRef = useRef<number | null>(null);
+  const initFallbackRef = useRef<number | null>(null);
+  /** The current candidate's host page answered (host-ready or a
+   *  state report) — distinguishes a blocked origin from a slow
+   *  boot in the watchdog. */
+  const hostAnsweredRef = useRef(false);
   /** 2026-12-30 analytics gaps: proxy-host start time / once-per-episode flag. */
   const hostStartRef = useRef(0);
   const hostReportedRef = useRef(false);
@@ -210,7 +251,7 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
     postToHost(win, msg);
   };
 
-  const sendInit = () => {
+  const sendInit = (attempt: number = attemptRef.current) => {
     initSentRef.current = true;
     initUrlRef.current = propsRef.current.initialUrl;
     // The init message carries the host's Wisp endpoints, which
@@ -222,7 +263,13 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
     // runs, exactly like a Wisp outage.
     void ensureGate()
       .catch(() => undefined)
-      .then(() => postInit());
+      .then(() => {
+        // A candidate switch superseded this attempt while the gate
+        // session was being composed; the new attempt sends its own
+        // init (host-ready / 800 ms fallback), so do not post this
+        // stale one into the next candidate's host.
+        if (attempt === attemptRef.current) postInit();
+      });
   };
 
   const lastRxSentRef = useRef<string | null>(null);
@@ -247,6 +294,12 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
         // Wisp-independent second path. Same "off" pinning as the
         // native relay in the InstaBox-only flavor.
         browseRelayUrl: IS_INSTABOX_FLAVOR ? "off" : BROWSE_URL,
+        // Relay/browse candidate lists (2026-12-31): the host's
+        // relay legs can move to the next address when one is
+        // blocked. Empty in the InstaBox-only flavor so the arrays
+        // cannot bypass the "off" pinning above.
+        relayUrls: IS_INSTABOX_FLAVOR ? [] : RELAY_URLS,
+        browseRelayUrls: IS_INSTABOX_FLAVOR ? [] : BROWSE_URLS,
         pathMode: p.pathMode ?? getPathMode(),
         engine: p.initialEngine ?? getTransportEngine(),
         manualLock: hasManualEngineChoice(),
@@ -289,168 +342,260 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
+  function clearAttemptTimers() {
+    if (watchdogRef.current != null) window.clearTimeout(watchdogRef.current);
+    if (initFallbackRef.current != null) window.clearTimeout(initFallbackRef.current);
+    watchdogRef.current = null;
+    initFallbackRef.current = null;
+  }
+
+  /** The current candidate failed (watchdog expiry or a second
+   *  host-reported error): advance to the next candidate, or — when
+   *  the chain is exhausted — surface the conventional error state
+   *  (the caller's Retry remounts the frame and re-reads the
+   *  remembered winner). */
+  function failAttempt(surfaceError?: string) {
+    reportHostOutcome(false);
+    const candidates = candidatesRef.current ?? [PROXY_ORIGIN];
+    if (candidateIdxRef.current + 1 < candidates.length) {
+      errorRetriedRef.current = false;
+      phaseRef.current = "starting";
+      propsRef.current.onState?.("starting");
+      startAttempt(candidateIdxRef.current + 1, true);
+      return;
+    }
+    clearAttemptTimers();
+    phaseRef.current = "error";
+    propsRef.current.onState?.(
+      "error",
+      surfaceError ??
+        t("プロキシの起動がタイムアウトしました。「再試行」でもう一度試してください。"),
+    );
+  }
+
+  /** Load (or, for the first attempt, adopt the already-loading)
+   *  candidate `idx`: re-attach the validated channel for that
+   *  candidate's origin BEFORE pointing the frame at it, re-arm the
+   *  800 ms init fallback and the candidate watchdog. The iframe
+   *  element itself is never remounted here, so a persistent frame
+   *  keeps its identity across candidate switches and tab switches
+   *  alike. */
+  function startAttempt(idx: number, setSrc: boolean) {
+    const candidates = candidatesRef.current ?? [PROXY_ORIGIN];
+    const base = candidates[idx] ?? candidates[0];
+    candidateIdxRef.current = idx;
+    const attempt = ++attemptRef.current;
+    initSentRef.current = false;
+    hostAnsweredRef.current = false;
+    clearAttemptTimers();
+    // Each attempt gets its own host-outcome timing window.
     hostStartRef.current = Date.now();
     hostReportedRef.current = false;
-    const detach = attachHostChannel(win, nonceRef.current, (msg) => {
-      const p = propsRef.current;
-      switch (msg.type) {
-        case "host-ready":
-          sendInit();
-          break;
-        case "state": {
-          const phase = msg.phase as ProxyPhase;
-          // One silent host reload on an init error, before the
-          // error is surfaced: a cold Wisp endpoint (suspended box)
-          // can fail the host's first probe while a retry seconds
-          // later succeeds — the pre-isolation flow had equivalent
-          // resilience via the shell's starting watchdog. The budget
-          // resets whenever the host reaches "ready".
-          if (phase === "error" && !errorRetriedRef.current) {
-            errorRetriedRef.current = true;
-            initSentRef.current = false;
-            phaseRef.current = "starting";
-            p.onState?.("starting");
-            reportHostOutcome(false);
-            // Next attempt gets its own timing window.
-            hostStartRef.current = Date.now();
-            hostReportedRef.current = false;
-            const frame = iframeRef.current;
-            if (frame) frame.src = PROXY_HOST_URL;
-            break;
-          }
-          phaseRef.current = phase;
-          p.onState?.(phase, typeof msg.error === "string" ? msg.error : undefined);
-          if (phase === "ready") {
-            reportHostOutcome(true);
-            errorRetriedRef.current = false;
-            const waiters = readyWaitersRef.current;
-            readyWaitersRef.current = [];
-            for (const w of waiters) w();
-            // A URL change that landed while the host was starting
-            // was not navigable then — go there now.
-            const want = lastInitialUrlRef.current;
-            if (want && want !== initUrlRef.current) {
-              post({ ns: "webos-proxy", type: "navigate", nonce: nonceRef.current, url: want });
-            }
-          }
-          break;
-        }
-        case "open-tab":
-          if (typeof msg.url === "string" && /^https?:\/\//i.test(msg.url)) {
-            if (p.onOpenTab) {
-              p.onOpenTab(msg.url);
-            } else {
-              // No tab concept in this app: keep the user inside
-              // the OS by navigating this frame in place.
-              lastInitialUrlRef.current = msg.url;
-              post({ ns: "webos-proxy", type: "navigate", nonce: nonceRef.current, url: msg.url });
-            }
-          }
-          break;
-        case "nav":
-          if (typeof msg.realUrl === "string") {
-            p.onNav?.({
-              realUrl: msg.realUrl,
-              title: typeof msg.title === "string" ? msg.title : "",
-              textLen: typeof msg.textLen === "number" ? msg.textLen : 0,
-              commanded: !!msg.commanded,
-            });
-          }
-          break;
-        case "probe":
-          if (msg.probe && typeof msg.probe === "object") {
-            p.onProbe?.(msg.probe as unknown as ProxyProbe);
-          }
-          break;
-        case "download-link":
-          if (typeof msg.url === "string" && /^https?:\/\//i.test(msg.url)) {
-            // dl-cookie1: the host forwards the site's cookies too.
-            p.onDownloadLink?.(
-              msg.url,
-              typeof msg.cookie === "string" && msg.cookie ? msg.cookie : undefined,
-            );
-          }
-          break;
-        case "download-blob":
-          if (msg.blob instanceof Blob) {
-            p.onDownloadBlob?.(
-              typeof msg.name === "string" ? msg.name : "download",
-              msg.blob,
-            );
-          }
-          break;
-        case "save-blob":
-          if (msg.blob instanceof Blob) {
-            p.onSaveBlob?.(
-              typeof msg.name === "string" ? msg.name : "download",
-              msg.blob,
-              msg.bytes instanceof Uint8Array ? msg.bytes : undefined,
-            );
-          }
-          break;
-        case "relay-stats": {
-          // 2026-12-30 analytics gaps: aggregated relay leg counts from the
-          // proxy host (wisp / browse / fetch / hedge / fails). Numbers only.
-          const legs = msg.legs;
-          if (legs && typeof legs === "object") {
-            for (const [k, v] of Object.entries(legs as Record<string, unknown>)) {
-              if (typeof v === "number" && Number.isFinite(v) && v > 0) {
-                trackProxyLeg(k, true, v);
-              }
-            }
-          }
-          if (typeof msg.fails === "number" && Number.isFinite(msg.fails) && msg.fails > 0) {
-            trackProxyLeg("other", false, msg.fails);
-          }
-          break;
-        }
-        case "engine":
-          if (msg.engine === "epoxy" || msg.engine === "libcurl") {
-            const ep = msg.endpoint as ProxyEndpointInfo | undefined;
-            p.onEngine?.(msg.engine, ep ?? { id: "", label: "", url: "" });
-            const waiters = engineWaitersRef.current;
-            engineWaitersRef.current = [];
-            for (const w of waiters) w();
-          }
-          break;
-        case "find-result":
-        case "reader-result":
-        case "screenshot-result": {
-          const id = msg.id as number;
-          const pending = pendingRef.current.get(id);
-          if (!pending) break;
-          pendingRef.current.delete(id);
-          window.clearTimeout(pending.timer);
-          if (msg.type === "find-result") {
-            (pending.resolve as (v: boolean) => void)(!!msg.found);
-          } else if (msg.type === "reader-result") {
-            const text = typeof msg.text === "string" ? msg.text : "";
-            (pending.resolve as (v: { title: string; text: string } | null) => void)(
-              text ? { title: typeof msg.title === "string" ? msg.title : "", text } : null,
-            );
-          } else {
-            (pending.resolve as (v: Blob | null) => void)(
-              msg.blob instanceof Blob ? msg.blob : null,
-            );
-          }
-          break;
-        }
-        default:
-          break;
-      }
-    });
+    const frame = iframeRef.current;
+    const win = frame?.contentWindow;
+    if (!frame || !win) return;
+    detachRef.current?.();
+    detachRef.current = attachHostChannel(win, nonceRef.current, handleHostMessage, base);
+    if (setSrc) frame.src = `${base}/`;
     // If the host's ready ping raced past us (fast cache load before
     // the listener attached), send init unprompted — the host
     // validates our origin before accepting it.
-    const fallbackTimer = window.setTimeout(() => {
-      if (!initSentRef.current) sendInit();
+    initFallbackRef.current = window.setTimeout(() => {
+      if (attempt === attemptRef.current && !initSentRef.current) sendInit(attempt);
     }, 800);
+    watchdogRef.current = window.setTimeout(() => {
+      if (attempt !== attemptRef.current || phaseRef.current === "ready") return;
+      if (!hostAnsweredRef.current) {
+        failAttempt();
+        return;
+      }
+      // The host answered but has not reached "ready" yet: give its
+      // boot tail the grace window, then move on.
+      watchdogRef.current = window.setTimeout(() => {
+        if (attempt !== attemptRef.current || phaseRef.current === "ready") return;
+        failAttempt();
+      }, HOST_READY_GRACE_MS);
+    }, HOST_ANSWER_TIMEOUT_MS);
+  }
+
+  function handleHostMessage(msg: HostMessage) {
+    const p = propsRef.current;
+    switch (msg.type) {
+      case "host-ready":
+        hostAnsweredRef.current = true;
+        sendInit();
+        break;
+      case "state": {
+        const phase = msg.phase as ProxyPhase;
+        // One silent host reload on an init error, before the
+        // error is surfaced: a cold Wisp endpoint (suspended box)
+        // can fail the host's first probe while a retry seconds
+        // later succeeds — the pre-isolation flow had equivalent
+        // resilience via the shell's starting watchdog. The budget
+        // resets whenever the host reaches "ready".
+        if (phase === "starting") hostAnsweredRef.current = true;
+        if (phase === "error" && !errorRetriedRef.current) {
+          errorRetriedRef.current = true;
+          phaseRef.current = "starting";
+          p.onState?.("starting");
+          reportHostOutcome(false);
+          // Silent reload of the SAME candidate (existing
+          // behaviour); startAttempt re-arms the channel, the
+          // 800 ms init fallback and the watchdog for it.
+          startAttempt(candidateIdxRef.current, true);
+          break;
+        }
+        if (
+          phase === "error" &&
+          candidateIdxRef.current + 1 < (candidatesRef.current?.length ?? 1)
+        ) {
+          // Second error on this candidate: the silent reload did
+          // not heal it, so advance to the next candidate instead
+          // of surfacing the error yet.
+          failAttempt(typeof msg.error === "string" ? msg.error : undefined);
+          break;
+        }
+        // Terminal error (chain exhausted): disarm the watchdog so
+        // it cannot later overwrite this real error with a timeout.
+        if (phase === "error") clearAttemptTimers();
+        phaseRef.current = phase;
+        p.onState?.(phase, typeof msg.error === "string" ? msg.error : undefined);
+        if (phase === "ready") {
+          clearAttemptTimers();
+          reportHostOutcome(true);
+          errorRetriedRef.current = false;
+          // Remember the winning candidate so the next mount tries
+          // it first.
+          rememberProxyOrigin(
+            (candidatesRef.current ?? [PROXY_ORIGIN])[candidateIdxRef.current],
+          );
+          const waiters = readyWaitersRef.current;
+          readyWaitersRef.current = [];
+          for (const w of waiters) w();
+          // A URL change that landed while the host was starting
+          // was not navigable then — go there now.
+          const want = lastInitialUrlRef.current;
+          if (want && want !== initUrlRef.current) {
+            post({ ns: "webos-proxy", type: "navigate", nonce: nonceRef.current, url: want });
+          }
+        }
+        break;
+      }
+      case "open-tab":
+        if (typeof msg.url === "string" && /^https?:\/\//i.test(msg.url)) {
+          if (p.onOpenTab) {
+            p.onOpenTab(msg.url);
+          } else {
+            // No tab concept in this app: keep the user inside
+            // the OS by navigating this frame in place.
+            lastInitialUrlRef.current = msg.url;
+            post({ ns: "webos-proxy", type: "navigate", nonce: nonceRef.current, url: msg.url });
+          }
+        }
+        break;
+      case "nav":
+        if (typeof msg.realUrl === "string") {
+          p.onNav?.({
+            realUrl: msg.realUrl,
+            title: typeof msg.title === "string" ? msg.title : "",
+            textLen: typeof msg.textLen === "number" ? msg.textLen : 0,
+            commanded: !!msg.commanded,
+          });
+        }
+        break;
+      case "probe":
+        if (msg.probe && typeof msg.probe === "object") {
+          p.onProbe?.(msg.probe as unknown as ProxyProbe);
+        }
+        break;
+      case "download-link":
+        if (typeof msg.url === "string" && /^https?:\/\//i.test(msg.url)) {
+          // dl-cookie1: the host forwards the site's cookies too.
+          p.onDownloadLink?.(
+            msg.url,
+            typeof msg.cookie === "string" && msg.cookie ? msg.cookie : undefined,
+          );
+        }
+        break;
+      case "download-blob":
+        if (msg.blob instanceof Blob) {
+          p.onDownloadBlob?.(
+            typeof msg.name === "string" ? msg.name : "download",
+            msg.blob,
+          );
+        }
+        break;
+      case "save-blob":
+        if (msg.blob instanceof Blob) {
+          p.onSaveBlob?.(
+            typeof msg.name === "string" ? msg.name : "download",
+            msg.blob,
+            msg.bytes instanceof Uint8Array ? msg.bytes : undefined,
+          );
+        }
+        break;
+      case "relay-stats": {
+        // 2026-12-30 analytics gaps: aggregated relay leg counts from the
+        // proxy host (wisp / browse / fetch / hedge / fails). Numbers only.
+        const legs = msg.legs;
+        if (legs && typeof legs === "object") {
+          for (const [k, v] of Object.entries(legs as Record<string, unknown>)) {
+            if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+              trackProxyLeg(k, true, v);
+            }
+          }
+        }
+        if (typeof msg.fails === "number" && Number.isFinite(msg.fails) && msg.fails > 0) {
+          trackProxyLeg("other", false, msg.fails);
+        }
+        break;
+      }
+      case "engine":
+        if (msg.engine === "epoxy" || msg.engine === "libcurl") {
+          const ep = msg.endpoint as ProxyEndpointInfo | undefined;
+          p.onEngine?.(msg.engine, ep ?? { id: "", label: "", url: "" });
+          const waiters = engineWaitersRef.current;
+          engineWaitersRef.current = [];
+          for (const w of waiters) w();
+        }
+        break;
+      case "find-result":
+      case "reader-result":
+      case "screenshot-result": {
+        const id = msg.id as number;
+        const pending = pendingRef.current.get(id);
+        if (!pending) break;
+        pendingRef.current.delete(id);
+        window.clearTimeout(pending.timer);
+        if (msg.type === "find-result") {
+          (pending.resolve as (v: boolean) => void)(!!msg.found);
+        } else if (msg.type === "reader-result") {
+          const text = typeof msg.text === "string" ? msg.text : "";
+          (pending.resolve as (v: { title: string; text: string } | null) => void)(
+            text ? { title: typeof msg.title === "string" ? msg.title : "", text } : null,
+          );
+        } else {
+          (pending.resolve as (v: Blob | null) => void)(
+            msg.blob instanceof Blob ? msg.blob : null,
+          );
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  useEffect(() => {
+    // Adopt the frame already loading the first candidate (JSX src
+    // below); candidate switches and silent reloads go through
+    // startAttempt with setSrc.
+    startAttempt(0, false);
     return () => {
-      window.clearTimeout(fallbackTimer);
-      detach();
+      attemptRef.current += 1;
+      clearAttemptTimers();
+      detachRef.current?.();
+      detachRef.current = null;
       for (const pending of pendingRef.current.values()) {
         window.clearTimeout(pending.timer);
       }
@@ -541,7 +686,7 @@ const ProxyFrame = forwardRef<ProxyFrameHandle, ProxyFrameProps>(function ProxyF
   return (
     <iframe
       ref={iframeRef}
-      src={PROXY_HOST_URL}
+      src={`${candidatesRef.current?.[0] ?? PROXY_ORIGIN}/`}
       title={props.title}
       className={props.className}
       style={props.style}

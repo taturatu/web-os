@@ -1033,6 +1033,30 @@ export async function fetchFeedbackInbox(): Promise<FeedbackInbox> {
   };
 }
 
+/**
+ * POST /feedback/reply — owner reply to one feedback/rating record
+ * (2026-12-31). Same authorisation as fetchFeedbackInbox: the relay
+ * verifies the rx owner token (kind "o") server-side. The reply is
+ * stored against the record's dh and shown on the sender device as
+ * an OS notification on its next access. Returns false on any
+ * failure (including records sent before dh existed, which the
+ * relay stores as undeliverable).
+ */
+export async function replyToFeedback(id: string, text: string): Promise<boolean> {
+  const token = getRxToken();
+  if (!token) return false;
+  try {
+    const res = await gateFetch(relayEndpoint("/feedback/reply"), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-rx-token": token },
+      body: JSON.stringify({ id, text }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 /* ---------------- visit stats (owner, developer page) ---------------- */
 
 export interface VisitStatsSession {

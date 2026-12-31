@@ -15,6 +15,7 @@ import { initSwUpdates } from "./lib/swUpdate";
 import { initChunkRecovery } from "./lib/chunkRecovery";
 import { initErrorReporting } from "./lib/errorReporting";
 import { initActivityAnalytics } from "./lib/activityAnalytics";
+import { checkFeedbackReplies } from "./lib/feedbackReplies";
 import { initAppUpdates } from "./lib/appUpdates";
 import { initUpdatePrompt } from "./lib/updatePrompt";
 import { runSafeModeCleanupIfRequested } from "./lib/safeMode";
@@ -58,6 +59,12 @@ void (async () => {
   initActivityAnalytics();
   initAppUpdates();
   initUpdatePrompt();
+  // Owner replies to this device's feedback/ratings arrive as OS
+  // notifications (lib/feedbackReplies); checked once, shortly
+  // after boot so it never competes with startup.
+  window.setTimeout(() => {
+    void checkFeedbackReplies();
+  }, 5000);
 
   // Idle prestage of the proxy stack (gate PoW + Wisp probe +
   // transport/WASM init) so the first browser open does not pay
