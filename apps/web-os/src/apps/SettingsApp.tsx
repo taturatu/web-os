@@ -1522,6 +1522,9 @@ function ChromebookModeSection() {
   // ChromeOS-dedicated site (2026-12-09): the mode is the build's
   // identity and cannot be toggled off — show a static note instead
   // of a switch that would only reload back into the same mode.
+  // Hook is called unconditionally before the flavor check (rules of hooks;
+  // avoids a conditional hook call after an early return).
+  const cb = useChromebookMode();
   if (IS_CHROMEOS_FLAVOR) {
     return (
       <section className="mb-6">
@@ -1533,7 +1536,6 @@ function ChromebookModeSection() {
       </section>
     );
   }
-  const cb = useChromebookMode();
   const toggle = (on: boolean) => {
     if (on === cb) return;
     setChromebookMode(on);

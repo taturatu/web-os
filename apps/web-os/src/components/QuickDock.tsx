@@ -44,7 +44,11 @@ export default function QuickDock() {
   // Phone shell (≤480, or the narrow-window auto phone shell ≤640):
   // the dock row sits at the bottom (above the 56px hint bar), so the
   // pills are lifted above it instead of covering the dock (2026-12-30 QA).
-  const isMobile = useIsMobile() || useIsNarrowPhone();
+  // Both hooks unconditionally (React #310/#300: short-circuiting the
+  // second call changed the hook count at the 480px boundary).
+  const mobileWidth = useIsMobile();
+  const narrowPhone = useIsNarrowPhone();
+  const isMobile = mobileWidth || narrowPhone;
   const phoneShellActive = usePhoneShellActive();
   const phoneInApp = usePhoneShellInApp();
   // M-4: any non-minimized window on the active desk covers the dock

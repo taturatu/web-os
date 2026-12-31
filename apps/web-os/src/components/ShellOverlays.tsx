@@ -1602,7 +1602,11 @@ function ProBanner() {
   // fixed pill lands (bottom 4rem) and the banner covered the dock and
   // the QuickDock pills. The phone shell keeps its own chrome, so the
   // desktop fixture steps aside there.
-  const phoneShell = useIsMobile() || useIsNarrowPhone();
+  // Both hooks unconditionally (React #310/#300: short-circuiting the
+  // second call changed the hook count at the 480px boundary).
+  const mobileWidth = useIsMobile();
+  const narrowPhone = useIsNarrowPhone();
+  const phoneShell = mobileWidth || narrowPhone;
   if (!ready || pro || dismissed || coveredByWindow || phoneShell) return null;
   return (
     <div
@@ -1656,7 +1660,11 @@ export function UpdatePromptDialog() {
   // (2026-12-30 QA). Lift the stack to clear the dock: 108px on the
   // desktop (dock bottom 56 + 36 tall + gap), 176px on the phone shell
   // where the dock is lifted above the phone dock row (bottom 132).
-  const phoneShell = useIsMobile() || useIsNarrowPhone();
+  // Both hooks unconditionally (React #310/#300: short-circuiting the
+  // second call changed the hook count at the 480px boundary).
+  const mobileWidth = useIsMobile();
+  const narrowPhone = useIsNarrowPhone();
+  const phoneShell = mobileWidth || narrowPhone;
   return (
     <>
       <ProBanner />

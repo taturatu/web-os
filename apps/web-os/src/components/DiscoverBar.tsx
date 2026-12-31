@@ -53,7 +53,12 @@ export default function DiscoverBar({ inline = false }: DiscoverBarProps) {
   const wm = useWindowManager();
   const settings = useOsSettings();
   const theme = shellThemeOf(settings);
-  const phoneWidth = useIsMobile() || useIsNarrowPhone();
+  // Call both breakpoint hooks unconditionally: `useIsMobile() ||
+  // useIsNarrowPhone()` skipped the second hook while the first was true,
+  // so crossing the 480px boundary changed the hook count (React #310/#300).
+  const mobileWidth = useIsMobile();
+  const narrowPhone = useIsNarrowPhone();
+  const phoneWidth = mobileWidth || narrowPhone;
   // Clear each theme's own bottom chrome (bar / dock / shelf).
   // iPadOS also draws its own 「検索」 pill just above the Dock
   // (bottom 104px, ~32px tall) — sit above that pill (2026-12-30).

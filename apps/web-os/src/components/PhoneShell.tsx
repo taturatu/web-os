@@ -101,7 +101,11 @@ export default function PhoneShell({ renderApp, onExitToDesktop, variant = "gene
   // Phone-width only: go full-screen from the start (first tap). The
   // shell can also be mounted on wide screens via the persisted phone
   // mode, where fullscreen must never engage.
-  const isMobileWidth = useIsMobile() || useIsNarrowPhone();
+  // Both hooks unconditionally (React #310/#300: short-circuiting the
+  // second call changed the hook count at the 480px boundary).
+  const mobileWidth = useIsMobile();
+  const narrowPhone = useIsNarrowPhone();
+  const isMobileWidth = mobileWidth || narrowPhone;
   usePhoneAutoFullscreen(isMobileWidth);
   const settings = useOsSettings();
   const wallpaper = wallpaperOf(settings);
