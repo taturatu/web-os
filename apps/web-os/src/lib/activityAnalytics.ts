@@ -79,7 +79,9 @@ const THEME_SEEN_KEY = "webos.activity.themeSeen.v1"; // sessionStorage (themes 
 const THEME_KEY = "webos.activity.theme.v1"; // sessionStorage (active theme id)
 const CTX_SEEN_KEY = "webos.activity.ctxSeen.v1"; // sessionStorage (context dims already counted this tab session)
 
-const FLUSH_INTERVAL_MS = 30_000;
+// 2027-01-01 KV write quota: 30s -> 180s (terminal flush on hide/pagehide
+// still sends the tail; dwell/action totals are unchanged, just coarser).
+const FLUSH_INTERVAL_MS = 180_000;
 const MAX_BATCH_EVENTS = 120;
 const MAX_QUEUE_EVENTS = 400;
 const MAX_LOCAL_DAYS = 31;

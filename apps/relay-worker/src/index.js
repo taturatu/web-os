@@ -6,7 +6,7 @@
 // "This browser or app may not be secure" / the Drive product page,
 // Google Search returns the "unusual traffic" sorry page, and x.com
 // answers document requests with 403 + empty body. The same requests
-// over a native TLS stack pass (Node via the self-hosted Wisp path returned
+// over a native TLS stack pass (Node via the tatu Wisp path returned
 // the identifier UI and x.com's real HTML). This Worker terminates the
 // target connection with Cloudflare's fetch() — a native TLS stack —
 // for an allowlist of hosts, on behalf of the Web OS proxy transport.
@@ -25,6 +25,75 @@
 // the Wisp workers), and the target host must be on RELAY_HOSTS below.
 // Redirects are NOT followed here (redirect: "manual") — the client
 // (Ultraviolet) owns redirect handling, exactly as with Wisp.
+
+/* --- D1-backed KV-compatible store (2026-12-25, owner instruction
+ * "他も移したい"): all former SYNC_KV / FEEDBACK_KV records now live
+ * in D1 (webos-store, table kv_store(ns,k,v,exp)) so account,
+ * session, sync, AirDrop, push, Pro-code, feedback and rating writes
+ * no longer consume the KV daily write/list quota (D1 free tier:
+ * 100,000 rows written/day vs KV 1,000 writes/day). Existing KV
+ * records were migrated; the KV copies are left untouched as a
+ * fallback (used only when STORE_DB is unbound). TTL semantics are
+ * preserved via the exp column (epoch seconds, filtered on read). */
+function d1Store(db, ns) {
+  const nowS = () => Math.floor(Date.now() / 1000);
+  return {
+    async get(k) {
+      const r = await db
+        .prepare("SELECT v FROM kv_store WHERE ns=? AND k=? AND (exp IS NULL OR exp>?)")
+        .bind(ns, k, nowS())
+        .first();
+      return r ? r.v : null;
+    },
+    async put(k, v, opts) {
+      const exp =
+        opts && opts.expirationTtl
+          ? nowS() + opts.expirationTtl
+          : opts && opts.expiration
+            ? opts.expiration
+            : null;
+      await db
+        .prepare(
+          "INSERT INTO kv_store(ns,k,v,exp) VALUES(?,?,?,?) ON CONFLICT(ns,k) DO UPDATE SET v=excluded.v, exp=excluded.exp",
+        )
+        .bind(ns, k, String(v), exp)
+        .run();
+    },
+    async delete(k) {
+      await db.prepare("DELETE FROM kv_store WHERE ns=? AND k=?").bind(ns, k).run();
+    },
+    async list(opts = {}) {
+      const prefix = opts.prefix || "";
+      const limit = Math.min(opts.limit || 1000, 1000);
+      const after = opts.cursor || "";
+      const { results } = await db
+        .prepare(
+          "SELECT k FROM kv_store WHERE ns=? AND k>=? AND k>? AND (exp IS NULL OR exp>?) ORDER BY k LIMIT ?",
+        )
+        .bind(ns, prefix, after, nowS(), limit + 1)
+        .all();
+      const rows = (results || []).filter((r) => r.k.startsWith(prefix));
+      const page = rows.slice(0, limit);
+      const complete = rows.length <= limit;
+      return {
+        keys: page.map((r) => ({ name: r.k })),
+        list_complete: complete,
+        cursor: complete ? undefined : page[page.length - 1].k,
+      };
+    },
+  };
+}
+function syncStore(env) {
+  return env.STORE_DB ? d1Store(env.STORE_DB, "sync") : env.SYNC_KV;
+}
+function feedbackStore(env) {
+  return env.STORE_DB ? d1Store(env.STORE_DB, "feedback") : env.FEEDBACK_KV;
+}
+function activityStore(env) {
+  // D1 first (2026-12-30): activity batches arrive every ~30s per
+  // visitor, so KV writes would burn the daily quota fast.
+  return env.STORE_DB ? d1Store(env.STORE_DB, "activity") : env.ACTIVITY_KV || env.FEEDBACK_KV;
+}
 
 const RELAY_HOST_SUFFIXES = [
   // Google hosts were REMOVED on 2026-11-26 (user decision after the
@@ -222,7 +291,7 @@ const memLog = [];
 /*     routes demand the flag when the caller's Origin is gated.       */
 /*                                                                     */
 /* A verified issuance returns (a) a signed access token (30 min       */
-/* TTL; the issuance IP is recorded but not enforced — CGN rotation)   */
+/* TTL; no IP in the payload — not enforced, CGN rotation)   */
 /* and (b) the Wisp / bridge endpoint map for the caller's Origin.     */
 /* The endpoint addresses exist ONLY inside this gated response —      */
 /* the bundle ships just this issuer's address.                        */
@@ -257,23 +326,50 @@ const GATE_EP = {
  * no operator-identifying hostname readable in the client JS). */
 const LINUX_IMG_BASE = "https://web-os-linux-img.example.workers.dev";
 
+// Endpoint fallback chain (2026-12-28): the same bridges are also
+// reachable through hub hosts (/<__wisp>/<name>/ forwarding on
+// tatu777.f5.si + siblings + ddnsfree + tatu777.pages.dev), for
+// networks whose filter blocks workers.dev. Alt entries keep the
+// exact flavor pinning (same bridge name) — only the address the
+// client dials changes. ToS-restricted hub hosts never forward.
+const GATE_ALT_HOSTS = [
+  "tatu777.f5.si",
+  "ep1.tatu777.f5.si",
+  "ep2.tatu777.f5.si",
+  "ep3.tatu777.f5.si",
+  "ep4.tatu777.f5.si",
+  "tatu777.ddnsfree.com",
+  "tatu777.pages.dev",
+];
 function gateMapForOrigin(origin) {
   const ep = (id, label, url) => ({ id, label, url });
-  const pair = (primary, fallback) => ({ primary, fallback });
+  const nameOf = (url) => Object.keys(GATE_EP).find((k) => GATE_EP[k] === url) || null;
+  const pair = (primary, fallback) => {
+    const alt = [];
+    for (const base of [primary, fallback]) {
+      const name = nameOf(base.url);
+      if (!name) continue;
+      for (const host of GATE_ALT_HOSTS) {
+        alt.push(ep("alt", base.label, `wss://${host}/__wisp/${name}/wisp/`));
+      }
+    }
+    return { primary, fallback, alt };
+  };
   const main = {
     relay: true,
     linuxImg: LINUX_IMG_BASE,
     shell: pair(
-      ep("primary", "self-hosted", GATE_EP.bridge),
+      ep("primary", "tatu (InstaBox)", GATE_EP.bridge),
       ep("fallback", "Cloudflare Worker (予備)", GATE_EP.twin),
     ),
     host: pair(
-      ep("primary", "self-hosted", GATE_EP.bridge),
+      ep("primary", "tatu (InstaBox)", GATE_EP.bridge),
       ep("fallback", "Cloudflare Worker (予備)", GATE_EP.twin),
     ),
   };
   switch (origin) {
     case "https://web-os-8z3.pages.dev":
+    case "https://web-0s-8z3.pages.dev":
     // ChromeOS-dedicated edition (2026-12-09): main-aligned by
     // design — the same bridge pair (MUSE_POLICY=pro on the
     // bridge), the same residential exit rules as the main origin.
@@ -283,7 +379,7 @@ function gateMapForOrigin(origin) {
     case "http://127.0.0.1:8088":
       return main;
     case "https://ty0sz5mlwa3s6402p1shyuqtq.pages.dev":
-      // Lite edition: the same self-hosted route as main EXCEPT its own
+      // Lite edition: the same tatu route as main EXCEPT its own
       // bridge twin (web-os-wisp-litebridge, MUSE_POLICY=off).
       // Residential-exit flavor policy (2026-12-07, owner
       // instruction): the residential exit is reachable only from
@@ -294,11 +390,11 @@ function gateMapForOrigin(origin) {
         relay: true,
         linuxImg: LINUX_IMG_BASE,
         shell: pair(
-          ep("primary", "self-hosted", GATE_EP.litebridge),
+          ep("primary", "tatu (InstaBox)", GATE_EP.litebridge),
           ep("fallback", "Cloudflare Worker (予備)", GATE_EP.twin),
         ),
         host: pair(
-          ep("primary", "self-hosted", GATE_EP.litebridge),
+          ep("primary", "tatu (InstaBox)", GATE_EP.litebridge),
           ep("fallback", "Cloudflare Worker (予備)", GATE_EP.twin),
         ),
       };
@@ -320,30 +416,66 @@ function gateMapForOrigin(origin) {
         relay: true,
         linuxImg: LINUX_IMG_BASE,
         shell: pair(
-          ep("primary", "self-hosted (direct)", GATE_EP.litedirect),
-          ep("fallback", "self-hosted (direct)", GATE_EP.litedirect),
+          ep("primary", "tatu (InstaBox・direct)", GATE_EP.litedirect),
+          ep("fallback", "tatu (InstaBox・direct)", GATE_EP.litedirect),
         ),
         host: pair(
-          ep("primary", "self-hosted (direct)", GATE_EP.litedirect),
-          ep("fallback", "self-hosted (direct)", GATE_EP.litedirect),
+          ep("primary", "tatu (InstaBox・direct)", GATE_EP.litedirect),
+          ep("fallback", "tatu (InstaBox・direct)", GATE_EP.litedirect),
         ),
       };
     case "https://qbr7z6h9vvop1415ojbox6k8k.pages.dev":
+    // GitHub Pages mirror of this same edition (2026-12-22, owner
+    // request): the identical home-flavor build served from
+    // taturatu.github.io. Same endpoint map as the canonical origin
+    // below — it is the same edition, only the serving host differs.
+    case "https://taturatu.github.io":
+    // Firebase Hosting mirror of this same edition (2026-12-22,
+    // owner request): the identical home-flavor build served from
+    // web-os-tatu.web.app / web-os-tatu.firebaseapp.com. Same
+    // endpoint map as the canonical origin — same edition, only
+    // the serving host differs.
+    case "https://web-os-tatu.web.app":
+    case "https://web-os-tatu.firebaseapp.com":
+    // Vercel Hosting mirror of this same edition (2026-12-23,
+    // owner request): the identical home-flavor build served from
+    // stage-nine-psi.vercel.app. Same endpoint map as the canonical
+    // origin — same edition, only the serving host differs.
+    case "https://stage-nine-psi.vercel.app":
+    // Hub site copy of this same edition (2026-12-26): identical
+    // home-flavor build served under tatu777.f5.si/webos.
+    case "https://tatu777.f5.si":
+    case "https://tatu777.duckdns.org":
+    case "https://tatu777.ndjp.net":
+    case "https://tatu777.us.ci":
+    case "https://tatu777.cc.cd":
+    case "https://tatu777.invite-to.me":
+    case "https://tatu777.eu1z.net":
+    case "https://tatu777.podu.dev":
+    case "https://tatu777.ddnsfree.com":
+    case "https://tatu777.mooo.com":
+    case "https://ep1.tatu777.f5.si":
+    case "https://ep2.tatu777.f5.si":
+    case "https://ep3.tatu777.f5.si":
+    case "https://ep4.tatu777.f5.si":
+    // Apps Script shell edition (2026-12-29): same home-flavor build
+    // embedded in the Apps Script project; exact execution origin only.
+    case "https://n-33xtj3lqwmaa7sylzqjgnsv5tarmu4nb3zdeljq-0lu-script.googleusercontent.com":
     // Standalone proxy viewer for 「浮気した夫に全部吐かせる」
     // (2026-12-11, owner request): a single-game public site. It
     // takes the same Wisp pinning as the InstaBox-only edition
-    // below (self-hosted direct route, Cloudflare fallback) for its
+    // below (tatu direct route, Cloudflare fallback) for its
     // fallback legs; its first leg is the /browse relay (the
     // game preloads ~390 voice clips and was latency-bound on
     // Wisp), whose egress is Cloudflare — never the home/tablet
     // exit either way.
     case "https://934144ec86c3bfd60b6bb1c4f.pages.dev":
-      // InstaBox-only flavor: self-hosted bridge primary, Cloudflare Wisp
+      // InstaBox-only flavor: tatu bridge primary, Cloudflare Wisp
       // fallback (owner decision 2026-12-02, superseding the
-      // 2026-11-28 "no Cloudflare fallback" pinning: with self-hosted on a
-      // planned-suspend schedule, a self-hosted-only flavor is unreachable
+      // 2026-11-28 "no Cloudflare fallback" pinning: with tatu on a
+      // planned-suspend schedule, a tatu-only flavor is unreachable
       // for hours every day). Selection probes the primary first and
-      // falls back only when the self-hosted handshake fails; the fallback
+      // falls back only when the tatu handshake fails; the fallback
       // worker (web-os-wisp-homecf) terminates Wisp on Cloudflare,
       // so fallback traffic exits from Cloudflare — never via the
       // home connection. relay stays false: the native-TLS relay
@@ -352,11 +484,11 @@ function gateMapForOrigin(origin) {
         relay: false,
         linuxImg: LINUX_IMG_BASE,
         shell: pair(
-          ep("primary", "self-hosted", GATE_EP.home),
+          ep("primary", "tatu (InstaBox)", GATE_EP.home),
           ep("fallback", "Cloudflare Worker (予備)", GATE_EP.homecf),
         ),
         host: pair(
-          ep("primary", "self-hosted", GATE_EP.home),
+          ep("primary", "tatu (InstaBox)", GATE_EP.home),
           ep("fallback", "Cloudflare Worker (予備)", GATE_EP.homecf),
         ),
       };
@@ -449,13 +581,15 @@ async function gateUnseal(env, kind, sealed) {
 
 /**
  * Verify an access token for this request (signature + expiry).
- * The payload records the issuance IP for observability, but the
- * IP is deliberately NOT compared: measured in production, both
- * the sandbox egress and the owner's transix CGN rotate the
- * apparent source address between requests, so an IP-bound token
- * flapped between valid and invalid for genuine clients. Abuse
- * control rests on the signature, the 30-minute TTL, the per-IP
- * issuance caps and the bridges' flow dampers instead.
+ * The payload deliberately carries no IP and none is compared:
+ * measured in production, both the sandbox egress and the
+ * owner's transix CGN rotate the apparent source address between
+ * requests, so an IP-bound token flapped between valid and
+ * invalid for genuine clients — and since the token rides in a
+ * URL path, a recorded IP would leak to anyone seeing that URL
+ * (removed 2026-12-23). Abuse control rests on the signature,
+ * the 30-minute TTL, the per-IP issuance caps and the bridges'
+ * flow dampers instead.
  */
 async function gateTokenPayload(request, env) {
   const token = request.headers.get("x-proxy-token") || "";
@@ -538,9 +672,9 @@ async function unlockTokenIssue(env) {
 }
 
 async function unlockJtiRevoked(env, jti) {
-  if (!env.SYNC_KV || typeof jti !== "string" || jti.length === 0) return false;
+  if (!syncStore(env) || typeof jti !== "string" || jti.length === 0) return false;
   try {
-    return (await env.SYNC_KV.get(UNLOCK_REVOKE_PREFIX + jti)) !== null;
+    return (await syncStore(env).get(UNLOCK_REVOKE_PREFIX + jti)) !== null;
   } catch {
     return false;
   }
@@ -590,7 +724,7 @@ async function handleGateUnlockRevoke(request, env) {
   ) {
     return json(401, { ok: false, error: "unauthorized" });
   }
-  if (!env.SYNC_KV) {
+  if (!syncStore(env)) {
     return json(503, { ok: false, error: "revocation_store_unavailable" });
   }
   let body;
@@ -609,7 +743,7 @@ async function handleGateUnlockRevoke(request, env) {
   if (!/^[0-9a-f]{32}$/.test(jti)) {
     return json(400, { ok: false, error: "bad_jti" });
   }
-  await env.SYNC_KV.put(UNLOCK_REVOKE_PREFIX + jti, String(Date.now()), {
+  await syncStore(env).put(UNLOCK_REVOKE_PREFIX + jti, String(Date.now()), {
     expirationTtl: Math.floor(UNLOCK_TOKEN_TTL_MS / 1000) + 86400,
   });
   return json(200, { ok: true });
@@ -904,7 +1038,13 @@ async function handleGateRoute(request, env, cors, originOk, kind) {
       return new Response("proof of work not satisfied", { status: 401, headers: cors });
     }
     const exp = now + GATE_TOKEN_TTL_MS;
-    const tokenPayload = { v: 1, ip, iat: now, exp };
+    // No IP in the payload (2026-12-23): the token rides in the
+    // /pt/<token>/ URL path on WebSocket upgrades, so anything in
+    // the payload is readable by whoever sees that URL (history,
+    // logs, screenshots). The issuance IP was never compared by
+    // any validator (CGN rotation — see gateTokenPayload), so
+    // carrying it was pure exposure with no function.
+    const tokenPayload = { v: 1, iat: now, exp };
     if (unlocked) tokenPayload.g = 1;
     // Pro linkage (2026-12-05): a valid signed Pro token presented
     // at issuance is folded into the gate token so bridges / Wisp
@@ -965,6 +1105,7 @@ async function handleGateRoute(request, env, cors, originOk, kind) {
 
 const GATE_VERIFY_ORIGINS = [
   "https://web-os-8z3.pages.dev",
+  "https://web-0s-8z3.pages.dev",
   "https://ty0sz5mlwa3s6402p1shyuqtq.pages.dev",
   // ChromeOS-dedicated edition (2026-12-09): entry-gated like the
   // main edition (same GATE_PASSWORD / unlock token).
@@ -1079,6 +1220,7 @@ const MANIFEST_KEY_FLAVORS = [
   {
     origins: [
       "https://web-os-8z3.pages.dev",
+      "https://web-0s-8z3.pages.dev",
       "http://localhost:5173",
       "http://localhost:5174",
       "http://127.0.0.1:8088",
@@ -1112,7 +1254,35 @@ const MANIFEST_KEY_FLAVORS = [
     chunkPrevSecret: "CHUNK_KEY_CF_PREV",
   },
   {
-    origins: ["https://qbr7z6h9vvop1415ojbox6k8k.pages.dev"],
+    origins: [
+      "https://qbr7z6h9vvop1415ojbox6k8k.pages.dev",
+      // GitHub Pages mirror of this edition (2026-12-22): same build,
+      // same chunk keys, different serving host.
+      "https://taturatu.github.io",
+      // Firebase Hosting mirror of this edition (2026-12-22): same
+      // build, same chunk keys, different serving host.
+      "https://web-os-tatu.web.app",
+      "https://web-os-tatu.firebaseapp.com",
+      // Vercel Hosting mirror of this edition (2026-12-23): same
+      // build, same chunk keys, different serving host.
+      "https://stage-nine-psi.vercel.app",
+      // Hub site mirror of this edition (2026-12-26).
+      "https://tatu777.f5.si",
+      "https://tatu777.duckdns.org",
+      "https://tatu777.ndjp.net",
+      "https://tatu777.us.ci",
+      "https://tatu777.cc.cd",
+      "https://tatu777.invite-to.me",
+      "https://tatu777.eu1z.net",
+      "https://tatu777.podu.dev",
+      "https://tatu777.ddnsfree.com",
+      "https://tatu777.mooo.com",
+      "https://ep1.tatu777.f5.si",
+      "https://ep2.tatu777.f5.si",
+      "https://ep3.tatu777.f5.si",
+      "https://ep4.tatu777.f5.si",
+      "https://n-33xtj3lqwmaa7sylzqjgnsv5tarmu4nb3zdeljq-0lu-script.googleusercontent.com",
+    ],
     secret: "MANIFEST_KEY_HOME",
     gated: false,
     chunkSecret: "CHUNK_KEY_HOME",
@@ -1255,14 +1425,32 @@ async function handleManifestKey(request, env) {
    * (the measured case) are refused. When SYNC_KV is not bound the
    * route keeps its previous behaviour rather than failing closed
    * on a missing binding. */
-  if (env.SYNC_KV) {
+  if (syncStore(env)) {
     const cDigest = await sha256Gate(new TextEncoder().encode(String(body.c)));
     const cHex = [...cDigest].map((b) => b.toString(16).padStart(2, "0")).join("");
     const usedKey = `mkey-used:${cHex}`;
-    if (await env.SYNC_KV.get(usedKey)) {
+    // Store-outage hardening (2026-12-31): the single-use marker is
+    // best-effort. When the store is unavailable (e.g. the KV daily
+    // write quota is exhausted) a failed get/put must not turn key
+    // delivery into a 500 — the proof of work above and the per-IP
+    // bucket still gate issuance, so proceed and issue the key. A
+    // marker that IS readable still refuses a replay, exactly as
+    // before; only an unreadable/unwritable store degrades to the
+    // pre-single-use behaviour for the challenge's 3-minute life.
+    let alreadyRedeemed = false;
+    try {
+      alreadyRedeemed = !!(await syncStore(env).get(usedKey));
+    } catch {
+      /* marker unreadable: proceed with issuance */
+    }
+    if (alreadyRedeemed) {
       return json(401, { ok: false, error: "challenge_already_redeemed" });
     }
-    await env.SYNC_KV.put(usedKey, "1", { expirationTtl: 600 });
+    try {
+      await syncStore(env).put(usedKey, "1", { expirationTtl: 600 });
+    } catch {
+      /* marker unwritable (quota/outage): proceed with issuance */
+    }
   }
   const out = { ok: true, key: env[flavor.secret] };
   Object.assign(out, await chunkKeyFields(env, flavor));
@@ -2375,7 +2563,7 @@ async function accountSha256Hex(text) {
 /**
  * Account record lookup with case-insensitive uniqueness support
  * (2026-12-05): new accounts are stored under the lowercased key
- * acct/<lower> so "YourOwnerName" and "yourownername" cannot both register.
+ * acct/<lower> so "YourOwnerName" and "tachan5" cannot both register.
  * Accounts created before this change live under their exact-case
  * key, so reads fall back lowercased -> exact-case and existing
  * logins keep working.
@@ -2424,12 +2612,12 @@ async function accountSession(env, request) {
   const token = request.headers.get("x-account-token") || "";
   if (!token || token.length > 256) return null;
   const key = `sess/${await accountSha256Hex(token)}`;
-  const raw = await env.SYNC_KV.get(key);
+  const raw = await syncStore(env).get(key);
   if (!raw) return null;
   try {
     const sess = JSON.parse(raw);
     if (typeof sess.exp !== "number" || sess.exp <= Date.now()) {
-      await env.SYNC_KV.delete(key);
+      await syncStore(env).delete(key);
       return null;
     }
     return { accountId: String(sess.accountId || ""), key };
@@ -2529,10 +2717,10 @@ async function handleDropRoute(request, env, cors, originOk, sub) {
   if (!(await gateAccessOk(request, env))) {
     return new Response("unauthorized", { status: 401, headers: cors });
   }
-  if (!env.SYNC_KV) {
+  if (!syncStore(env)) {
     return json(503, { error: "drop_not_configured" });
   }
-  const kv = env.SYNC_KV;
+  const kv = syncStore(env);
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
   let body;
   try {
@@ -2821,7 +3009,7 @@ const PRO_PUBLIC_KEY_B64 =
   "MCowBQYDK2VwAyEAf3GUelxvH1k1qTV5eb3vtkInhHJYFadAh6F+ug5lfK0=";
 const PRO_TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const PRO_CAPS = { youtube: 10, tiktok: 30 };
-const PRO_FALLBACK_X_TASK_URL = "https://x.com/your-x-account/status/0000000000000000000";
+const PRO_FALLBACK_X_TASK_URL = "https://x.com/tata5357/status/2129173658203783644";
 const PRO_FALLBACK_SCRATCH_PROJECT_ID = "0000000000";
 const PRO_SCRATCH_AUTHOR = "YourOwnerName";
 /* Studio-diffusion task (owner instruction 2026-12-29, 6; the
@@ -2829,7 +3017,7 @@ const PRO_SCRATCH_AUTHOR = "YourOwnerName";
  * in at least this many studios. The relay counts via the public
  * API (author-namespace listing). */
 const PRO_SCRATCH_STUDIO_TARGET = 6;
-const PRO_RESERVED_ACCOUNT_LOWER = "yourownername";
+const PRO_RESERVED_ACCOUNT_LOWER = "tachan5";
 const SCRATCH_NAME_RE = /^[A-Za-z0-9_-]{3,32}$/;
 const X_NAME_RE = /^[A-Za-z0-9_]{1,15}$/;
 const X_REPLIES_TAPIS_BASE = "https://api.twitterapis.com/twitter/tweet/replies";
@@ -3216,7 +3404,7 @@ async function proCodeKey(code) {
 
 /** Issue a fresh one-time code. Returns { code, exp } or null. */
 async function proIssueCode(env) {
-  if (!env.SYNC_KV) return null;
+  if (!syncStore(env)) return null;
   let suffix = "";
   while (suffix.length < 4) {
     const bytes = new Uint8Array(8);
@@ -3232,7 +3420,7 @@ async function proIssueCode(env) {
   const code = `WOS-${suffix}`;
   const exp = Date.now() + PRO_CODE_TTL_MS;
   try {
-    await env.SYNC_KV.put(
+    await syncStore(env).put(
       await proCodeKey(code),
       JSON.stringify({ exp, used: 0 }),
       { expirationTtl: Math.ceil(PRO_CODE_TTL_MS / 1000) + 60 },
@@ -3245,10 +3433,10 @@ async function proIssueCode(env) {
 
 /** Look up a code record without changing it. */
 async function proCodeLookup(env, code) {
-  if (!env.SYNC_KV) return { state: "unavailable" };
+  if (!syncStore(env)) return { state: "unavailable" };
   let raw;
   try {
-    raw = await env.SYNC_KV.get(await proCodeKey(code));
+    raw = await syncStore(env).get(await proCodeKey(code));
   } catch {
     return { state: "unavailable" };
   }
@@ -3271,7 +3459,7 @@ async function proCodeConsume(env, code) {
   const { state, rec } = await proCodeLookup(env, code);
   if (state !== "ok") return false;
   try {
-    await env.SYNC_KV.put(
+    await syncStore(env).put(
       await proCodeKey(code),
       JSON.stringify({ ...rec, used: 1 }),
       {
@@ -3294,7 +3482,7 @@ async function proCodeRestore(env, code) {
   const { rec } = await proCodeLookup(env, code);
   if (!rec) return;
   try {
-    await env.SYNC_KV.put(
+    await syncStore(env).put(
       await proCodeKey(code),
       JSON.stringify({ ...rec, used: 0 }),
       {
@@ -3654,7 +3842,7 @@ async function handlePushRoute(request, env, cors, originOk, sub) {
     if (!secret || !timingSafeEqualStr(given, secret)) {
       return json(403, { error: "forbidden" });
     }
-    if (!env.SYNC_KV) {
+    if (!syncStore(env)) {
       return json(503, { error: "push_not_configured" });
     }
     let body;
@@ -3696,13 +3884,13 @@ async function handlePushRoute(request, env, cors, originOk, sub) {
     let nextCursor = null;
     let done = false;
     try {
-      const res = await env.SYNC_KV.list({
+      const res = await syncStore(env).list({
         prefix: "push/",
         cursor: startCursor,
         limit: PUSH_SEND_BATCH_SIZE,
       });
       for (const entry of res.keys || []) {
-        const raw = await env.SYNC_KV.get(entry.name);
+        const raw = await syncStore(env).get(entry.name);
         if (!raw) continue;
         let subscription;
         try {
@@ -3716,7 +3904,7 @@ async function handlePushRoute(request, env, cors, originOk, sub) {
         if (result.status >= 200 && result.status < 300) {
           sent++;
         } else if (result.dead) {
-          await env.SYNC_KV.delete(entry.name);
+          await syncStore(env).delete(entry.name);
           removed++;
         } else {
           failed++;
@@ -3753,7 +3941,7 @@ async function handlePushRoute(request, env, cors, originOk, sub) {
   if (!(await gateAccessOk(request, env))) {
     return new Response("unauthorized", { status: 401, headers: cors });
   }
-  if (!env.SYNC_KV) {
+  if (!syncStore(env)) {
     return json(503, { error: "push_not_configured" });
   }
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
@@ -3778,7 +3966,7 @@ async function handlePushRoute(request, env, cors, originOk, sub) {
       if (!pushValidSubscription(subscription)) {
         return json(400, { error: "bad_subscription" });
       }
-      await env.SYNC_KV.put(
+      await syncStore(env).put(
         await pushSubKey(subscription.endpoint),
         JSON.stringify({
           endpoint: subscription.endpoint,
@@ -3795,7 +3983,7 @@ async function handlePushRoute(request, env, cors, originOk, sub) {
     if (!endpoint) {
       return json(400, { error: "bad_endpoint" });
     }
-    await env.SYNC_KV.delete(await pushSubKey(endpoint));
+    await syncStore(env).delete(await pushSubKey(endpoint));
     return json(200, { ok: true });
   }
 
@@ -3976,7 +4164,11 @@ async function handleProRoute(request, env, cors, originOk, sub) {
     if (code && !(await proCodeConsume(env, code))) {
       return json(403, { error: "code_used", x, scratch });
     }
-    const issued = await proIssueToken(env, "tasks", String(body.scratchName));
+    const issued = await proIssueToken(
+      env,
+      "tasks",
+      String(body.scratchName),
+    );
     if (!issued) {
       if (code) await proCodeRestore(env, code);
       return json(503, { error: "signing_unavailable" });
@@ -3988,7 +4180,7 @@ async function handleProRoute(request, env, cors, originOk, sub) {
     if (request.method !== "POST") {
       return new Response("method not allowed", { status: 405, headers: cors });
     }
-    if (!env.SYNC_KV) {
+    if (!syncStore(env)) {
       return json(503, { error: "sync_not_configured" });
     }
     const sess = await accountSession(env, request);
@@ -4824,15 +5016,23 @@ export default {
       return handleGateRoute(request, env, cors, originOk, gateKind);
     }
 
-    // Feedback reply notification (2026-12-31): the owner replies
-    // to a feedback/rating record from the developer panel; the
-    // sender device (dh = SHA-256 of its deviceId, never the raw
-    // id) fetches replies on its next access and shows them as an
-    // OS notification. /feedback/reply is owner-only (rx kind
-    // "o", same authorisation as /feedback/inbox below);
-    // /feedback/replies only ever returns replies whose stored dh
-    // matches the caller's dh.
-    if (url.pathname === "/feedback/reply" || url.pathname === "/feedback/replies") {
+    // Anonymous session / repeat-visit counting (2026-12-25,
+    // owner instruction). The client keeps a random visitor id
+    // on-device and sends only its SHA-256 hex digest plus a
+    // local visit counter, first-visit day, flavor and a coarse
+    // UA class. Storage moved from SYNC_KV to D1 (webos-visits,
+    // 2026-12-25 owner instruction) so per-boot beacons no
+    // longer consume the KV daily write quota (D1 free tier:
+    // 100,000 rows written/day vs KV 1,000 writes/day).
+    // Tables: visits(h, f, l, c, fl, ua),
+    // visit_days(h, day, n). Existing KV visit/* records were
+    // migrated; the KV copies are left in place untouched.
+    // 2026-12-26 owner instruction: also keep one row per
+    // session in visit_sessions(id, h, ts, day, hour, ip, fl,
+    // ua, c) — ts is JST server time, ip is the connecting IP
+    // taken server-side (CF-Connecting-IP), never client-claimed.
+    // Session rows are pruned after 90 days. Still no UA string.
+    if (url.pathname === "/visit" || url.pathname === "/visit/stats") {
       if (request.method !== "POST") {
         return new Response("method not allowed", { status: 405, headers: cors });
       }
@@ -4842,20 +5042,15 @@ export default {
       if (!(await gateAccessOk(request, env))) {
         return new Response("unauthorized", { status: 401, headers: cors });
       }
-      const kv = env.FEEDBACK_KV;
-      if (!kv) {
-        return new Response("feedback storage not configured", {
+      const db = env.VISIT_DB;
+      if (!db) {
+        return new Response("visit storage not configured", {
           status: 503,
           headers: cors,
         });
       }
-      let body = {};
-      try {
-        body = JSON.parse((await request.text()).slice(0, 8192));
-      } catch {
-        return new Response("bad body", { status: 400, headers: cors });
-      }
-      if (url.pathname === "/feedback/reply") {
+      if (url.pathname === "/visit/stats") {
+        // Owner-only read, same authorisation as /feedback/inbox.
         const rxPayload = await proTokenPayload(
           request.headers.get("x-rx-token") || "",
         );
@@ -4865,55 +5060,209 @@ export default {
             headers: { "content-type": "application/json", ...cors },
           });
         }
-        const target = String(body?.id ?? "");
-        const text = String(body?.text ?? "").trim().slice(0, 1000);
-        if (!/^(fb|rating)\/[A-Za-z0-9-]+$/.test(target) || !text) {
-          return new Response("bad reply", { status: 400, headers: cors });
+        await db
+          .prepare(
+            "CREATE TABLE IF NOT EXISTS visit_sessions (" +
+              "id INTEGER PRIMARY KEY AUTOINCREMENT, h TEXT, ts TEXT, " +
+              "day TEXT, hour INTEGER, ip TEXT, fl TEXT, ua TEXT, c INTEGER, " +
+              "country TEXT, region TEXT, city TEXT, asn TEXT, org TEXT, " +
+              "ref TEXT, browser TEXT, os TEXT, lang TEXT, screen TEXT)",
+          )
+          .run();
+        for (const col of ["country","region","city","asn","org","ref","browser","os","lang","screen"]) {
+          try { await db.prepare("ALTER TABLE visit_sessions ADD COLUMN " + col + " TEXT").run(); } catch {}
         }
-        let rec = null;
-        try {
-          rec = JSON.parse((await kv.get(target)) || "null");
-        } catch {
-          /* unreadable record: treated as not found below */
+        const [totals, buckets, dailyRows, flavorRows, hourlyRows, recentRows, ipRows, countryRows, regionRows, refRows, browserRows, osRows, langRows, screenRows, orgRows, newRepeatRows] = await db.batch([
+          db.prepare(
+            "SELECT COUNT(*) AS u, COALESCE(SUM(c >= 2), 0) AS r, " +
+              "COALESCE(SUM(c), 0) AS t FROM visits",
+          ),
+          db.prepare(
+            "SELECT CASE WHEN c <= 1 THEN '1' WHEN c = 2 THEN '2' " +
+              "WHEN c <= 5 THEN '3-5' WHEN c <= 10 THEN '6-10' " +
+              "ELSE '11+' END AS b, COUNT(*) AS n FROM visits GROUP BY b",
+          ),
+          db.prepare(
+            "SELECT day, SUM(n) AS n FROM visit_days GROUP BY day " +
+              "ORDER BY day DESC LIMIT 60",
+          ),
+          db.prepare(
+            "SELECT fl, COUNT(*) AS n FROM visits WHERE fl <> '' GROUP BY fl",
+          ),
+          db.prepare(
+            "SELECT hour, COUNT(*) AS n FROM visit_sessions " +
+              "WHERE day >= date('now', '+9 hours', '-6 days') GROUP BY hour",
+          ),
+          db.prepare(
+            "SELECT ts, ip, fl, ua, c, country, region, city, org, ref, browser, os, lang, screen FROM visit_sessions " +
+              "ORDER BY id DESC LIMIT 50",
+          ),
+          db.prepare(
+            "SELECT ip, COUNT(*) AS n, COUNT(DISTINCT h) AS u " +
+              "FROM visit_sessions WHERE ip <> '' GROUP BY ip " +
+              "ORDER BY n DESC LIMIT 30",
+          ),
+          db.prepare("SELECT country AS k, COUNT(*) AS n FROM visit_sessions WHERE country <> '' GROUP BY country ORDER BY n DESC LIMIT 20"),
+          db.prepare("SELECT (country || ' ' || region) AS k, COUNT(*) AS n FROM visit_sessions WHERE region <> '' GROUP BY country, region ORDER BY n DESC LIMIT 20"),
+          db.prepare("SELECT ref AS k, COUNT(*) AS n FROM visit_sessions WHERE ref <> '' GROUP BY ref ORDER BY n DESC LIMIT 20"),
+          db.prepare("SELECT browser AS k, COUNT(*) AS n FROM visit_sessions WHERE browser <> '' GROUP BY browser ORDER BY n DESC"),
+          db.prepare("SELECT os AS k, COUNT(*) AS n FROM visit_sessions WHERE os <> '' GROUP BY os ORDER BY n DESC"),
+          db.prepare("SELECT lang AS k, COUNT(*) AS n FROM visit_sessions WHERE lang <> '' GROUP BY lang ORDER BY n DESC LIMIT 10"),
+          db.prepare("SELECT screen AS k, COUNT(*) AS n FROM visit_sessions WHERE screen <> '' GROUP BY screen ORDER BY n DESC"),
+          db.prepare("SELECT org AS k, COUNT(*) AS n FROM visit_sessions WHERE org <> '' GROUP BY org ORDER BY n DESC LIMIT 15"),
+          db.prepare(
+            "SELECT day, COALESCE(SUM(c <= 1), 0) AS nw, COALESCE(SUM(c > 1), 0) AS rp " +
+              "FROM visit_sessions GROUP BY day ORDER BY day DESC LIMIT 14",
+          ),
+        ]);
+        const t = totals.results[0] || { u: 0, r: 0, t: 0 };
+        const distribution = { "1": 0, "2": 0, "3-5": 0, "6-10": 0, "11+": 0 };
+        for (const row of buckets.results) distribution[row.b] = row.n;
+        const daily = {};
+        for (const row of [...dailyRows.results].reverse()) {
+          daily[row.day] = row.n;
         }
-        if (!rec) {
-          return new Response("not found", { status: 404, headers: cors });
-        }
-        const reply = {
-          id: `reply/${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
-          target,
-          dh: typeof rec.dh === "string" ? rec.dh : "",
-          text,
-          ts: Date.now(),
-        };
-        await kv.put(reply.id, JSON.stringify(reply));
+        const flavors = {};
+        for (const row of flavorRows.results) flavors[row.fl] = row.n;
+        const hourly = {};
+        for (const row of hourlyRows.results) hourly[row.hour] = row.n;
         return new Response(
-          JSON.stringify({ ok: true, id: reply.id, deliverable: !!reply.dh }),
+          JSON.stringify({
+            uniqueVisitors: t.u,
+            repeatVisitors: t.r,
+            totalSessions: t.t,
+            distribution,
+            daily,
+            flavors,
+            hourly,
+            recent: recentRows.results,
+            ips: ipRows.results,
+            countries: Object.fromEntries(countryRows.results.map((r) => [r.k, r.n])),
+            regions: Object.fromEntries(regionRows.results.map((r) => [r.k, r.n])),
+            refs: Object.fromEntries(refRows.results.map((r) => [r.k, r.n])),
+            browsers: Object.fromEntries(browserRows.results.map((r) => [r.k, r.n])),
+            oses: Object.fromEntries(osRows.results.map((r) => [r.k, r.n])),
+            langs: Object.fromEntries(langRows.results.map((r) => [r.k, r.n])),
+            screens: Object.fromEntries(screenRows.results.map((r) => [r.k, r.n])),
+            orgs: Object.fromEntries(orgRows.results.map((r) => [r.k, r.n])),
+            newRepeat: Object.fromEntries(
+              [...newRepeatRows.results].reverse().map((r) => [r.day, { new: r.nw, repeat: r.rp }]),
+            ),
+          }),
           { headers: { "content-type": "application/json", ...cors } },
         );
       }
-      const dh = String(body?.dh ?? "");
-      if (!/^[0-9a-f]{64}$/.test(dh)) {
-        return new Response("bad dh", { status: 400, headers: cors });
+      let data;
+      try {
+        const text = await request.text();
+        if (text.length > 1024) throw new Error("too large");
+        data = JSON.parse(text);
+      } catch {
+        return new Response("bad visit body", { status: 400, headers: cors });
       }
-      const replies = [];
-      let cursor;
-      do {
-        const page = await kv.list({ prefix: "reply/", cursor, limit: 200 });
-        for (const k of page.keys || []) {
-          try {
-            const r = JSON.parse((await kv.get(k.name)) || "null");
-            if (r && r.dh === dh) {
-              replies.push({ id: r.id, target: r.target, text: r.text, ts: r.ts });
-            }
-          } catch {
-            /* skip unreadable reply records */
-          }
-        }
-        cursor = page.list_complete ? undefined : page.cursor;
-      } while (cursor);
-      replies.sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0));
-      return new Response(JSON.stringify({ replies: replies.slice(0, 20) }), {
+      const h = String(data?.h ?? "");
+      if (!/^[0-9a-f]{64}$/.test(h)) {
+        return new Response("bad visit id", { status: 400, headers: cors });
+      }
+      const jst = new Date(Date.now() + 9 * 3600 * 1000);
+      const day = jst.toISOString().slice(0, 10); // JST day (owner instruction 2026-12-26; was UTC)
+      const ts = jst.toISOString().slice(0, 19).replace("T", " "); // JST timestamp
+      const hour = jst.getUTCHours();
+      const ip = String(
+        request.headers.get("cf-connecting-ip") ||
+          (request.headers.get("x-forwarded-for") || "").split(",")[0] ||
+          "",
+      ).trim().slice(0, 64);
+      const cf = request.cf || {};
+      const clean = (v, n) => String(v ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, n);
+      const country = clean(cf.country, 8);
+      const region = clean(cf.region, 64);
+      const city = clean(cf.city, 64);
+      const asn = cf.asn ? String(cf.asn).slice(0, 16) : "";
+      const org = clean(cf.asOrganization, 96);
+      const ref = clean(data?.ref, 128).toLowerCase();
+      const browser = clean(data?.browser, 24);
+      const osName = clean(data?.os, 24);
+      const lang = clean(data?.lang, 16);
+      const screen = clean(data?.screen, 24);
+      const rec = await db
+        .prepare("SELECT f, c, fl, ua FROM visits WHERE h = ?")
+        .bind(h)
+        .first();
+      const clientCount = Number(data?.count);
+      const first = /^\d{4}-\d{2}-\d{2}$/.test(String(data?.first ?? ""))
+        ? String(data.first)
+        : day;
+      const prevC = rec && typeof rec.c === "number" ? rec.c : 0;
+      // Idempotent retry: the client counter only advances on a
+      // genuinely new session, so a beacon whose count is
+      // already recorded is a retry / duplicate delivery.
+      if (
+        Number.isInteger(clientCount) &&
+        clientCount > 0 &&
+        clientCount <= prevC
+      ) {
+        return new Response(JSON.stringify({ ok: true, deduped: true }), {
+          headers: { "content-type": "application/json", ...cors },
+        });
+      }
+      // The client counter is authoritative for the total (it
+      // survives dropped beacons); never let it go backwards.
+      const c = Math.max(
+        prevC + 1,
+        Number.isInteger(clientCount) && clientCount > 0 ? clientCount : 0,
+      );
+      const f = rec?.f && rec.f < first ? rec.f : first;
+      const flIn = String(data?.flavor ?? "").slice(0, 16);
+      const fl = /^[a-z]+$/.test(flIn) ? flIn : rec?.fl || "";
+      const uaIn = String(data?.ua ?? "");
+      const ua =
+        uaIn === "desktop" || uaIn === "mobile" || uaIn === "tablet"
+          ? uaIn
+          : rec?.ua || "";
+      await db
+        .prepare(
+          "CREATE TABLE IF NOT EXISTS visit_sessions (" +
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, h TEXT, ts TEXT, " +
+            "day TEXT, hour INTEGER, ip TEXT, fl TEXT, ua TEXT, c INTEGER, " +
+            "country TEXT, region TEXT, city TEXT, asn TEXT, org TEXT, " +
+            "ref TEXT, browser TEXT, os TEXT, lang TEXT, screen TEXT)",
+        )
+        .run();
+      for (const col of ["country","region","city","asn","org","ref","browser","os","lang","screen"]) {
+        try { await db.prepare("ALTER TABLE visit_sessions ADD COLUMN " + col + " TEXT").run(); } catch {}
+      }
+      await db.batch([
+        db
+          .prepare(
+            "INSERT INTO visit_sessions (h, ts, day, hour, ip, fl, ua, c, country, region, city, asn, org, ref, browser, os, lang, screen) " +
+              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          )
+          .bind(h, ts, day, hour, ip, fl, ua, c, country, region, city, asn, org, ref, browser, osName, lang, screen),
+        db.prepare(
+          "DELETE FROM visit_sessions WHERE day < date('now', '+9 hours', '-90 days')",
+        ),
+        db
+          .prepare(
+            "INSERT INTO visits (h, f, l, c, fl, ua) VALUES (?, ?, ?, ?, ?, ?) " +
+              "ON CONFLICT(h) DO UPDATE SET f = excluded.f, l = excluded.l, " +
+              "c = excluded.c, fl = excluded.fl, ua = excluded.ua",
+          )
+          .bind(h, f, day, c, fl, ua),
+        db
+          .prepare(
+            "INSERT INTO visit_days (h, day, n) VALUES (?, ?, 1) " +
+              "ON CONFLICT(h, day) DO UPDATE SET n = n + 1",
+          )
+          .bind(h, day),
+        // Keep the day map bounded (most recent 90 days).
+        db
+          .prepare(
+            "DELETE FROM visit_days WHERE h = ? AND day < date('now', '+9 hours', '-90 days')",
+          )
+          .bind(h),
+      ]);
+      return new Response(JSON.stringify({ ok: true }), {
         headers: { "content-type": "application/json", ...cors },
       });
     }
@@ -4927,6 +5276,44 @@ export default {
     // the usual gate token. The FEEDBACK_READ_KEY never ships in
     // the client bundle. Read-only: deletes stay on the key-gated
     // GET/DELETE route below.
+    // Feedback reply notification (2026-12-31): owner replies to a
+    // feedback/rating record; the sender device (dh = SHA-256 of its
+    // deviceId, never the raw id) fetches replies on next access.
+    if (url.pathname === "/feedback/reply" || url.pathname === "/feedback/replies") {
+      if (request.method !== "POST") return new Response("method not allowed", { status: 405, headers: cors });
+      if (!originOk) return new Response("forbidden origin", { status: 403, headers: cors });
+      if (!(await gateAccessOk(request, env))) return new Response("unauthorized", { status: 401, headers: cors });
+      const kv = feedbackStore(env);
+      if (!kv) return new Response("feedback storage not configured", { status: 503, headers: cors });
+      let body = {};
+      try { body = JSON.parse((await request.text()).slice(0, 8192)); } catch { return new Response("bad body", { status: 400, headers: cors }); }
+      if (url.pathname === "/feedback/reply") {
+        const rxPayload = await proTokenPayload(request.headers.get("x-rx-token") || "");
+        if (!rxPayload || rxPayload.k !== "o") return new Response(JSON.stringify({ error: "not_owner" }), { status: 403, headers: { "content-type": "application/json", ...cors } });
+        const target = String(body?.id ?? "");
+        const text = String(body?.text ?? "").trim().slice(0, 1000);
+        if (!/^(fb|rating)\/[A-Za-z0-9-]+$/.test(target) || !text) return new Response("bad reply", { status: 400, headers: cors });
+        let rec = null;
+        try { rec = JSON.parse((await kv.get(target)) || "null"); } catch {}
+        if (!rec) return new Response("not found", { status: 404, headers: cors });
+        const reply = { id: `reply/${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, target, dh: typeof rec.dh === "string" ? rec.dh : "", text, ts: Date.now() };
+        await kv.put(reply.id, JSON.stringify(reply));
+        return new Response(JSON.stringify({ ok: true, id: reply.id, deliverable: !!reply.dh }), { headers: { "content-type": "application/json", ...cors } });
+      }
+      const dh = String(body?.dh ?? "");
+      if (!/^[0-9a-f]{64}$/.test(dh)) return new Response("bad dh", { status: 400, headers: cors });
+      const replies = [];
+      let cursor;
+      do {
+        const page = await kv.list({ prefix: "reply/", cursor, limit: 200 });
+        for (const k of page.keys || []) {
+          try { const r = JSON.parse((await kv.get(k.name)) || "null"); if (r && r.dh === dh) replies.push({ id: r.id, target: r.target, text: r.text, ts: r.ts }); } catch {}
+        }
+        cursor = page.list_complete ? undefined : page.cursor;
+      } while (cursor);
+      replies.sort((a, b) => b.ts - a.ts);
+      return new Response(JSON.stringify({ replies: replies.slice(0, 20) }), { headers: { "content-type": "application/json", ...cors } });
+    }
     if (url.pathname === "/feedback/inbox") {
       if (request.method !== "POST") {
         return new Response("method not allowed", { status: 405, headers: cors });
@@ -4946,7 +5333,7 @@ export default {
           headers: { "content-type": "application/json", ...cors },
         });
       }
-      const kv = env.FEEDBACK_KV;
+      const kv = feedbackStore(env);
       if (!kv) {
         return new Response("feedback storage not configured", {
           status: 503,
@@ -4968,7 +5355,7 @@ export default {
     // but are stored under the "rating/" KV prefix and returned in
     // a separate `ratings` array — see the POST branch below.
     if (url.pathname === "/feedback") {
-      const kv = env.FEEDBACK_KV;
+      const kv = feedbackStore(env);
       if (!kv) {
         return new Response("feedback storage not configured", {
           status: 503,
@@ -5009,10 +5396,8 @@ export default {
         // improvement note. The client-generated id doubles as the
         // KV key suffix, which makes re-sends idempotent (a retry
         // after a lost response overwrites the same record instead
-        // of duplicating it). No UA is stored for ratings — just
-        // app, score, version, timestamps and (2026-12-31) dh, the
-        // SHA-256 of the sender device id, so an owner reply can be
-        // delivered back to that device (see /feedback/reply).
+        // of duplicating it). No UA / device info is stored for
+        // ratings — just app, score, version and timestamps.
         if (data?.kind === "rating") {
           const appId = String(data?.appId ?? "").slice(0, 64);
           const score = data?.score;
@@ -5033,9 +5418,7 @@ export default {
             score,
             appVersion: String(data?.appVersion ?? "").slice(0, 16),
             buildId: String(data?.buildId ?? "").slice(0, 128),
-            ...(typeof data?.dh === "string" && /^[0-9a-f]{64}$/.test(data.dh)
-              ? { dh: data.dh }
-              : {}),
+            ...(typeof data?.dh === "string" && /^[0-9a-f]{64}$/.test(data.dh) ? { dh: data.dh } : {}),
           };
           // Optional low-rating reason (2026-12-02): the prompt only
           // offers the field at score 1–2 and the client only sends
@@ -5044,6 +5427,26 @@ export default {
           if (score <= 2 && typeof data?.comment === "string") {
             const comment = data.comment.trim().slice(0, 1000);
             if (comment) record.comment = comment;
+          }
+          // KV write reduction (2026-12-25): an identical re-send
+          // (retry after a lost response) overwrites the same
+          // record; skip the put when nothing but ts would change.
+          // A changed comment/score still writes, as before.
+          try {
+            const existing = JSON.parse((await kv.get(id)) || "null");
+            if (
+              existing &&
+              existing.appId === record.appId &&
+              existing.score === record.score &&
+              existing.at === record.at &&
+              (existing.comment || "") === (record.comment || "")
+            ) {
+              return new Response(JSON.stringify({ ok: true, id, deduped: true }), {
+                headers: { "content-type": "application/json", ...cors },
+              });
+            }
+          } catch {
+            /* unreadable existing record: fall through and write */
           }
           await kv.put(id, JSON.stringify(record));
           return new Response(JSON.stringify({ ok: true, id }), {
@@ -5070,11 +5473,7 @@ export default {
             ? { priority: data.priority.slice(0, 16) }
             : {}),
           buildId: String(data?.buildId ?? "").slice(0, 128),
-          // 2026-12-31: dh (SHA-256 of the sender device id) so an
-          // owner reply can be delivered back (see /feedback/reply).
-          ...(typeof data?.dh === "string" && /^[0-9a-f]{64}$/.test(data.dh)
-            ? { dh: data.dh }
-            : {}),
+          ...(typeof data?.dh === "string" && /^[0-9a-f]{64}$/.test(data.dh) ? { dh: data.dh } : {}),
           ua: (request.headers.get("user-agent") || "").slice(0, 200),
         };
         // Optional image attachment (feedback): store only a valid
@@ -5133,7 +5532,7 @@ export default {
       if (!(await gateAccessOk(request, env))) {
         return new Response("unauthorized", { status: 401, headers: cors });
       }
-      const kv = env.ACTIVITY_KV || env.FEEDBACK_KV;
+      const kv = activityStore(env);
       if (!kv) {
         return new Response("activity storage not configured", { status: 503, headers: cors });
       }
@@ -5213,7 +5612,16 @@ export default {
       try {
         await kv.put(id, JSON.stringify(record), { expirationTtl: 90 * 24 * 60 * 60 });
       } catch {
-        await kv.put(id, JSON.stringify(record));
+        try {
+          await kv.put(id, JSON.stringify(record));
+        } catch {
+          // Store-outage hardening (2026-12-31): analytics is
+          // best-effort — a failed save (e.g. KV write quota
+          // exhausted) must not surface as a 500 to the client.
+          return new Response(JSON.stringify({ ok: true, stored: false }), {
+            headers: { "content-type": "application/json", ...cors },
+          });
+        }
       }
       return new Response(JSON.stringify({ ok: true, id }), {
         headers: { "content-type": "application/json", ...cors },
@@ -5240,7 +5648,7 @@ export default {
           headers: { "content-type": "application/json", ...cors },
         });
       }
-      const kv = env.ACTIVITY_KV || env.FEEDBACK_KV;
+      const kv = activityStore(env);
       if (!kv) {
         return new Response("activity storage not configured", { status: 503, headers: cors });
       }
@@ -5769,15 +6177,15 @@ export default {
         return new Response("method not allowed", { status: 405, headers: cors });
       }
       if (!originOk) {
-        return new Response("forbidden origin", { status: 403, headers: cors });
+        return json(403, { error: "forbidden_origin" });
       }
       if (!(await gateAccessOk(request, env))) {
-        return new Response("unauthorized", { status: 401, headers: cors });
+        return json(401, { error: "gate_unauthorized" });
       }
-      if (!env.SYNC_KV) {
+      if (!syncStore(env)) {
         return json(503, { error: "sync_not_configured" });
       }
-      const kv = env.SYNC_KV;
+      const kv = syncStore(env);
       const sub = url.pathname.slice("/account/".length);
       const ip = request.headers.get("CF-Connecting-IP") || "unknown";
       const isSyncPut = sub === "sync-put";
@@ -6011,6 +6419,23 @@ export default {
         if (existingRaw) {
           try {
             const existing = JSON.parse(existingRaw);
+            // KV write reduction (2026-12-25): identical content
+            // (everything except updatedAt) needs no put. The
+            // stored blob already holds exactly this data; only
+            // its timestamp would move, and last-write-wins
+            // comparisons keep working off the stored value.
+            const { updatedAt: _e, ...existingContent } = existing;
+            const { updatedAt: _b, ...blobContent } = blob;
+            if (JSON.stringify(existingContent) === JSON.stringify(blobContent)) {
+              return json(200, {
+                ok: true,
+                updatedAt:
+                  typeof existing.updatedAt === "number"
+                    ? existing.updatedAt
+                    : updatedAt,
+                deduped: true,
+              });
+            }
             if (typeof existing.updatedAt === "number" && existing.updatedAt > updatedAt) {
               return json(409, { ok: false, error: "conflict", current: existing });
             }
