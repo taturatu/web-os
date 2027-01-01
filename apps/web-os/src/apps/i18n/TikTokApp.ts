@@ -687,6 +687,97 @@ const dict: Dict = {
   "ar": "يتم العرض عبر الاتصال الاحتياطي (تم التبديل تلقائيًا من الرئيسي)",
   "it": "Visualizzazione tramite la connessione di riserva (passaggio automatico da quella principale)",
   "ru": "Показ через резервное соединение (автоматическое переключение с основного)"
+ },
+ "オフライン保存": {
+  "en": "Save offline",
+  "zh": "离线保存",
+  "ar": "حفظ دون اتصال",
+  "it": "Salva offline",
+  "ru": "Сохранить офлайн"
+ },
+ "保存中…": {
+  "en": "Saving…",
+  "zh": "保存中…",
+  "ar": "جارٍ الحفظ…",
+  "it": "Salvataggio…",
+  "ru": "Сохранение…"
+ },
+ "オフライン再生": {
+  "en": "Offline playback",
+  "zh": "离线播放",
+  "ar": "تشغيل دون اتصال",
+  "it": "Riproduzione offline",
+  "ru": "Офлайн-воспроизведение"
+ },
+ "オフライン保存した動画": {
+  "en": "Videos saved offline",
+  "zh": "已离线保存的视频",
+  "ar": "مقاطع فيديو محفوظة دون اتصال",
+  "it": "Video salvati offline",
+  "ru": "Видео, сохранённые офлайн"
+ },
+ "オフラインです。保存済みの動画は再生できます。": {
+  "en": "You're offline. Saved videos can still be played.",
+  "zh": "当前离线。仍可播放已保存的视频。",
+  "ar": "أنت غير متصل. يمكن تشغيل مقاطع الفيديو المحفوظة.",
+  "it": "Sei offline. I video salvati possono comunque essere riprodotti.",
+  "ru": "Вы офлайн. Сохранённые видео можно воспроизводить."
+ },
+ "オフラインのため取得できません。通信が回復してから保存してください。": {
+  "en": "Can't fetch while offline. Save again after the connection returns.",
+  "zh": "离线状态下无法获取。请在网络恢复后再保存。",
+  "ar": "تعذّر الجلب أثناء عدم الاتصال. احفظ مرة أخرى بعد عودة الاتصال.",
+  "it": "Impossibile scaricare offline. Riprova a salvare quando torna la connessione.",
+  "ru": "Невозможно загрузить без сети. Сохраните снова после восстановления соединения."
+ },
+ "この動画はすでにオフライン保存済みです。": {
+  "en": "This video is already saved offline.",
+  "zh": "此视频已离线保存。",
+  "ar": "هذا الفيديو محفوظ دون اتصال بالفعل.",
+  "it": "Questo video è già salvato offline.",
+  "ru": "Это видео уже сохранено офлайн."
+ },
+ "オフライン保存しました。通信がなくても再生できます。": {
+  "en": "Saved offline. It can be played without a connection.",
+  "zh": "已离线保存。没有网络也能播放。",
+  "ar": "تم الحفظ دون اتصال. يمكن تشغيله بدون اتصال.",
+  "it": "Salvato offline. Può essere riprodotto senza connessione.",
+  "ru": "Сохранено офлайн. Его можно воспроизводить без подключения."
+ },
+ "オフライン保存できませんでした（{e.message}）。": {
+  "en": "Could not save offline ({e.message}).",
+  "zh": "无法离线保存（{e.message}）。",
+  "ar": "تعذّر الحفظ دون اتصال ({e.message}).",
+  "it": "Impossibile salvare offline ({e.message}).",
+  "ru": "Не удалось сохранить офлайн ({e.message})."
+ },
+ "オフライン保存できませんでした。通信環境や動画のURLをご確認のうえ再試行してください。": {
+  "en": "Could not save offline. Check your connection and the video URL, then try again.",
+  "zh": "无法离线保存。请检查网络和视频 URL 后重试。",
+  "ar": "تعذّر الحفظ دون اتصال. تحقق من الاتصال ورابط الفيديو ثم حاول مرة أخرى.",
+  "it": "Impossibile salvare offline. Controlla la connessione e l'URL del video, poi riprova.",
+  "ru": "Не удалось сохранить офлайн. Проверьте соединение и URL видео и повторите попытку."
+ },
+ "保存した動画を読み込めませんでした。": {
+  "en": "Could not load the saved video.",
+  "zh": "无法加载已保存的视频。",
+  "ar": "تعذّر تحميل الفيديو المحفوظ.",
+  "it": "Impossibile caricare il video salvato.",
+  "ru": "Не удалось загрузить сохранённое видео."
+ },
+ "「オフライン保存」を押すと動画を端末に保存し、通信がなくても再生できます（無料プランでは取得も1日の視聴枠に数えます）。": {
+  "en": "Press “Save offline” to keep the video on this device and play it without a connection (on the free plan, saving also counts toward the daily viewing limit).",
+  "zh": "点击“离线保存”即可将视频保存到此设备，没有网络也能播放（免费方案中，保存也会计入每日观看上限）。",
+  "ar": "اضغط «حفظ دون اتصال» لإبقاء الفيديو على هذا الجهاز وتشغيله بدون اتصال (في الخطة المجانية، يُحتسب الحفظ أيضًا ضمن حد المشاهدة اليومي).",
+  "it": "Premi «Salva offline» per tenere il video su questo dispositivo e riprodurlo senza connessione (nel piano gratuito anche il salvataggio conta nel limite giornaliero di visione).",
+  "ru": "Нажмите «Сохранить офлайн», чтобы оставить видео на этом устройстве и смотреть его без подключения (в бесплатном тарифе сохранение тоже учитывается в дневном лимите просмотра)."
+ },
+ "まだオフライン保存した動画はありません。URLを貼って「オフライン保存」を押すと、通信がなくても再生できます。": {
+  "en": "No videos saved offline yet. Paste a URL and press “Save offline” to play it without a connection.",
+  "zh": "还没有离线保存的视频。粘贴 URL 并点击“离线保存”，即可在没有网络时播放。",
+  "ar": "لا توجد مقاطع فيديو محفوظة دون اتصال بعد. الصق رابطًا واضغط «حفظ دون اتصال» لتشغيله بدون اتصال.",
+  "it": "Nessun video salvato offline. Incolla un URL e premi «Salva offline» per riprodurlo senza connessione.",
+  "ru": "Пока нет видео, сохранённых офлайн. Вставьте URL и нажмите «Сохранить офлайн», чтобы смотреть его без подключения."
  }
 };
 

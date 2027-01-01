@@ -135,6 +135,47 @@ function pageUrlOf(v: TtOfflineSource): string {
   return `https://www.tiktok.com/@${author}/video/${v.video_id}`;
 }
 
+/**
+ * Pull the first http(s) URL out of pasted share text (share
+ * sheets wrap the link in captions and trailing punctuation).
+ */
+export function extractTtUrl(raw: string): string {
+  const found = raw.match(/https?:\/\/[^\s]+/);
+  return (found ? found[0] : raw.trim()).replace(/[)）」』]+$/, "");
+}
+
+/** Author handle from a canonical TikTok page URL (/@name/video/<id>). */
+export function ttAuthorFromPageUrl(pageUrl: string): string {
+  const m = pageUrl.match(/@([A-Za-z0-9._]+)\/video\//);
+  return m ? m[1] : "";
+}
+
+/**
+ * Manual acquisition: build the download source for a URL the user
+ * pasted. No play URL is known up front, so the ladder skips leg 1/2
+ * and resolves the page URL itself (tiktokDl -> relay /ttdl, then
+ * the Cobalt tunnel). Metadata is best-effort (oEmbed may be down).
+ */
+export function ttOfflineSourceFromUrl(args: {
+  id: string;
+  pageUrl: string;
+  title?: string;
+  cover?: string;
+  authorName?: string;
+}): TtOfflineSource {
+  const authorId = ttAuthorFromPageUrl(args.pageUrl);
+  const authorName = (args.authorName ?? "").trim() || authorId;
+  return {
+    video_id: args.id,
+    title: (args.title ?? "").trim(),
+    cover: args.cover ?? "",
+    play: "",
+    duration: 0,
+    author: { unique_id: authorId, nickname: authorName },
+    alt: { pageUrl: args.pageUrl },
+  };
+}
+
 async function fetchBlob(url: string): Promise<Blob> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`fetch ${res.status}`);
@@ -192,7 +233,14 @@ export async function downloadTtOffline(
   if (!blob) {
     try {
       const media = await resolveTtDirect(pageUrl);
-      blob = await fetchViaRelay(media.play);
+      try {
+        blob = await fetchViaRelay(media.play);
+      } catch (e) {
+        // The second CDN source is an in-kind fallback for a stale
+        // or blocked first choice (tiktokDl keeps both when present).
+        if (!media.fallback) throw e;
+        blob = await fetchViaRelay(media.fallback);
+      }
     } catch {
       /* fall through to the tunnel */
     }

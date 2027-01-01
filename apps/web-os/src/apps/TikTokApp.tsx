@@ -17,8 +17,10 @@ import { resolveTtDirect } from "../lib/tiktokDl";
 import {
   deleteTtOffline,
   downloadTtOffline,
+  extractTtUrl,
   getTtOfflineBlob,
   listTtOffline,
+  ttOfflineSourceFromUrl,
   type TtOfflineMeta,
 } from "../lib/ttOffline";
 import {
@@ -3735,8 +3737,7 @@ function UrlPlayer() {
 
   const play = async (rawUrl: string) => {
     // Share sheets paste text around the link — keep just the URL.
-    const found = rawUrl.match(/https?:\/\/[^\s]+/);
-    const pasted = (found ? found[0] : rawUrl.trim()).replace(/[)）」』]+$/, "");
+    const pasted = extractTtUrl(rawUrl);
     if (!pasted) return;
     setBusy(true);
     setError(null);
@@ -3786,11 +3787,157 @@ function UrlPlayer() {
     }
   };
 
+  /* Manual offline acquisition (2027-01-01): paste a TikTok URL and
+   * fetch the file into the on-device offline library (lib/ttOffline,
+   * IndexedDB) so it plays with no network — even when TikTok's
+   * online feed / API is unreachable (CORS / name resolution).
+   * Counted against the same free-tier daily cap as watching
+   * (lib/rx) at acquisition time: a Pro entitlement, or a video
+   * already counted today, is free; a new video needs a free slot
+   * before the download starts and is charged only once it lands. */
+  const [offlineList, setOfflineList] = useState<TtOfflineMeta[]>([]);
+  const [offlineSaveBusy, setOfflineSaveBusy] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<{ kind: "ok" | "info" | "error"; text: string } | null>(null);
+  const [saveCapBlocked, setSaveCapBlocked] = useState(false);
+  const [saveCapPanelOpen, setSaveCapPanelOpen] = useState(false);
+  const [offlinePlay, setOfflinePlay] = useState<{ meta: TtOfflineMeta; url: string } | null>(null);
+  const offlinePlayUrlRef = useRef<string | null>(null);
+  const [online, setOnline] = useState<boolean>(
+    () => typeof navigator === "undefined" || navigator.onLine !== false,
+  );
+
+  useEffect(() => {
+    let live = true;
+    void listTtOffline()
+      .then((list) => {
+        if (live) setOfflineList(list);
+      })
+      .catch(() => {});
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => {
+      live = false;
+      window.removeEventListener("online", on);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (offlinePlayUrlRef.current) URL.revokeObjectURL(offlinePlayUrlRef.current);
+      offlinePlayUrlRef.current = null;
+    },
+    [],
+  );
+
+  // The cap lifts as soon as the entitlement arrives in place.
+  useEffect(() => {
+    if (rxPro && saveCapBlocked) {
+      setSaveCapBlocked(false);
+      setSaveCapPanelOpen(false);
+    }
+  }, [rxPro, saveCapBlocked]);
+
+  const stopOfflinePlay = () => {
+    if (offlinePlayUrlRef.current) {
+      URL.revokeObjectURL(offlinePlayUrlRef.current);
+      offlinePlayUrlRef.current = null;
+    }
+    setOfflinePlay(null);
+  };
+
+  const saveOffline = async (rawUrl: string) => {
+    const pasted = extractTtUrl(rawUrl);
+    if (!pasted) return;
+    setOfflineSaveBusy(true);
+    setSaveNotice(null);
+    setSaveCapBlocked(false);
+    try {
+      if (!online) {
+        setSaveNotice({ kind: "error", text: t("オフラインのため取得できません。通信が回復してから保存してください。") });
+        return;
+      }
+      const url = videoIdFromUrl(pasted) ? pasted : await resolveShortUrl(pasted);
+      // oEmbed supplies title/cover/author; the download itself only
+      // needs the page URL, so keep going when oEmbed is unreachable.
+      let oe: OEmbed | null = null;
+      try {
+        oe = await fetchOEmbed(url);
+      } catch {
+        oe = null;
+      }
+      const id = videoIdFromUrl(oe?.html ?? "") ?? videoIdFromUrl(url);
+      if (!id) throw new Error(t("動画IDを特定できませんでした（URLを確認してください）"));
+      if (offlineList.some((m) => m.id === id)) {
+        setSaveNotice({ kind: "info", text: t("この動画はすでにオフライン保存済みです。") });
+        return;
+      }
+      const alreadyCounted = ttCountedToday(id);
+      if (!isProNow() && !alreadyCounted && !canWatch("tiktok")) {
+        setSaveCapBlocked(true);
+        return;
+      }
+      const meta = await downloadTtOffline(
+        ttOfflineSourceFromUrl({
+          id,
+          pageUrl: url,
+          title: asText(oe?.title) ?? "",
+          cover: asText(oe?.thumbnail_url) ?? "",
+          authorName: asText(oe?.author_name) ?? "",
+        }),
+      );
+      if (!isProNow() && !alreadyCounted) {
+        recordWatch("tiktok");
+        ttMarkCountedToday(id);
+      }
+      setOfflineList((prev) => [meta, ...prev.filter((x) => x.id !== meta.id)]);
+      setSaveNotice({ kind: "ok", text: t("オフライン保存しました。通信がなくても再生できます。") });
+    } catch (e) {
+      setSaveNotice({
+        kind: "error",
+        text:
+          e instanceof Error && isDevMode()
+            ? t("オフライン保存できませんでした（{e.message}）。", { "e.message": e.message })
+            : t("オフライン保存できませんでした。通信環境や動画のURLをご確認のうえ再試行してください。"),
+      });
+    } finally {
+      setOfflineSaveBusy(false);
+    }
+  };
+
+  const playSavedOffline = async (meta: TtOfflineMeta) => {
+    try {
+      const blob = await getTtOfflineBlob(meta.id);
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      if (offlinePlayUrlRef.current) URL.revokeObjectURL(offlinePlayUrlRef.current);
+      offlinePlayUrlRef.current = url;
+      setOfflinePlay({ meta, url });
+    } catch {
+      setSaveNotice({ kind: "error", text: t("保存した動画を読み込めませんでした。") });
+    }
+  };
+
+  const removeSavedOffline = async (id: string) => {
+    try {
+      await deleteTtOffline(id);
+    } catch {
+      /* still drop it from the list below */
+    }
+    setOfflineList((prev) => prev.filter((x) => x.id !== id));
+    if (offlinePlay?.meta.id === id) stopOfflinePlay();
+  };
+
   return (
-    <div className="h-full overflow-y-auto bg-slate-950 text-slate-100">
+    <div className="relative h-full bg-slate-950 text-slate-100">
+      <div className="h-full overflow-y-auto">
       <div className="mx-auto w-full max-w-3xl px-3 py-3">
         <p className="text-[13px] leading-relaxed text-slate-500 dark:text-slate-400">
           {t("動画のURLを貼ると公式プレイヤーで再生します。共有リンク（vm.tiktok.com の短縮URL）もそのまま貼れます。")}</p>
+        <p className="mt-1 text-[12px] leading-relaxed text-slate-500 dark:text-slate-400">
+          {t("「オフライン保存」を押すと動画を端末に保存し、通信がなくても再生できます（無料プランでは取得も1日の視聴枠に数えます）。")}</p>
 
         <form
           className={`mt-3 flex gap-2 ${phone ? "flex-col" : "flex-row"}`}
@@ -3809,13 +3956,56 @@ function UrlPlayer() {
             aria-label={t("動画のURL")}
             className="min-w-0 flex-1 rounded-lg border border-slate-600 bg-slate-50 dark:bg-slate-900 px-3 py-2.5 text-sm outline-none focus:border-sky-500"
           />
-          <button type="submit" disabled={busy} className="shrink-0 rounded-lg bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
-            {busy ? t("読み込み中…") : t("再生")}
-          </button>
+          <div className="flex shrink-0 gap-2">
+            <button type="submit" disabled={busy || offlineSaveBusy} className="shrink-0 rounded-lg bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
+              {busy ? t("読み込み中…") : t("再生")}
+            </button>
+            <button
+              type="button"
+              disabled={busy || offlineSaveBusy}
+              onClick={() => void saveOffline(input)}
+              className="shrink-0 rounded-lg border border-sky-600 px-4 py-2.5 text-sm font-semibold text-sky-300 hover:bg-sky-950 disabled:opacity-50"
+            >
+              {offlineSaveBusy ? t("保存中…") : t("オフライン保存")}
+            </button>
+          </div>
         </form>
 
         {error && (
           <div className="mt-3 rounded-lg border border-red-900/60 bg-red-950/40 px-4 py-3 text-sm text-red-200">{error}</div>
+        )}
+
+        {saveNotice && (
+          <div
+            role="status"
+            className={`mt-3 rounded-lg border px-4 py-3 text-sm ${
+              saveNotice.kind === "error"
+                ? "border-red-900/60 bg-red-950/40 text-red-200"
+                : saveNotice.kind === "ok"
+                  ? "border-emerald-900/60 bg-emerald-950/40 text-emerald-200"
+                  : "border-slate-700/80 bg-slate-900/60 text-slate-200"
+            }`}
+          >
+            {saveNotice.text}
+          </div>
+        )}
+
+        {saveCapBlocked && (
+          <div className="mt-4 flex flex-col items-center gap-3 rounded-lg border border-slate-700/80 bg-slate-900/50 px-4 py-6 text-center">
+            <p className="text-sm text-slate-200">{t("今日の無料分は終了しました")}</p>
+            {saveCapPanelOpen ? (
+              <div className="w-full max-w-md text-left">
+                <RxUnlockPanel />
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSaveCapPanelOpen(true)}
+                className="rounded-full bg-slate-800 px-5 py-2.5 text-sm text-slate-100 hover:bg-slate-700"
+              >
+                {t("制限を解除する")}</button>
+            )}
+          </div>
         )}
 
         {capBlocked && (
@@ -3866,6 +4056,65 @@ function UrlPlayer() {
           </div>
         )}
 
+        <div className="mt-6">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-semibold text-slate-600 dark:text-slate-300">{t("オフライン保存した動画")}</h2>
+            {offlineList.length > 0 && (
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {t("合計{size}・{count}件", {
+                  size: fmtBytes(offlineList.reduce((a, m) => a + m.size, 0)),
+                  count: offlineList.length,
+                })}
+              </span>
+            )}
+          </div>
+          {!online && (
+            <p className="mb-2 rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+              {t("オフラインです。保存済みの動画は再生できます。")}</p>
+          )}
+          {offlineList.length === 0 ? (
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {t("まだオフライン保存した動画はありません。URLを貼って「オフライン保存」を押すと、通信がなくても再生できます。")}</p>
+          ) : (
+            <div className={`grid gap-2 ${phone ? "grid-cols-2" : "grid-cols-3"}`}>
+              {offlineList.map((m) => (
+                <div key={m.id} className="overflow-hidden rounded-lg border border-slate-700/80 bg-slate-100 dark:bg-slate-800/60">
+                  <button type="button" className="block w-full text-left" onClick={() => void playSavedOffline(m)}>
+                    {m.cover ? (
+                      <img
+                        src={m.cover}
+                        alt=""
+                        className="h-28 w-full object-cover"
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          // Offline (or a hot-link refusal): drop the broken
+                          // thumbnail instead of showing the browser's
+                          // broken-image icon over the saved card.
+                          e.currentTarget.style.display = "none";
+                        }}
+                      />
+                    ) : (
+                      <span className="flex h-28 w-full items-center justify-center bg-slate-100 dark:bg-slate-800 text-2xl"><LucideGlyph name="music" size={24} /></span>
+                    )}
+                    <span className="line-clamp-2 block px-2 py-1.5 text-xs leading-snug text-slate-700 dark:text-slate-200">
+                      {m.title || t("(タイトルなし)")}</span>
+                    <span className="block px-2 pb-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {fmtBytes(m.size)}・{new Date(m.savedAt).toLocaleDateString()}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void removeSavedOffline(m.id)}
+                    className="w-full bg-slate-50 dark:bg-slate-900 px-2 py-1 text-[11px] text-slate-500 dark:text-slate-400"
+                  >
+                    {t("削除する")}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {history.length > 0 && (
           <div className="mt-6">
             <h2 className="mb-2 text-sm font-semibold text-slate-600 dark:text-slate-300">{t("最近再生した動画")}</h2>
@@ -3895,6 +4144,29 @@ function UrlPlayer() {
           </div>
         )}
       </div>
+      </div>
+      {offlinePlay && (
+        <div className="absolute inset-0 z-40 flex flex-col bg-black">
+          <div className="flex items-center gap-2 px-3 py-2">
+            <span className="line-clamp-1 flex-1 text-left text-xs text-slate-300">{offlinePlay.meta.title || t("(タイトルなし)")}</span>
+            <span className="shrink-0 rounded-full bg-emerald-900/60 px-2 py-0.5 text-[10px] text-emerald-200">{t("オフライン再生")}</span>
+            <button
+              type="button"
+              onClick={stopOfflinePlay}
+              className="shrink-0 rounded-full bg-slate-800 px-3 py-1.5 text-xs text-slate-200"
+            >
+              {t("閉じる")}
+            </button>
+          </div>
+          <video
+            src={offlinePlay.url}
+            controls
+            autoPlay
+            playsInline
+            className="min-h-0 w-full flex-1 object-contain"
+          />
+        </div>
+      )}
     </div>
   );
 }
